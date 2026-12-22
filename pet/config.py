@@ -259,6 +259,8 @@ def _default_proactive_screen_data() -> dict:
 def _default_agent_link_data() -> dict:
     return {
         "dsh": False,
+        # Antigravity (AGY) Hook 桥联动：默认启用（与 dsh 同级配置结构）
+        "agy": True,
         "claude": False,
         "cursor": False,
         "opencode": False,
@@ -301,7 +303,7 @@ def _clean_click_sound_pack(value: Any) -> dict:
 
 
 # 内置联动 Agent 键：custom_agents 的 key 不得与之重复
-_AGENT_LINK_BUILTIN_KEYS = ("dsh", "claude", "cursor", "opencode")
+_AGENT_LINK_BUILTIN_KEYS = ("dsh", "agy", "claude", "cursor", "opencode")
 # 自定义联动 Agent 条目上限（防配置文件被塞爆）
 _CUSTOM_AGENT_MAX = 8
 
@@ -364,6 +366,7 @@ def _clean_agent_link_data(raw: Any) -> dict:
     result["custom_agents"] = _clean_custom_agents(raw.get("custom_agents"))
     for key in (
         "dsh",
+        "agy",
         "claude",
         "cursor",
         "opencode",
@@ -1057,6 +1060,10 @@ def _normalize_pet_profile_values(data: dict) -> None:
     bubble_style = str(data.get("self_talk_bubble_style") or "")
     data["self_talk_bubble_style"] = bubble_style if bubble_style in SELF_TALK_BUBBLE_STYLES else DEFAULT_SELF_TALK_BUBBLE_STYLE
     data["click_sound_enabled"] = bool(data.get("click_sound_enabled", True))
+    agent_source = str(data.get("agent_source") or "auto").strip().lower()
+    data["agent_source"] = (
+        agent_source if agent_source in ("auto", "dsh", "agy", "none") else "auto"
+    )
     data["click_sound_pack"] = _clean_click_sound_pack(data.get("click_sound_pack"))
     data["click_sound_volume"] = _float_or_default(data.get("click_sound_volume"), 0.70, 0.0, 1.0)
     data["roleplay_enabled"] = _bool_or_default(data.get("roleplay_enabled"), False)
@@ -1134,6 +1141,8 @@ class Config:
             "show_dock_icon": True,
             "no_move": False,
             "character": catalog.DEFAULT_CHARACTER,
+            # 本宠状态源绑定：auto（大肥鱼→DSH / 极其猫→AGY）/ dsh / agy / none
+            "agent_source": "auto",
             "playback_speed": 1.0,
             "animation_gap_seconds": DEFAULT_ANIMATION_GAP_SECONDS,
             "self_talk_enabled": False,
@@ -1284,6 +1293,8 @@ class Config:
             "network_info_menu_enabled": True,
             "proactive_screen": _default_proactive_screen_data(),
             "agent_link": _default_agent_link_data(),
+            # 双宠桌面互动台词（零 Token 本地引擎，默认开）
+            "dual_pet_interaction_enabled": True,
             "file_interpret": _default_file_interpret_data(),
             "chat_ui_style": "modern",  # modern / classic（仅聊天窗口保留双实现）
             "chat_follow_pet": False,  # 聊天窗口是否跟随桌宠移动
@@ -1679,6 +1690,8 @@ class Config:
             self.data["proactive_screen"] = _merge_proactive_screen_data(raw["proactive_screen"])
         if "agent_link" in raw:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
+        if "dual_pet_interaction_enabled" in raw:
+            self.data["dual_pet_interaction_enabled"] = raw["dual_pet_interaction_enabled"]
         if "file_interpret" in raw:
             self.data["file_interpret"] = _merge_file_interpret_data(raw["file_interpret"])
         self._migrate_click_sound_config(raw)
@@ -1944,6 +1957,8 @@ class Config:
                     stack.append(value)
 
     def _normalize_pet_settings(self):
+        self.data["dual_pet_interaction_enabled"] = _bool_or_default(
+            self.data.get("dual_pet_interaction_enabled"), True)
         target = str(self.data.get("harness_launch_target") or "auto").strip().lower()
         self.data["harness_launch_target"] = target if target in ("auto", "service", "web", "desktop") else "auto"
         dialogue_mode = str(self.data.get("dialogue_mode") or "legacy").lower()

@@ -217,6 +217,8 @@ PER_PET_SETTING_KEYS = frozenset({
     "roleplay_enabled", "roleplay_scene", "roleplay_cast",
     # 角色（per-pet 素材库）
     "character",
+    # 本宠状态源绑定（Agent 气泡路由：auto / dsh / agy / none）
+    "agent_source",
 }) | {"collision_enabled"}
 
 #: slot 档案的本地键：只有落种/身份逻辑读它，运行期一个都不看（同 ``SLOT_LOCAL_KEYS``）。

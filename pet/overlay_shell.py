@@ -113,6 +113,7 @@ from .config import (
     DEFAULT_SELF_TALK_MAX_INTERVAL,
     DEFAULT_SELF_TALK_MIN_INTERVAL,
 )
+from .dual_pet_interaction import DualPetInteractionEngine, resolve_slot_agent_source
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset
 from .overlay_peripherals import FullscreenCursorWatcher
 from .overlay_window import OverlayWindow
@@ -1081,6 +1082,11 @@ class OverlayShell(QObject):
         self.app = app
         self._instance = instance
         self._config = getattr(instance.config, "_main", instance.config)
+        try:
+            dual_enabled = bool(self._config.get("dual_pet_interaction_enabled", True))
+        except Exception:
+            dual_enabled = True
+        self._dual_pet_engine = DualPetInteractionEngine(enabled=dual_enabled)
         # 多屏宿主表（首位 = 主宿主 = slot0 的窗口；见 screen_host.ScreenHost）。
         # ``_initial_screen`` 只是构造期入参，建出主宿主后一切屏信息都从宿主读。
         self._hosts: list = []
@@ -1507,6 +1513,7 @@ class OverlayShell(QObject):
         host.collision.add_collision_listener(self._on_collision_squash)
         host.collision.add_collision_listener(self._on_collision_probe)
         host.collision.add_collision_listener(self._on_collision_sound)
+        host.collision.add_collision_listener(self._on_collision_dual_pet)
         # 边缘探头（edge_probe 移植）：tick 尾段（姿态最终写入口）；config 键
         # edge_probe_enabled（默认 False）世界内每次进入判定前热读，设置页即切即生效
         from .sprite_edge_probe import create_edge_probe_world
@@ -2689,17 +2696,28 @@ class OverlayShell(QObject):
     def show_bubble(self, text: str, duration_ms: int = 3200,
                     subtitle: str | None = None, *, sticky: bool = False,
                     buttons: list | None = None, title_first: bool = False,
-                    width_locked: bool = False, reserve: bool = True, **_ignored) -> bool:
+                    width_locked: bool = False, reserve: bool = True,
+                    source_agent: str | None = None, **_ignored) -> bool:
         """向主 sprite 头顶冒泡（window.py:3850-3886 的 sprite 等价语义）。
 
         返回是否真上了屏：不可见/飞行期/正挂提醒让路时为 False。免打扰结束的
         汇报走 ``window_alerts.report_quiet_summary`` 的回退气泡面，它按这个
         返回值确认交付——丢弃却报成功会把暂存排空（用户什么都没看到）。
+
+        ``source_agent`` 为 ``"dsh"`` / ``"agy"`` 时按槽位 ``agent_source`` 绑定
+        优先投给匹配的可见宠；无匹配回退到既有的 ``alert_target_sprite()``。
         """
-        if not self.isVisible() or self._bubble_blocked():
-            return False
-        if self._speech_bubble is None:
-            return False
+        target = self._pick_agent_bubble_target(source_agent)
+        if target is None:
+            if not self.isVisible() or self._bubble_blocked():
+                return False
+            if self._speech_bubble is None:
+                return False
+        else:
+            if not self.isVisible() or self._bubble_blocked(target):
+                return False
+            if self._bubble_for(target) is None:
+                return False
         if not sticky and not buttons and self._alert_current is not None:
             return False  # 有提醒在展示：普通气泡让路，绝不覆盖审批弹窗
         if sticky or buttons:
@@ -2708,6 +2726,7 @@ class OverlayShell(QObject):
             self._sticky_subtitle = str(subtitle or "")
             self._sticky_buttons = list(buttons) if buttons else None
             return self._show_bubble_text(self._sticky_text, 0,
+                                          target=target,
                                           subtitle=self._sticky_subtitle,
                                           sticky=True, buttons=self._sticky_buttons)
         self._apply_bubble_interactive()
@@ -2716,6 +2735,7 @@ class OverlayShell(QObject):
         if reserve:
             self.hold_bubble(duration_ms / 1000.0 + 2.0)
         return self._show_bubble_text(str(text), duration_ms,
+                                      target=target,
                                       subtitle=str(subtitle or ""),
                                       title_first=title_first,
                                       width_locked=width_locked)
@@ -2726,12 +2746,157 @@ class OverlayShell(QObject):
         visible = [s for s in self._all_sprites() if self._sprite_visible(s)]
         return min(visible, key=lambda s: self._spawned_slots.get(s, 0), default=None)
 
-    def _show_bubble_text(self, text: str, duration_ms: int, **kwargs) -> bool:
-        target = self.alert_target_sprite()
+    def _show_bubble_text(self, text: str, duration_ms: int, target=None, **kwargs) -> bool:
+        if target is None:
+            target = self.alert_target_sprite()
         follower = self._bubble_for(target) if target is not None else None
         if follower is None:
             return False
         return follower.show(text, duration_ms, **kwargs)
+
+    # ---- 每宠状态源绑定 + 双宠本地互动（零 Token）----
+    _SLOT_AGENT_SOURCES = ("auto", "dsh", "agy", "none")
+
+    def _slot_for_sprite(self, sprite):
+        """sprite → 槽位号（主 sprite = 0；未登记返回 None）。"""
+        if sprite is None:
+            return None
+        if sprite is getattr(self, "sprite", None):
+            return 0
+        return getattr(self, "_spawned_slots", {}).get(sprite)
+
+    def _sprite_for_slot(self, slot):
+        """槽位号 → 当前 sprite（不存在返回 None）。"""
+        if slot == 0:
+            return getattr(self, "sprite", None)
+        for sprite in getattr(self, "_spawned", ()):
+            if getattr(self, "_spawned_slots", {}).get(sprite) == slot:
+                return sprite
+        return None
+
+    def _pick_agent_bubble_target(self, source_agent):
+        """按槽位 ``agent_source`` 绑定为 DSH/AGY 气泡选可见目标；无匹配回退 None。"""
+        source = str(source_agent or "").strip().lower()
+        if source not in ("dsh", "agy"):
+            return None
+        candidates = []
+        for sprite in self._all_sprites():
+            if not self._sprite_visible(sprite):
+                continue
+            slot = self._slot_for_sprite(sprite)
+            if slot is None:
+                continue
+            cfg = self._sprite_config(sprite)
+            char_id = str(cfg.get("character", catalog.DEFAULT_CHARACTER) or "")
+            configured = str(cfg.get("agent_source", "auto") or "auto")
+            if resolve_slot_agent_source(char_id, configured) == source:
+                candidates.append((slot, sprite))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
+
+    def get_slot_agent_source(self, slot_idx) -> str:
+        """读某槽位绑定的 Agent 状态源（auto/dsh/agy/none，缺省 auto）。"""
+        try:
+            slot = int(slot_idx)
+        except (TypeError, ValueError):
+            return "auto"
+        sprite = self._sprite_for_slot(slot)
+        if sprite is not None:
+            try:
+                value = str(self._sprite_config(sprite).get("agent_source", "auto") or "auto")
+                return value
+            except Exception:
+                pass
+        from . import pet_profiles
+
+        config_dir = None
+        try:
+            config_dir = self._spawn_config_dir()
+        except Exception:
+            config_dir = None
+        if config_dir:
+            try:
+                profile = pet_profiles.read_slot_profile(config_dir, slot)
+                return str(profile.value("agent_source", "auto") or "auto")
+            except Exception:
+                pass
+        memory = getattr(self, "_slot_memory", {}) or {}
+        return str((memory.get(slot) or {}).get("agent_source", "auto") or "auto")
+
+    def set_slot_agent_source(self, slot_idx, source) -> bool:
+        """写某槽位的 ``agent_source`` 进该 slot 档案；非法值拒绝。"""
+        try:
+            slot = int(slot_idx)
+        except (TypeError, ValueError):
+            return False
+        normalized = str(source or "").strip().lower()
+        if normalized not in self._SLOT_AGENT_SOURCES:
+            return False
+        writer = getattr(self, "_slot_writer", None)
+        if not callable(writer):
+            return False
+        ok = bool(writer(slot)("agent_source", normalized))
+        if ok:
+            sprite = self._sprite_for_slot(slot)
+            cache = getattr(self, "_sprite_cfg_cache", None)
+            if sprite is not None and isinstance(cache, dict):
+                cache.pop(sprite, None)
+        return ok
+
+    def notify_agent_state(self, source_agent, state) -> None:
+        """Agent 状态进入 approval/error/done → 跨宠响应台词（本地、零 Token）。"""
+        source = str(source_agent or "").strip().lower()
+        raw_state = str(state or "").strip().lower()
+        norm_state = {"success": "done", "attention": "approval"}.get(raw_state, raw_state)
+        if source not in ("dsh", "agy") or norm_state not in ("approval", "error", "done"):
+            return
+        engine = getattr(self, "_dual_pet_engine", None)
+        if engine is None:
+            return
+        active_slots = {}
+        for sprite in self._all_sprites():
+            if not self._sprite_visible(sprite):
+                continue
+            slot = self._slot_for_sprite(sprite)
+            if slot is None:
+                continue
+            cfg = self._sprite_config(sprite)
+            active_slots[int(slot)] = (
+                str(cfg.get("character", catalog.DEFAULT_CHARACTER) or ""),
+                str(cfg.get("agent_source", "auto") or "auto"),
+            )
+        instructions = engine.on_agent_event(source, norm_state, active_slots)
+        self._schedule_dual_pet_bubbles(instructions)
+
+    def _schedule_dual_pet_bubbles(self, instructions) -> None:
+        """按引擎指令的 delay_ms 给对应槽位错峰弹气泡。"""
+        if not instructions:
+            return
+        for item in instructions:
+            if not isinstance(item, dict):
+                continue
+            try:
+                slot = int(item.get("slot"))
+                delay = max(0, int(item.get("delay_ms", 0) or 0))
+            except (TypeError, ValueError):
+                continue
+            text = str(item.get("text") or "")
+            if not text:
+                continue
+            QTimer.singleShot(
+                delay, self,
+                lambda s=slot, t=text: self._show_dual_pet_bubble(s, t))
+
+    def _show_dual_pet_bubble(self, slot: int, text: str) -> None:
+        """双宠互动台词落到指定槽位自己的气泡（不可见/抑制/飞行期让路）。"""
+        sprite = self._sprite_for_slot(slot)
+        if sprite is None or not self.isVisible() or not self._sprite_visible(sprite):
+            return
+        if self._bubble_blocked(sprite):
+            return
+        self._show_bubble_text_for(sprite, str(text), 3200)
 
     def hold_bubble(self, seconds: float) -> None:
         """声明重要气泡占用时长（联动/识屏气泡在此期间让路）。"""
@@ -2757,7 +2922,8 @@ class OverlayShell(QObject):
     def show_alert(self, text: str, *, subtitle: str = "", duration_ms: int = 0,
                    buttons: list | None = None, sticky: bool = True,
                    alert_id: str = "", priority: int = 3,
-                   alert_type: str = "watchdog", metadata: dict | None = None) -> None:
+                   alert_type: str = "watchdog", metadata: dict | None = None,
+                   source_agent: str | None = None) -> None:
         """提醒入队（审批/问题/硬失败/卡住提醒；一次只展示一个）。"""
         stale, prev = self._alert_bubble, self._alert_current
         window_alerts.show_alert(
@@ -6652,6 +6818,39 @@ class OverlayShell(QObject):
         host = self._host_for_collision(event)
         world = host.collision if host is not None else None
         self._sound.on_collision(event, world=world)
+
+    def _on_collision_dual_pet(self, event) -> None:
+        """两宠真碰撞 → 本地双宠互动台词（冷却由引擎自管，延迟按指令错峰）。"""
+        engine = getattr(self, "_dual_pet_engine", None)
+        if engine is None or not getattr(engine, "enabled", False):
+            return
+        from .sprite_collision import SpriteCollisionWorld
+        host = self._host_for_collision(event)
+        overlay = getattr(host, "overlay", None)
+        if overlay is None:
+            return
+        ids = (getattr(event, "a", None), getattr(event, "b", None))
+        lookup = {}
+        for sprite in overlay.sprites:
+            try:
+                lookup[SpriteCollisionWorld._member_id(sprite)] = sprite
+            except Exception:
+                continue
+        sprite_a = lookup.get(ids[0])
+        sprite_b = lookup.get(ids[1])
+        if sprite_a is None or sprite_b is None or sprite_a is sprite_b:
+            return
+        slot_a = self._slot_for_sprite(sprite_a)
+        slot_b = self._slot_for_sprite(sprite_b)
+        if slot_a is None or slot_b is None or slot_a == slot_b:
+            return
+        cfg_a = self._sprite_config(sprite_a)
+        cfg_b = self._sprite_config(sprite_b)
+        instructions = engine.on_collision(
+            slot_a, str(cfg_a.get("character", catalog.DEFAULT_CHARACTER) or ""),
+            slot_b, str(cfg_b.get("character", catalog.DEFAULT_CHARACTER) or ""),
+        )
+        self._schedule_dual_pet_bubbles(instructions)
 
     def _on_collision_squash(self, event) -> None:
         """碰撞 Q 弹（旧权威冲量路径的 squash 语义）：真撞击量级时

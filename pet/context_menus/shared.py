@@ -840,6 +840,67 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
             act.setCheckable(True)
             act.setChecked(bool(agent_cfg.get(key, False)))
             act.toggled.connect(lambda on, k=key, a=act: pet.toggle_agent_link(k, on, a))
+    # 本宠状态源：按槽位绑定这只宠接收哪个 Agent 状态源（自动按角色推断）
+    shell = getattr(pet, "_shell", None)
+    sprite = getattr(pet, "_sprite", None)
+    slot = 0
+    if shell is not None and sprite is not None:
+        slot_getter = getattr(shell, "_slot_for_sprite", None)
+        if callable(slot_getter):
+            slot = slot_getter(sprite)
+            if slot is None:
+                slot = 0
+    source_getter = getattr(shell, "get_slot_agent_source", None) if shell is not None else None
+    if callable(source_getter):
+        current_source = str(source_getter(slot) or "auto").strip().lower()
+    else:
+        current_source = str(pet.cfg.get("agent_source", "auto") or "auto").strip().lower()
+    source_sub = add_submenu(sub, "本宠状态源", None)
+    source_group = QActionGroup(source_sub)
+    source_group.setExclusive(True)
+
+    def _set_slot_source(value, slot_idx=slot):
+        shell_setter = getattr(shell, "set_slot_agent_source", None) if shell is not None else None
+        if callable(shell_setter):
+            shell_setter(slot_idx, value)
+        elif callable(getattr(pet, "set_slot_agent_source", None)):
+            pet.set_slot_agent_source(slot_idx, value)
+        else:
+            pet.cfg.set("agent_source", value)
+            save = getattr(pet.cfg, "save", None)
+            if callable(save):
+                save()
+
+    for source_value, source_label in (
+        ("auto", "自动（大肥鱼→DSH / 极其猫→AGY）"),
+        ("dsh", "DeepSeek Harness (DSH)"),
+        ("agy", "Antigravity (AGY)"),
+        ("none", "不绑定"),
+    ):
+        src_act = source_sub.addAction(source_label)
+        src_act.setCheckable(True)
+        src_act.setChecked(current_source == source_value)
+        source_group.addAction(src_act)
+        src_act.toggled.connect(
+            lambda on, v=source_value: _set_slot_source(v) if on else None)
+    # 双宠桌面互动台词（零 Token 本地引擎总开关）
+    dual_act = sub.addAction("双宠桌面互动台词")
+    dual_act.setCheckable(True)
+    dual_act.setChecked(bool(pet.cfg.get("dual_pet_interaction_enabled", True)))
+
+    def _toggle_dual_interaction(on: bool) -> None:
+        pet.cfg.set("dual_pet_interaction_enabled", bool(on))
+        save = getattr(pet.cfg, "save", None)
+        if callable(save):
+            save()
+        engine = getattr(shell, "_dual_pet_engine", None) if shell is not None else None
+        if engine is None:
+            engine = getattr(pet, "_dual_pet_engine", None)
+        setter = getattr(engine, "set_enabled", None)
+        if callable(setter):
+            setter(bool(on))
+
+    dual_act.toggled.connect(_toggle_dual_interaction)
 
 
 def build_size_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:

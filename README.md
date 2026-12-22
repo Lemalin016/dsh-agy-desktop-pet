@@ -1,5 +1,16 @@
 # dsh-pet-indesktop
 
+> **本仓库说明（自维护分支）**
+>
+> 本仓库基于 MIT 协议的 [`MerZlin/dsh-pet-indesktop`](https://github.com/MerZlin/dsh-pet-indesktop) 自维护，保留原仓库致谢与素材非商用声明。
+>
+> 在原有功能之上新增：
+>
+> - **`aboutme-pets` 全量角色包支持**：内置角色素材包完整接入。
+> - **每宠独立 DSH / AGY 状态绑定**：每只桌宠可单独绑定 DeepSeek Harness (DSH) 或 Antigravity (AGY) 状态源（默认按角色自动推断：大肥鱼→DSH、极其猫→AGY）。
+> - **AGY Hook 桥接**：`integrations/agy-pet-bridge` 通过 Antigravity Hooks 将事件以 JSONL 写入本地文件，供桌宠增量读取。
+> - **零 Token 双宠桌面互动**：本地静态台词驱动双宠碰撞互怼与跨 Agent 状态联动气泡，不调用模型、不消耗 Token。
+
 <p align="center">
   <a href="https://github.com/MerZlin/dsh-pet-indesktop/releases"><img alt="版本" src="https://img.shields.io/github/v/release/MerZlin/dsh-pet-indesktop?label=%E7%89%88%E6%9C%AC&color=blue"></a>
   <a href="https://github.com/MerZlin/dsh-pet-indesktop/releases"><img alt="总下载" src="https://img.shields.io/github/downloads/MerZlin/dsh-pet-indesktop/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD&color=brightgreen"></a>

@@ -3205,7 +3205,7 @@ class AgentLinkManager(QObject):
     dsh_user_message = Signal(str, str)
 
     # 联动气泡展示名
-    AGENT_NAMES = {"dsh": "DSH", "claude": "Claude Code", "cursor": "Cursor", "opencode": "OpenCode"}
+    AGENT_NAMES = {"dsh": "DSH", "agy": "AGY", "claude": "Claude Code", "cursor": "Cursor", "opencode": "OpenCode"}
     # 过程汇报：工具名 → 用户可读文案（不展示原始命令/路径）
     TOOL_LABELS = {
         "read": "正在读文件", "write": "正在写文件", "edit": "正在改代码",
@@ -3457,6 +3457,19 @@ class AgentLinkManager(QObject):
         agent_cfg = self.cfg.get("agent_link", {})
         if not isinstance(agent_cfg, dict):
             agent_cfg = {}  # 脏配置（agent_link 不是 dict）：按全关处理，不抛
+        # Antigravity (AGY) 监视器：按需挂载（Wave 1 集成）。导入/构造失败安全降级，
+        # 不影响 DSH 与其它联动通道。
+        if "agy" not in self.monitors and not getattr(self, "_agy_mount_failed", False):
+            try:
+                from .agy_monitor import AgyMonitor
+
+                agy_monitor = AgyMonitor("agy", self.config_dir, self)
+            except Exception:
+                self._agy_mount_failed = True
+                log.warning("AGY 联动监视器不可用：导入/初始化失败，已安全降级", exc_info=True)
+            else:
+                self.monitors["agy"] = agy_monitor
+                self._wire_agy_monitor(agy_monitor)
         # 手动指定的 pnpm 入口（config.pnpm_bin）：空 = 回到内置自动发现。
         # 在这里同步而非在探测时读配置，是为了让 agent_link 的探测保持
         # "纯函数 + 模块状态"的可测形态（不必到处传 cfg）。
@@ -3487,6 +3500,20 @@ class AgentLinkManager(QObject):
                     # 一起清。复用 offline 收敛管线：岛状态点复位（AppShell 转发）
                     # 与常驻交互气泡一并收口，与"探测到 DSH 离线"同一路径。
                     self._on_dsh_converged_state("", "offline", "link-disabled")
+
+    def _wire_agy_monitor(self, monitor) -> None:
+        """AGY 监视器信号接线（与既有监视器同一套呈现/交互管线）。"""
+        monitor.raw_record.connect(self._remember_dialogue_record)
+        monitor.normalized_event.connect(self._on_normalized_event)
+        monitor.state_event.connect(self._on_agent_state_event)
+        monitor.activity_event.connect(self._on_agent_activity_event)
+        monitor.approval_requested.connect(self._on_approval_request)
+        monitor.approval_resolved.connect(self._on_approval_resolved)
+        monitor.question_requested.connect(self._on_question_request)
+        monitor.question_resolved.connect(self._on_question_resolved)
+        monitor.cordis_requested.connect(self._on_cordis_request)
+        monitor.cordis_resolved.connect(self._on_cordis_resolved)
+        monitor.execution_failed.connect(self._on_execution_failed)
 
     def _install_dsh_worker(self, token: int) -> None:
         """后台线程：安装 DSH 桥接插件，完成后信号回主线程。"""
@@ -3853,6 +3880,7 @@ class AgentLinkManager(QObject):
                 self._dialogue("agent.attention", "主人，Agent 这边需要你看一眼～",
                                agent_key="dsh", name=self.AGENT_NAMES["dsh"]),
                 important=True,
+                source_agent="dsh",
             )
 
     def _island_state_for(self, to_state: str) -> str:
@@ -4225,6 +4253,11 @@ class AgentLinkManager(QObject):
         # 不能用 _last_applied 判定完成——节流会丢掉紧跟的 idle，导致完成通知丢失。
         prev_raw = self._last_raw.get(agent_key)
         self._last_raw[agent_key] = state
+        # 跨宠状态联动：状态进入 attention/approval、error、success/done 时通知
+        # 呈现层（OverlayShell / MultiWindowProxy）；旧窗口无该方法时静默跳过。
+        if state != prev_raw and state in (
+                "attention", "approval", "error", "success", "done"):
+            self._notify_presentation_agent_state(agent_key, state)
         if state in self._BUSY_STATES and prev_raw not in self._BUSY_STATES:
             if not hidden:
                 self._emit_sound("start", agent_key)
@@ -4315,11 +4348,11 @@ class AgentLinkManager(QObject):
             # 避免「需要看一眼」和「完成通知」双气泡；独立出现的才立即提醒
             if prev_raw not in self._BUSY_STATES:
                 name = self.AGENT_NAMES.get(agent_key, agent_key)
-                self._show_link_bubble(self._dialogue("agent.attention", "主人，Agent 这边需要你看一眼～", agent_key=agent_key, name=name), important=True)
+                self._show_link_bubble(self._dialogue("agent.attention", "主人，Agent 这边需要你看一眼～", agent_key=agent_key, name=name), important=True, source_agent=agent_key)
         elif state == "error":
             if prev_raw not in self._BUSY_STATES:
                 name = self.AGENT_NAMES.get(agent_key, agent_key)
-                self._show_link_bubble(self._dialogue("agent.error", "Agent 执行好像遇到报错了…", agent_key=agent_key, name=name), important=True)
+                self._show_link_bubble(self._dialogue("agent.error", "Agent 执行好像遇到报错了…", agent_key=agent_key, name=name), important=True, source_agent=agent_key)
         elif state in ("sleeping", "idle"):
             # 回到待机：一次性动作播完自然回，待机/移动中立即回（隐藏中不切）
             if not hidden:
@@ -4521,11 +4554,12 @@ class AgentLinkManager(QObject):
             return
         name = self.agent_names.get(agent_key, agent_key)
         if state == "thinking":
-            self._show_link_bubble(self._thinking_text(agent_key), important=False, duration_ms=3000)
+            self._show_link_bubble(self._thinking_text(agent_key), important=False, duration_ms=3000, source_agent=agent_key)
         else:
             self._show_link_bubble(
                 self._dialogue("start", f"{name} 开始干活啦～", agent_key=agent_key, name=name),
                 important=False, duration_ms=3000,
+                source_agent=agent_key,
             )
 
     def _on_agent_activity(self, agent_key: str, tool: str, gen: int = 0) -> None:
@@ -4583,7 +4617,7 @@ class AgentLinkManager(QObject):
             self._dialogue(key, f"{name} {label}…", agent_key=agent_key, **values),
             self._ACTIVITY_TEXT_LIMIT,
         )
-        self._show_link_bubble(text, important=False, duration_ms=2600)
+        self._show_link_bubble(text, important=False, duration_ms=2600, source_agent=agent_key)
 
     def _on_approval_request(self, agent_key: str, payload: dict) -> None:
         """审批请求提醒：一直挂到审批结束的纯提示气泡（减法后无代点按钮）。
@@ -4636,6 +4670,7 @@ class AgentLinkManager(QObject):
             call_id=payload.get("callId"),
             session_id=session_id,
         )
+        self._notify_presentation_agent_state(agent_key, "approval")
 
     def _on_cordis_request(self, agent_key: str, payload: dict) -> None:
         record = payload if isinstance(payload, dict) else {}
@@ -5218,20 +5253,23 @@ class AgentLinkManager(QObject):
         pending = self._pending_interactions.get(interaction_id)
         if not pending:
             return False
+        agent_key = str(pending.get("agent_key") or "")
         delivered = self._presentation_ready()
         pending["delivered"] = delivered
         if not hasattr(self.win, "show_alert"):
             if hasattr(self.win, "show_bubble"):
                 # 旧桩/无 show_alert 的窗口：退化为普通气泡，绝不因签名差异崩溃
                 try:
-                    self.win.show_bubble(pending["text"], sticky=True)
+                    self._show_bubble_with_source(
+                        pending["text"], source_agent=agent_key, sticky=True)
                 except TypeError:
-                    self.win.show_bubble(pending["text"])
+                    self._show_bubble_with_source(pending["text"], source_agent=agent_key)
         else:
             self._show_alert_compat(
                 pending["text"], subtitle="", sticky=True,
                 alert_id=pending.get("alert_id", ""), priority=0,
                 alert_type=pending.get("kind", "approval"),
+                source_agent=agent_key,
             )
         # 没交出去 → 保活低频重投表，等呈现目标回来（有目标时零唤醒）。
         if not delivered:
@@ -5299,13 +5337,33 @@ class AgentLinkManager(QObject):
 
     def _show_alert_compat(self, text: str, **kwargs) -> None:
         """Use enriched alert metadata while remaining compatible with test/old windows."""
+        win = self.win
         try:
-            self.win.show_alert(text, **kwargs)
+            win.show_alert(text, **kwargs)
+            return
         except TypeError:
-            legacy = dict(kwargs)
-            for key in ("priority", "alert_type", "metadata"):
-                legacy.pop(key, None)
-            self.win.show_alert(text, **legacy)
+            pass
+        # 只读 MultiWindowProxy 不接 source_agent：解包可见窗直投（OverlayShell）。
+        if kwargs.get("source_agent"):
+            visible = getattr(win, "_visible_windows", None)
+            if callable(visible):
+                try:
+                    targets = list(visible())
+                except Exception:
+                    targets = []
+                for target in targets:
+                    method = getattr(target, "show_alert", None)
+                    if not callable(method):
+                        continue
+                    try:
+                        method(text, **kwargs)
+                        return
+                    except TypeError:
+                        continue
+        legacy = dict(kwargs)
+        for key in ("priority", "alert_type", "metadata", "source_agent"):
+            legacy.pop(key, None)
+        win.show_alert(text, **legacy)
 
     @staticmethod
     def _questions_all_have_options(questions: list) -> bool:
@@ -5513,7 +5571,7 @@ class AgentLinkManager(QObject):
             elif hasattr(self.win, "switch_clip") and getattr(self.win, "idles", None):
                 self.win.switch_clip(self.win.idles[0])
             self._last_applied[agent_key] = ("idle", now)
-        self._show_link_bubble(text, important=True)
+        self._show_link_bubble(text, important=True, source_agent=agent_key)
         self._cost_finish(agent_key)
 
     # ------------------------------------------------------------ 本轮消费
@@ -5649,13 +5707,71 @@ class AgentLinkManager(QObject):
         log.info("播放联动音效 event=%s agent=%s path=%s", event_name, agent_key, path)
         play_sound(path, volume=float(agent_cfg.get("sound_volume", 0.65)))
 
+    def _show_bubble_with_source(self, text: str, *, duration_ms: int | None = None,
+                                 source_agent: str = "", **extra):
+        """向呈现层发气泡；支持 source_agent 时透传，旧窗口退化为无该参数调用。
+
+        共享管理器在 overlay 拓扑下的 win 是只读 ``MultiWindowProxy``（没有
+        source_agent 形参）：此时解包它的可见窗（OverlayShell）直投，保证按
+        槽位状态源路由不丢；无可见窗再回退代理原调用。
+        """
+        win = self.win
+        show = getattr(win, "show_bubble", None)
+        if not callable(show):
+            return None
+        call_kwargs = dict(extra)
+        if duration_ms is not None:
+            call_kwargs["duration_ms"] = int(duration_ms)
+        if source_agent:
+            try:
+                return show(text, source_agent=source_agent, **call_kwargs)
+            except TypeError:
+                visible = getattr(win, "_visible_windows", None)
+                if callable(visible):
+                    try:
+                        targets = list(visible())
+                    except Exception:
+                        targets = []
+                    for target in targets:
+                        target_show = getattr(target, "show_bubble", None)
+                        if not callable(target_show):
+                            continue
+                        try:
+                            return target_show(text, source_agent=source_agent, **call_kwargs)
+                        except TypeError:
+                            continue
+        return show(text, **call_kwargs)
+
+    def _notify_presentation_agent_state(self, agent_key: str, state: str) -> None:
+        """通知呈现层触发跨宠状态联动；旧窗口无此面时静默跳过。"""
+        win = self.win
+        notify = getattr(win, "notify_agent_state", None)
+        if callable(notify):
+            targets = [win]
+        else:
+            visible = getattr(win, "_visible_windows", None)
+            targets = []
+            if callable(visible):
+                try:
+                    targets = [w for w in visible()
+                               if callable(getattr(w, "notify_agent_state", None))]
+                except Exception:
+                    targets = []
+        for target in targets:
+            try:
+                target.notify_agent_state(agent_key, state)
+            except TypeError:
+                continue
+            except Exception:
+                log.debug("联动呈现层跨宠通知失败 source=%s state=%s", agent_key, state, exc_info=True)
+
     def _show_link_bubble(self, text: str, *, important: bool, duration_ms: int = 4500,
-                          _retried: int = 0) -> None:
+                          _retried: int = 0, source_agent: str = "") -> None:
         """联动气泡：提醒消息队列非空时一律让路（审批/问题/失败等常驻提醒优先）。
 
         无提醒队列时：普通气泡直接让路丢弃；重要气泡每 2.5s 重试至多 4 次
         （约 10s 窗口），仍被占才放弃——主动识屏长答复可能占位 15-20s。"""
-        if not hasattr(self.win, "show_bubble"):
+        if not callable(getattr(self.win, "show_bubble", None)):
             return
         # 桌宠隐藏时 show_bubble/show_alert 会静默丢弃：改道灵动岛反馈面
         # （AppShell 经 hidden_bubble_redirect 注入；无注入/岛不可用维持丢弃）。
@@ -5682,10 +5798,11 @@ class AgentLinkManager(QObject):
             if not important or _retried >= 4:
                 return
             QTimer.singleShot(2500, self,
-                              lambda t=text, n=_retried: self._show_link_bubble(
-                                  t, important=True, _retried=n + 1))
+                              lambda t=text, n=_retried, s=source_agent: self._show_link_bubble(
+                                  t, important=True, _retried=n + 1, source_agent=s))
             return
-        self.win.show_bubble(text, duration_ms=duration_ms)
+        self._show_bubble_with_source(text, duration_ms=duration_ms,
+                                      source_agent=source_agent)
 
     # 阻塞交互兜底清理（approval / question / cordis 共用）。
     # 审批/问题等待期间 Agent 不会走到 turn/end（DSH 仍处于 running）；
@@ -5912,7 +6029,7 @@ class AgentLinkManager(QObject):
             text = fallback
         buttons = [("知道了", lambda sk=session_key: self._dismiss_model_access_alert(sk))]
         if hasattr(self.win, "show_alert"):
-            self.win.show_alert(
+            self._show_alert_compat(
                 text,
                 duration_ms=0,             # sticky 项忽略 duration，寿命由 timer 管理
                 sticky=True,
@@ -5921,9 +6038,12 @@ class AgentLinkManager(QObject):
                 priority=self._MODEL_ACCESS_PRIORITY,
                 alert_type="model_access",
                 metadata={"sessionId": session_key},
+                source_agent=agent_key,
             )
         elif hasattr(self.win, "show_bubble"):
-            self.win.show_bubble(text, duration_ms=self._MODEL_ACCESS_DURATION_MS)
+            self._show_bubble_with_source(
+                text, duration_ms=self._MODEL_ACCESS_DURATION_MS,
+                source_agent=agent_key)
         # 自动收起：默认 15s；如被合并刷新，则按「首次触发 + 30s」硬上限收敛。
         self._schedule_model_access_dismiss(session_key)
 
@@ -6029,7 +6149,7 @@ class AgentLinkManager(QObject):
         text = self._dialogue(key, fallback, agent_key=agent_key)
         buttons = [("知道了", lambda sk=session_key: self._dismiss_llm_error_alert(sk))]
         if hasattr(self.win, "show_alert"):
-            self.win.show_alert(
+            self._show_alert_compat(
                 text,
                 duration_ms=0,
                 sticky=True,
@@ -6038,9 +6158,12 @@ class AgentLinkManager(QObject):
                 priority=self._MODEL_ACCESS_PRIORITY,
                 alert_type="llm_error",
                 metadata={"sessionId": session_key, "errorCode": error_code, "errorKind": error_kind},
+                source_agent=agent_key,
             )
         elif hasattr(self.win, "show_bubble"):
-            self.win.show_bubble(text, duration_ms=self._MODEL_ACCESS_DURATION_MS)
+            self._show_bubble_with_source(
+                text, duration_ms=self._MODEL_ACCESS_DURATION_MS,
+                source_agent=agent_key)
         self._schedule_llm_error_dismiss(session_key)
 
     def _schedule_llm_error_dismiss(self, session_key: str) -> None:
@@ -6298,6 +6421,9 @@ class AgentLinkManager(QObject):
                 sticky=False,
                 priority=self._FAIL_ALERT_PRIORITY,
                 alert_type=self._FAIL_ALERT_TYPE,
+                source_agent=agent_key,
             )
         elif hasattr(self.win, "show_bubble"):
-            self.win.show_bubble(text, duration_ms=self._FAIL_REMINDER_MS)
+            self._show_bubble_with_source(
+                text, duration_ms=self._FAIL_REMINDER_MS,
+                source_agent=agent_key)
