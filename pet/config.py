@@ -19,6 +19,7 @@ from typing import Any
 from . import catalog
 from .island import segments as island_segments
 from .music import players as music_players
+from .probability_rebalance import normalize_behavior_probs
 
 
 DEFAULT_ANIMATION_GAP_SECONDS = 0.0
@@ -1145,6 +1146,18 @@ class Config:
             "agent_source": "auto",
             "playback_speed": 1.0,
             "animation_gap_seconds": DEFAULT_ANIMATION_GAP_SECONDS,
+            # 行为概率随动 / 长待机提前切出 / 双宠互动热更新 / 追鼠标间隔（均为全局键）
+            "behavior_prob_idle": 10,
+            "behavior_prob_turn": 8,
+            "behavior_prob_acts": 48,
+            "behavior_prob_move": 34,
+            "idle_early_exit_seconds": 4.5,
+            "collision_low_bicker_prob": 15,
+            "collision_high_bicker_prob": 85,
+            "collision_chase_bicker_prob": 100,
+            "collision_banter_cooldown_seconds": 0.8,
+            "cursor_chase_min_interval": 25.0,
+            "cursor_chase_max_interval": 45.0,
             "self_talk_enabled": False,
             "self_talk_min_interval": DEFAULT_SELF_TALK_MIN_INTERVAL,
             "self_talk_max_interval": DEFAULT_SELF_TALK_MAX_INTERVAL,
@@ -1524,6 +1537,17 @@ class Config:
             "user_customized",
             "playback_speed",
             "animation_gap_seconds",
+            "behavior_prob_idle",
+            "behavior_prob_turn",
+            "behavior_prob_acts",
+            "behavior_prob_move",
+            "idle_early_exit_seconds",
+            "collision_low_bicker_prob",
+            "collision_high_bicker_prob",
+            "collision_chase_bicker_prob",
+            "collision_banter_cooldown_seconds",
+            "cursor_chase_min_interval",
+            "cursor_chase_max_interval",
             "self_talk_enabled",
             "self_talk_min_interval",
             "self_talk_max_interval",
@@ -1987,6 +2011,41 @@ class Config:
         self._migrate_dialogue_phrase_fields(self.data.get("dialogue_phrases"))
         _normalize_pet_profile_values(self.data)
         self.data["animation_gap_seconds"] = _float_or_default(self.data.get("animation_gap_seconds"), DEFAULT_ANIMATION_GAP_SECONDS, 0.0, 3600.0)
+        # 行为概率随动：四键经 normalize_behavior_probs 保证 0..100 整数且总和 100；
+        # 其余阈值按各自区间钳制，追鼠标间隔保证 max >= min。
+        behavior_probs = normalize_behavior_probs({
+            "idle": self.data.get("behavior_prob_idle"),
+            "turn": self.data.get("behavior_prob_turn"),
+            "acts": self.data.get("behavior_prob_acts"),
+            "move": self.data.get("behavior_prob_move"),
+        })
+        self.data["behavior_prob_idle"] = behavior_probs["idle"]
+        self.data["behavior_prob_turn"] = behavior_probs["turn"]
+        self.data["behavior_prob_acts"] = behavior_probs["acts"]
+        self.data["behavior_prob_move"] = behavior_probs["move"]
+        self.data["idle_early_exit_seconds"] = _float_or_default(
+            self.data.get("idle_early_exit_seconds"), 4.5, 0.0, 60.0
+        )
+        self.data["collision_low_bicker_prob"] = int(_float_or_default(
+            self.data.get("collision_low_bicker_prob"), 15.0, 0.0, 100.0
+        ))
+        self.data["collision_high_bicker_prob"] = int(_float_or_default(
+            self.data.get("collision_high_bicker_prob"), 85.0, 0.0, 100.0
+        ))
+        self.data["collision_chase_bicker_prob"] = int(_float_or_default(
+            self.data.get("collision_chase_bicker_prob"), 100.0, 0.0, 100.0
+        ))
+        self.data["collision_banter_cooldown_seconds"] = _float_or_default(
+            self.data.get("collision_banter_cooldown_seconds"), 0.8, 0.0, 30.0
+        )
+        chase_min = _float_or_default(
+            self.data.get("cursor_chase_min_interval"), 25.0, 5.0, 600.0
+        )
+        chase_max = _float_or_default(
+            self.data.get("cursor_chase_max_interval"), 45.0, 5.0, 600.0
+        )
+        self.data["cursor_chase_min_interval"] = min(chase_min, chase_max)
+        self.data["cursor_chase_max_interval"] = max(chase_min, chase_max)
         self.data["self_talk_voice_precache_enabled"] = _bool_or_default(self.data.get("self_talk_voice_precache_enabled"), False)
         self.data["cursor_hidden_passthrough"] = _bool_or_default(self.data.get("cursor_hidden_passthrough"), True)
         self.data["cursor_chase_enabled"] = _bool_or_default(self.data.get("cursor_chase_enabled"), True)
@@ -2252,6 +2311,17 @@ class Config:
         if key in {
             "playback_speed",
             "animation_gap_seconds",
+            "behavior_prob_idle",
+            "behavior_prob_turn",
+            "behavior_prob_acts",
+            "behavior_prob_move",
+            "idle_early_exit_seconds",
+            "collision_low_bicker_prob",
+            "collision_high_bicker_prob",
+            "collision_chase_bicker_prob",
+            "collision_banter_cooldown_seconds",
+            "cursor_chase_min_interval",
+            "cursor_chase_max_interval",
             "self_talk_enabled",
             "self_talk_min_interval",
             "self_talk_max_interval",

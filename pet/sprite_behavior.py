@@ -326,6 +326,13 @@ class BehaviorController:
         # 动画间隔（config animation_gap_seconds，壳 _sync_sprite_settings 注入）：
         # 动作/移动播完后强制插入一段待机/转向氛围步（M5d，window.py:2561-2576）
         self._animation_gap_seconds = 0.0
+        # 行为掷骰权重（百分比：待机/转向/动作/移动，默认对应 catalog 旧阈值
+        # 10/8/48/34）与长待机提前切出阈值（秒，0 = 关闭）；均由壳热更新注入。
+        self._behavior_idle_pct = 10
+        self._behavior_turn_pct = 8
+        self._behavior_acts_pct = 48
+        self._behavior_move_pct = 34
+        self._idle_early_exit_seconds = _IDLE_EARLY_EXIT_SECS
         # 预测式预热（批10-A1 语义移植）：每 sprite 一个 PredictivePrewarm
         # （预测是按 sprite 的素材池掷的，控制器级共享会跨池串名）。
         # 提前量沿用旧默认 350ms；消费规则单源在 predictive_prewarm.consume
@@ -372,6 +379,32 @@ class BehaviorController:
     def _cancel_gap(st: _SpriteState) -> None:
         """立即结束 gap（点击/拖拽接管打断氛围步，window.py:_cancel_animation_gap）。"""
         st.gap_remaining = 0.0
+
+    def set_behavior_probabilities(self, idle_pct: int, turn_pct: int,
+                                   acts_pct: int, move_pct: int) -> None:
+        """热更新待机/转向/动作/移动百分比权重（0..100，总和归一为 100）。"""
+        from .probability_rebalance import normalize_behavior_probs
+
+        probs = normalize_behavior_probs({
+            "idle": idle_pct,
+            "turn": turn_pct,
+            "acts": acts_pct,
+            "move": move_pct,
+        })
+        self._behavior_idle_pct = probs["idle"]
+        self._behavior_turn_pct = probs["turn"]
+        self._behavior_acts_pct = probs["acts"]
+        self._behavior_move_pct = probs["move"]
+
+    def set_idle_early_exit_seconds(self, seconds: float) -> None:
+        """热更新长待机提前切出阈值（秒，钳制 0..60；0.0 = 关闭提前切出）。"""
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError, OverflowError):
+            value = 0.0
+        if not math.isfinite(value):
+            value = 0.0
+        self._idle_early_exit_seconds = max(0.0, min(60.0, value))
 
     # ---------------------------------------------------------------- 对外 API
     def tick(self, sprites, dt: float) -> None:
@@ -789,8 +822,9 @@ class BehaviorController:
             if st.anim is None:
                 self._enter_idle(sprite, st, self._categories(sprite.library))
             elif (st.gap_remaining <= 0.0
-                    and st.duration > _IDLE_EARLY_EXIT_SECS
-                    and st.elapsed > _IDLE_EARLY_EXIT_SECS):
+                    and self._idle_early_exit_seconds > 0.0
+                    and st.duration > self._idle_early_exit_seconds
+                    and st.elapsed > self._idle_early_exit_seconds):
                 # 长 idle（如 10s 素材）不干等整圈：播过 4.5s 即提前进掷骰链；
                 # 短于/等于 4.5s 的 idle 动画走下面原到点收口，原样播完再切
                 self._roll_next(sprite, st)
@@ -1485,10 +1519,16 @@ class BehaviorController:
                 self._play_predicted(sprite, st, cats, predicted)
                 return
         roll = self.rng.random()
-        if roll < catalog.P_TURN:  # P_IDLE 与 P_TURN 是累计阈值（<0.3 待机，<0.4 转向）
-            action = STATE_IDLE if roll < catalog.P_IDLE else STATE_TURN
-        elif roll < catalog.P_ACTS:
-            action = STATE_ACTS  # 40% 随机动作池（acts 为空时 enter 内回退待机）
+        idle_cut = self._behavior_idle_pct / 100.0
+        turn_cut = (self._behavior_idle_pct + self._behavior_turn_pct) / 100.0
+        acts_cut = (
+            self._behavior_idle_pct + self._behavior_turn_pct
+            + self._behavior_acts_pct
+        ) / 100.0
+        if roll < turn_cut:
+            action = STATE_IDLE if roll < idle_cut else STATE_TURN
+        elif roll < acts_cut:
+            action = STATE_ACTS  # 动作池为空时 enter 内回退待机
         else:
             action = STATE_MOVE
         if action == STATE_MOVE:

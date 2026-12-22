@@ -41,6 +41,7 @@ __all__ = [
     "COLLISION_BICKER_HIGH_J",
     "COLLISION_BICKER_LOW_PROB",
     "COLLISION_BICKER_HIGH_PROB",
+    "COLLISION_BICKER_CHASE_PROB",
 ]
 
 # 角色归类（与 resolve_slot_agent_source 的 auto 规则同源）
@@ -59,6 +60,7 @@ COLLISION_BICKER_LOW_J = 120.0
 COLLISION_BICKER_HIGH_J = 1200.0
 COLLISION_BICKER_LOW_PROB = 0.15
 COLLISION_BICKER_HIGH_PROB = 0.85
+COLLISION_BICKER_CHASE_PROB = 1.0
 
 _AGENT_SOURCES = frozenset({"dsh", "agy"})
 _AGENT_EVENT_STATES = frozenset({"approval", "error", "done"})
@@ -269,28 +271,63 @@ def _coerce_speed(value: Any) -> float:
     return speed
 
 
-def bicker_probability(impact_speed: float, *, context: str = "normal") -> float:
+def _clamp_probability(value: Any, default: float) -> float:
+    """把概率参数钳制到 ``0.0..1.0``；非法/NaN 回退 ``default``。"""
+    try:
+        prob = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if math.isnan(prob):
+        return float(default)
+    if prob <= 0.0:
+        return 0.0
+    if prob >= 1.0:
+        return 1.0
+    return prob
+
+
+def _clamp_seconds(value: Any, default: float) -> float:
+    """把秒数参数钳制到 ``>= 0``；非法/NaN 回退 ``default``。"""
+    try:
+        secs = float(value)
+    except (TypeError, ValueError):
+        return max(0.0, float(default))
+    if math.isnan(secs):
+        return max(0.0, float(default))
+    return max(0.0, secs)
+
+
+def bicker_probability(
+    impact_speed: float,
+    *,
+    context: str = "normal",
+    low_prob: float = COLLISION_BICKER_LOW_PROB,
+    high_prob: float = COLLISION_BICKER_HIGH_PROB,
+    chase_prob: float = COLLISION_BICKER_CHASE_PROB,
+) -> float:
     """给定碰撞冲量/速度，返回出「互怼」的概率。
 
     ``impact_speed`` 直接对应 :class:`pet.sprite_collision.CollisionEvent`
     的 ``j``（px/s 量纲的冲量大小，约化质量 × 恢复系数 × 法向接近速度）。
-    ``context="cursor_chase"`` 时恒为 1.0；``context="normal"`` 时按
-    ``COLLISION_BICKER_LOW_J`` / ``COLLISION_BICKER_HIGH_J`` 做分段线性映射：
-    低速段 0.15，中段线性过渡，高速段 0.85。
+    ``context="cursor_chase"`` 时返回钳制后的 ``chase_prob``（默认 1.0）；
+    ``context="normal"`` 时在 ``COLLISION_BICKER_LOW_J`` /
+    ``COLLISION_BICKER_HIGH_J`` 之间从 ``low_prob`` 到 ``high_prob`` 做分段
+    线性映射（默认 0.15 → 0.85）。支持 ``low_prob > high_prob``（线性递减）。
+    所有概率参数都钳制到 ``0.0..1.0``。
     """
     if _normalize_context(context) == "cursor_chase":
-        return 1.0
+        return _clamp_probability(chase_prob, COLLISION_BICKER_CHASE_PROB)
+    low = _clamp_probability(low_prob, COLLISION_BICKER_LOW_PROB)
+    high = _clamp_probability(high_prob, COLLISION_BICKER_HIGH_PROB)
     speed = _coerce_speed(impact_speed)
     if speed <= COLLISION_BICKER_LOW_J:
-        return COLLISION_BICKER_LOW_PROB
+        return low
     if speed >= COLLISION_BICKER_HIGH_J:
-        return COLLISION_BICKER_HIGH_PROB
+        return high
     t = (speed - COLLISION_BICKER_LOW_J) / (
         COLLISION_BICKER_HIGH_J - COLLISION_BICKER_LOW_J
     )
-    return COLLISION_BICKER_LOW_PROB + (
-        COLLISION_BICKER_HIGH_PROB - COLLISION_BICKER_LOW_PROB
-    ) * t
+    return low + (high - low) * t
 
 
 _MOOD_RNG = random.Random()
@@ -301,17 +338,26 @@ def pick_collision_mood(
     *,
     context: str = "normal",
     rng: Optional[Any] = None,
+    low_prob: float = COLLISION_BICKER_LOW_PROB,
+    high_prob: float = COLLISION_BICKER_HIGH_PROB,
+    chase_prob: float = COLLISION_BICKER_CHASE_PROB,
 ) -> str:
     """按碰撞冲量/上下文抽一次语气：返回 ``"bicker"`` 或 ``"cuddle"``。
 
-    ``context="cursor_chase"`` 恒返回 ``"bicker"`` 且不消耗随机数；
-    其余情况按 :func:`bicker_probability` 的概率用 ``rng.random()`` 抽样。
+    按 :func:`bicker_probability`（可传 ``low_prob`` / ``high_prob`` /
+    ``chase_prob``）的概率用 ``rng.random()`` 抽样；概率为 0 或 1 时直接
+    返回 ``"cuddle"`` / ``"bicker"`` 且不消耗随机数。默认 ``chase_prob=1.0``
+    时 ``context="cursor_chase"`` 仍恒返回 ``"bicker"`` 且零随机消耗。
     ``rng`` 省略时使用模块级默认 ``random.Random()``。
     """
     normalized = _normalize_context(context)
-    if normalized == "cursor_chase":
-        return "bicker"
-    probability = bicker_probability(impact_speed, context=normalized)
+    probability = bicker_probability(
+        impact_speed,
+        context=normalized,
+        low_prob=low_prob,
+        high_prob=high_prob,
+        chase_prob=chase_prob,
+    )
     if probability <= 0.0:
         return "cuddle"
     if probability >= 1.0:
@@ -351,11 +397,16 @@ class DualPetInteractionEngine:
     ----------
     enabled:
         总开关；为 ``False`` 时两个入口都立即返回 ``[]``，不推进轮换也不记冷却。
-        collision_cooldown:
-            同一无序槽位对两次碰撞互动的冷却秒数（默认 0.8s，仅防单次接触
-            多帧连发，不制造用户感知的长冷却）。
+    collision_cooldown:
+        同一无序槽位对两次碰撞互动的冷却秒数（默认 0.8s，仅防单次接触
+        多帧连发，不制造用户感知的长冷却）。
     agent_cooldown:
         同一 ``(source_agent, state)`` 两次联动响应的冷却秒数（默认 15s）。
+    low_bicker_prob / high_bicker_prob:
+        普通碰撞低速 / 高速端的互怼概率（默认 0.15 / 0.85），钳制 0..1。
+    chase_bicker_prob:
+        追逐鼠标时互怼的概率（默认 1.0），钳制 0..1；调低后抽中贴贴时走
+        贴贴池而不是抢鼠标互怼池。
     clock:
         单调时钟（默认 ``time.monotonic``），单测可注入假钟。
     rng:
@@ -370,12 +421,28 @@ class DualPetInteractionEngine:
         enabled: bool = True,
         collision_cooldown: float = DEFAULT_COLLISION_COOLDOWN_SECS,
         agent_cooldown: float = DEFAULT_AGENT_COOLDOWN_SECS,
+        low_bicker_prob: float = COLLISION_BICKER_LOW_PROB,
+        high_bicker_prob: float = COLLISION_BICKER_HIGH_PROB,
+        chase_bicker_prob: float = COLLISION_BICKER_CHASE_PROB,
         clock: Callable[[], float] = time.monotonic,
         rng: Optional[Any] = None,
     ) -> None:
         self.enabled = bool(enabled)
-        self.collision_cooldown = max(0.0, float(collision_cooldown))
-        self.agent_cooldown = max(0.0, float(agent_cooldown))
+        self.collision_cooldown = _clamp_seconds(
+            collision_cooldown, DEFAULT_COLLISION_COOLDOWN_SECS
+        )
+        self.agent_cooldown = _clamp_seconds(
+            agent_cooldown, DEFAULT_AGENT_COOLDOWN_SECS
+        )
+        self.low_bicker_prob = _clamp_probability(
+            low_bicker_prob, COLLISION_BICKER_LOW_PROB
+        )
+        self.high_bicker_prob = _clamp_probability(
+            high_bicker_prob, COLLISION_BICKER_HIGH_PROB
+        )
+        self.chase_bicker_prob = _clamp_probability(
+            chase_bicker_prob, COLLISION_BICKER_CHASE_PROB
+        )
         self._clock = clock if callable(clock) else time.monotonic
         valid_rng = rng is not None and callable(getattr(rng, "random", None))
         self._rng_explicit = bool(valid_rng)
@@ -392,6 +459,40 @@ class DualPetInteractionEngine:
     def set_enabled(self, enabled: bool) -> None:
         """运行时热切总开关（不改动既有冷却记账）。"""
         self.enabled = bool(enabled)
+
+    def update_settings(
+        self,
+        *,
+        enabled: Optional[bool] = None,
+        collision_cooldown: Optional[float] = None,
+        low_bicker_prob: Optional[float] = None,
+        high_bicker_prob: Optional[float] = None,
+        chase_bicker_prob: Optional[float] = None,
+    ) -> None:
+        """动态热更新总开关、碰撞防抖秒数与三类互怼概率。
+
+        仅更新显式传入（非 ``None``）的字段；冷却秒数钳制到 ``>= 0``，
+        概率钳制到 ``0.0..1.0``，非法值保留当前值。不重置既有冷却记账与
+        台词轮换游标，之后调用立即生效。
+        """
+        if enabled is not None:
+            self.enabled = bool(enabled)
+        if collision_cooldown is not None:
+            self.collision_cooldown = _clamp_seconds(
+                collision_cooldown, self.collision_cooldown
+            )
+        if low_bicker_prob is not None:
+            self.low_bicker_prob = _clamp_probability(
+                low_bicker_prob, self.low_bicker_prob
+            )
+        if high_bicker_prob is not None:
+            self.high_bicker_prob = _clamp_probability(
+                high_bicker_prob, self.high_bicker_prob
+            )
+        if chase_bicker_prob is not None:
+            self.chase_bicker_prob = _clamp_probability(
+                chase_bicker_prob, self.chase_bicker_prob
+            )
 
     def reset(self) -> None:
         """清空冷却与轮换状态（供开关重开 / 测试复位使用）。"""
@@ -468,19 +569,32 @@ class DualPetInteractionEngine:
         cat_b = _is_cat_character(char_b) and not fish_b
         speed_value = _coerce_speed(impact_speed)
         context_key = _normalize_context(context)
+        default_probs = (
+            self.low_bicker_prob == COLLISION_BICKER_LOW_PROB
+            and self.high_bicker_prob == COLLISION_BICKER_HIGH_PROB
+            and self.chase_bicker_prob == COLLISION_BICKER_CHASE_PROB
+        )
         legacy_default = (
             context_key != "cursor_chase"
             and not self._rng_explicit
             and speed_value <= 0.0
+            and default_probs
         )
         if legacy_default:
             pool_name = None
-        elif context_key == "cursor_chase":
-            pool_name = "cursor_chase"
         else:
-            pool_name = pick_collision_mood(
-                speed_value, context=context_key, rng=self._rng
+            mood = pick_collision_mood(
+                speed_value,
+                context=context_key,
+                rng=self._rng,
+                low_prob=self.low_bicker_prob,
+                high_prob=self.high_bicker_prob,
+                chase_prob=self.chase_bicker_prob,
             )
+            if context_key == "cursor_chase":
+                pool_name = "cursor_chase" if mood == "bicker" else "cuddle"
+            else:
+                pool_name = mood
 
         if (fish_a and cat_b) or (fish_b and cat_a):
             if pool_name is None:

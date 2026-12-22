@@ -679,26 +679,19 @@ class ModernSettingsDialog(QDialog):
         behavior_layout = QVBoxLayout(behavior_content)
         behavior_layout.setContentsMargins(0, 0, 0, 0)
         behavior_layout.setSpacing(16)
-        behavior_layout.addWidget(
-            SettingsSection(
-                "动画",
-                [
-                    # F06：``playback_speed`` 是**每宠**键（``PER_PET_KEYS``，B7b 起
-                    # 右键菜单的速率也只改被点的那一只），文案不许再说"所有桌宠"。
-                    SettingRow("playback_speed", "播放速率", "控制这只桌宠动画的播放速度。", self.speed_select),
-                    SettingRow("animation_gap", "动作等待间隔", "非待机动作之间的休息时间；0 秒表示连续播放。", self.gap_spin),
-                    SettingRow(
-                        "idle_low_fps",
-                        "省电模式",
-                        settings_pet_controls.idle_low_fps_hint(),
-                        self.idle_low_fps_check,
-                    ),
-                    SettingRow("no_move", "不移动", "暂停桌宠在桌面上的自动移动。", self.no_move_check),
-                    # 鼠标穿透行归「互动 · 输入」（settings_interaction 构建）。
-                ],
-                behavior_content,
-            )
-        )
+        behavior_layout.addWidget(SettingsSection(
+            "动画",
+            [
+                # F06：playback_speed 是每宠键，文案不许再说"所有桌宠"；鼠标穿透行归「互动 · 输入」。
+                SettingRow("playback_speed", "播放速率", "控制这只桌宠动画的播放速度。", self.speed_select),
+                SettingRow("animation_gap", "动作等待间隔", "非待机动作之间的休息时间；0 秒表示连续播放。", self.gap_spin),
+                SettingRow("idle_low_fps", "省电模式", settings_pet_controls.idle_low_fps_hint(), self.idle_low_fps_check),
+                SettingRow("no_move", "不移动", "暂停桌宠在桌面上的自动移动。", self.no_move_check),
+            ],
+            behavior_content,
+        ))
+        for section in settings_pet_controls.probability_sections(self, behavior_content):
+            behavior_layout.addWidget(section)
         behavior_layout.addWidget(
             SettingsSection(
                 "音乐关联",
@@ -1884,6 +1877,7 @@ class ModernSettingsDialog(QDialog):
             "collision_impulse_cap",
             "collision_sound_volume",
         )
+        _ = claim(*settings_pet_controls.probability_row_keys())
         # 音乐关联的故障恢复参数（标题格式 + 播放器路径）另立高级组：组名直说用途。
         # 组序裁定：高频组按使用频率递减（标签 1 内音乐关联第 2），高级组垫底其标签页。
         music_advanced = (
@@ -1916,6 +1910,7 @@ class ModernSettingsDialog(QDialog):
             page_content(
                 [
                     ("动画与移动", claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
+                    *settings_pet_controls.probability_sections(self, pet),
                     ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
                     ("生小肥鱼", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
@@ -2233,6 +2228,7 @@ class ModernSettingsDialog(QDialog):
                 w.setVisible(False)
         # 域页全部装好之后再装「按区直找」：页头跳转条 + 每个分区的组描述。
         settings_page_guide.install(self)
+        settings_pet_controls.restore_probability_descriptions(self)
 
     def _clear_search_matches(self) -> None:
         for row in self._search_rows:
@@ -2507,6 +2503,7 @@ class ModernSettingsDialog(QDialog):
             self.config.set("stream_capture_mode", self.stream_capture_check.isChecked())
         self.config.set("playback_speed", float(self.speed_select.currentData()))
         self.config.set("animation_gap_seconds", self.gap_spin.value())
+        settings_pet_controls.save_probability_settings(self)
         self.config.set("idle_low_fps_enabled", self.idle_low_fps_check.isChecked())
         self.config.set("self_talk_enabled", self.self_talk_check.isChecked())
         self.config.set("self_talk_bubble_style", self.bubble_style_select.currentData())

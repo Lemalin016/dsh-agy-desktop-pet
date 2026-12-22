@@ -9,6 +9,7 @@ import unittest
 from pet import dual_pet_interaction as dpi
 from pet.dual_pet_interaction import (
     COLLISION_BUBBLE_DELAY_MS,
+    COLLISION_BICKER_CHASE_PROB,
     COLLISION_BICKER_HIGH_J,
     COLLISION_BICKER_HIGH_PROB,
     COLLISION_BICKER_LOW_J,
@@ -698,6 +699,366 @@ class CollisionMoodPoolTests(unittest.TestCase):
             )
             generic_pairs.add(_fish_cat_pair(generic_out))
         self.assertEqual(len(generic_pairs), 6)
+
+
+class DynamicSettingsTests(unittest.TestCase):
+    def test_default_probability_constants_and_engine_attributes(self) -> None:
+        self.assertEqual(COLLISION_BICKER_LOW_PROB, 0.15)
+        self.assertEqual(COLLISION_BICKER_HIGH_PROB, 0.85)
+        self.assertEqual(COLLISION_BICKER_CHASE_PROB, 1.0)
+        self.assertAlmostEqual(bicker_probability(0.0), 0.15)
+        self.assertAlmostEqual(bicker_probability(5000.0), 0.85)
+        self.assertEqual(bicker_probability(0.0, context="cursor_chase"), 1.0)
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.15)
+        self.assertAlmostEqual(engine.high_bicker_prob, 0.85)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 1.0)
+
+    def test_bicker_probability_custom_low_high_and_inverted_slope(self) -> None:
+        low_j = COLLISION_BICKER_LOW_J
+        high_j = COLLISION_BICKER_HIGH_J
+        mid_j = (low_j + high_j) / 2.0
+        quarter_j = low_j + (high_j - low_j) * 0.25
+        self.assertAlmostEqual(bicker_probability(0.0, low_prob=0.3), 0.3)
+        self.assertAlmostEqual(
+            bicker_probability(0.0, low_prob=0.3, high_prob=0.9), 0.3
+        )
+        self.assertAlmostEqual(
+            bicker_probability(5000.0, low_prob=0.3, high_prob=0.9), 0.9
+        )
+        self.assertAlmostEqual(
+            bicker_probability(mid_j, low_prob=0.3, high_prob=0.9), 0.6
+        )
+        self.assertAlmostEqual(
+            bicker_probability(quarter_j, low_prob=0.2, high_prob=0.8), 0.35
+        )
+        # low_prob > high_prob 时同样线性插值（斜率反转为递减）
+        self.assertAlmostEqual(
+            bicker_probability(0.0, low_prob=0.9, high_prob=0.1), 0.9
+        )
+        self.assertAlmostEqual(
+            bicker_probability(mid_j, low_prob=0.9, high_prob=0.1), 0.5
+        )
+        self.assertAlmostEqual(
+            bicker_probability(high_j, low_prob=0.9, high_prob=0.1), 0.1
+        )
+        # 两端之外保持夹持，不外推
+        self.assertAlmostEqual(
+            bicker_probability(-100.0, low_prob=0.9, high_prob=0.1), 0.9
+        )
+        self.assertAlmostEqual(
+            bicker_probability(99999.0, low_prob=0.9, high_prob=0.1), 0.1
+        )
+
+    def test_bicker_probability_accepts_chase_prob_and_clamps_all(self) -> None:
+        for speed in (0.0, 660.0, 5000.0, -10.0):
+            self.assertAlmostEqual(
+                bicker_probability(speed, context="cursor_chase", chase_prob=0.4),
+                0.4,
+            )
+            self.assertEqual(
+                bicker_probability(speed, context="cursor_chase", chase_prob=-3.0),
+                0.0,
+            )
+            self.assertEqual(
+                bicker_probability(speed, context="cursor_chase", chase_prob=9.0),
+                1.0,
+            )
+        self.assertEqual(
+            bicker_probability(0.0, low_prob=-1.0, high_prob=0.5), 0.0
+        )
+        self.assertEqual(
+            bicker_probability(0.0, low_prob=0.5, high_prob=2.0), 0.5
+        )
+        self.assertEqual(
+            bicker_probability(5000.0, low_prob=2.0, high_prob=-1.0), 0.0
+        )
+        # 非法 / NaN 值回退缺省
+        self.assertAlmostEqual(bicker_probability(0.0, low_prob="bad"), 0.15)
+        self.assertAlmostEqual(
+            bicker_probability(0.0, low_prob=float("nan")), 0.15
+        )
+        self.assertEqual(
+            bicker_probability(
+                0.0, context="cursor_chase", chase_prob=float("nan")
+            ),
+            1.0,
+        )
+
+    def test_pick_collision_mood_uses_custom_probabilities_and_chase_fallback(self) -> None:
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, low_prob=0.6, high_prob=0.8, rng=_StubRng(0.5)
+            ),
+            "bicker",
+        )
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, low_prob=0.6, high_prob=0.8, rng=_StubRng(0.7)
+            ),
+            "cuddle",
+        )
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, context="cursor_chase", chase_prob=0.4, rng=_StubRng(0.3)
+            ),
+            "bicker",
+        )
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, context="cursor_chase", chase_prob=0.4, rng=_StubRng(0.5)
+            ),
+            "cuddle",
+        )
+        # probability == 0 / 1 短路且不消耗随机数
+        rng = _StubRng(0.0)
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, context="cursor_chase", chase_prob=0.0, rng=rng
+            ),
+            "cuddle",
+        )
+        self.assertEqual(
+            pick_collision_mood(
+                0.0, context="cursor_chase", chase_prob=1.0, rng=rng
+            ),
+            "bicker",
+        )
+        self.assertEqual(rng.calls, 0)
+
+    def test_constructor_accepts_and_clamps_custom_settings(self) -> None:
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            low_bicker_prob=0.4,
+            high_bicker_prob=0.6,
+            chase_bicker_prob=0.25,
+            collision_cooldown=-1.0,
+        )
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.4)
+        self.assertAlmostEqual(engine.high_bicker_prob, 0.6)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 0.25)
+        self.assertEqual(engine.collision_cooldown, 0.0)
+
+        clamped = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            low_bicker_prob=5.0,
+            high_bicker_prob=-2.0,
+            chase_bicker_prob=3.0,
+            collision_cooldown=1.5,
+        )
+        self.assertEqual(clamped.low_bicker_prob, 1.0)
+        self.assertEqual(clamped.high_bicker_prob, 0.0)
+        self.assertEqual(clamped.chase_bicker_prob, 1.0)
+        self.assertEqual(clamped.collision_cooldown, 1.5)
+
+    def test_update_settings_hot_updates_and_clamps(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        engine.update_settings(
+            collision_cooldown=0.25,
+            low_bicker_prob=0.4,
+            high_bicker_prob=0.6,
+            chase_bicker_prob=0.5,
+        )
+        self.assertEqual(engine.collision_cooldown, 0.25)
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.4)
+        self.assertAlmostEqual(engine.high_bicker_prob, 0.6)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 0.5)
+        # 部分更新只动显式传入项
+        engine.update_settings(low_bicker_prob=0.9)
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.9)
+        self.assertAlmostEqual(engine.high_bicker_prob, 0.6)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 0.5)
+        self.assertEqual(engine.collision_cooldown, 0.25)
+        # 越界钳制
+        engine.update_settings(
+            collision_cooldown=-3.0,
+            low_bicker_prob=-1.0,
+            high_bicker_prob=7.0,
+            chase_bicker_prob=2.0,
+        )
+        self.assertEqual(engine.collision_cooldown, 0.0)
+        self.assertEqual(engine.low_bicker_prob, 0.0)
+        self.assertEqual(engine.high_bicker_prob, 1.0)
+        self.assertEqual(engine.chase_bicker_prob, 1.0)
+
+    def test_update_settings_enabled_toggle_preserves_probability_settings(self) -> None:
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), low_bicker_prob=0.3, chase_bicker_prob=0.4
+        )
+        engine.update_settings(enabled=False)
+        self.assertFalse(engine.enabled)
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.3)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 0.4)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.0), [])
+        self.assertEqual(
+            engine.on_agent_event("dsh", "done", _both_bindings(), now=0.0), []
+        )
+        engine.update_settings(enabled=True)
+        self.assertTrue(engine.enabled)
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.0)), 2)
+
+    def test_update_settings_invalid_values_keep_current_settings(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        engine.update_settings(
+            collision_cooldown=1.5, low_bicker_prob=0.3, chase_bicker_prob=0.6
+        )
+        engine.update_settings(
+            collision_cooldown="oops",  # type: ignore[arg-type]
+            low_bicker_prob=float("nan"),
+            high_bicker_prob=None,
+            chase_bicker_prob=float("nan"),
+        )
+        self.assertEqual(engine.collision_cooldown, 1.5)
+        self.assertAlmostEqual(engine.low_bicker_prob, 0.3)
+        self.assertAlmostEqual(engine.high_bicker_prob, 0.85)
+        self.assertAlmostEqual(engine.chase_bicker_prob, 0.6)
+
+    def test_update_settings_changes_collision_cooldown_dynamically(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.0)), 2)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.5), [])
+        engine.update_settings(collision_cooldown=0.2)
+        self.assertEqual(engine.collision_cooldown, 0.2)
+        # 缩短防抖立即生效，且不重置已记账的碰撞时间戳
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.5)), 2)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.6), [])
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.75)), 2)
+        # 调大防抖也能立即收紧
+        engine.update_settings(collision_cooldown=2.0)
+        self.assertEqual(len(engine.on_collision(2, "x", 3, "y", now=10.0)), 2)
+        self.assertEqual(engine.on_collision(2, "x", 3, "y", now=11.5), [])
+        self.assertEqual(len(engine.on_collision(2, "x", 3, "y", now=12.0)), 2)
+
+    def test_update_settings_preserves_rotation_cursor(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        first = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        engine.update_settings(collision_cooldown=0.5)
+        self.assertEqual(
+            engine.on_collision(0, "shenshen", 1, "gemini", now=0.25), []
+        )
+        second = engine.on_collision(0, "shenshen", 1, "gemini", now=0.5)
+        self.assertEqual(len(second), 2)
+        self.assertNotEqual(_fish_cat_pair(first), _fish_cat_pair(second))
+        self.assertEqual(
+            _fish_cat_pair(first), dpi._FISH_CAT_LEGACY_EXCHANGES[0]
+        )
+        self.assertEqual(
+            _fish_cat_pair(second), dpi._FISH_CAT_LEGACY_EXCHANGES[1]
+        )
+
+    def test_low_high_probability_hot_update_changes_mood_pool(self) -> None:
+        rng = _StubRng(0.5)
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=rng
+        )
+        cuddle_pairs = set(dpi._FISH_CAT_CUDDLE_EXCHANGES)
+        bicker_pairs = set(dpi._FISH_CAT_BICKER_EXCHANGES)
+        # 默认低速概率 0.15，抽到 0.5 → 贴贴池
+        low_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", impact_speed=0.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(low_out), cuddle_pairs)
+        # 热更新 low_prob=0.9 后同一随机数 0.5 → 互怼池
+        engine.update_settings(low_bicker_prob=0.9)
+        updated_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", impact_speed=0.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(updated_out), bicker_pairs)
+        self.assertNotIn(_fish_cat_pair(updated_out), cuddle_pairs)
+        # 反转斜率（low=0.9, high=0.1）：高速处抽到 0.5 → 贴贴池
+        engine.update_settings(low_bicker_prob=0.9, high_bicker_prob=0.1)
+        high_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", impact_speed=5000.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(high_out), cuddle_pairs)
+        # 中点概率正好 0.5：draw 0.5 不小于概率 → 贴贴
+        mid_j = (COLLISION_BICKER_LOW_J + COLLISION_BICKER_HIGH_J) / 2.0
+        self.assertAlmostEqual(
+            bicker_probability(mid_j, low_prob=0.9, high_prob=0.1), 0.5
+        )
+        mid_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", impact_speed=mid_j, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(mid_out), cuddle_pairs)
+        # 同样影响通用角色池
+        generic_out = engine.on_collision(
+            2, "alpha", 3, "beta", impact_speed=5000.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(generic_out), set(dpi._GENERIC_CUDDLE_EXCHANGES))
+
+    def test_lowered_chase_probability_uses_cuddle_pool_when_cuddle_wins(self) -> None:
+        rng = _StubRng(0.99)
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=rng
+        )
+        fish_cat_cuddle = set(dpi._FISH_CAT_CUDDLE_EXCHANGES)
+        fish_cat_cursor = set(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES)
+        generic_cuddle = set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        generic_cursor = set(dpi._GENERIC_CURSOR_CHASE_EXCHANGES)
+        # 默认 chase=1.0：追逐恒互怼，走抢鼠标专属池且不消耗随机数
+        default_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", context="cursor_chase"
+        )
+        self.assertIn(_fish_cat_pair(default_out), fish_cat_cursor)
+        self.assertEqual(rng.calls, 0)
+        # 调低 chase_bicker_prob 后抽到贴贴：必须走贴贴池，不能再用互怼池
+        engine.update_settings(chase_bicker_prob=0.5)
+        cuddle_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", context="cursor_chase"
+        )
+        self.assertIn(_fish_cat_pair(cuddle_out), fish_cat_cuddle)
+        self.assertNotIn(_fish_cat_pair(cuddle_out), fish_cat_cursor)
+        self.assertEqual(rng.calls, 1)
+        generic_out = engine.on_collision(
+            2, "alpha", 3, "beta", context="cursor_chase"
+        )
+        self.assertIn(_fish_cat_pair(generic_out), generic_cuddle)
+        self.assertNotIn(_fish_cat_pair(generic_out), generic_cursor)
+        # 调到 0：追逐也恒贴贴且短路不消耗随机数
+        engine.update_settings(chase_bicker_prob=0.0)
+        calls_before = rng.calls
+        forced_cuddle = engine.on_collision(
+            0, "shenshen", 1, "gemini", context="cursor_chase"
+        )
+        self.assertIn(_fish_cat_pair(forced_cuddle), fish_cat_cuddle)
+        self.assertEqual(rng.calls, calls_before)
+
+    def test_lowered_chase_probability_still_uses_cursor_pool_when_bicker_wins(self) -> None:
+        rng = _StubRng(0.1)
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=rng,
+            chase_bicker_prob=0.5,
+        )
+        fish_cat_out = engine.on_collision(
+            0, "shenshen", 1, "gemini", context="cursor_chase"
+        )
+        self.assertIn(
+            _fish_cat_pair(fish_cat_out), set(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES)
+        )
+        generic_out = engine.on_collision(
+            2, "alpha", 3, "beta", context="cursor_chase"
+        )
+        self.assertIn(
+            _fish_cat_pair(generic_out), set(dpi._GENERIC_CURSOR_CHASE_EXCHANGES)
+        )
+        self.assertEqual(rng.calls, 2)
+
+    def test_updated_probabilities_apply_without_explicit_rng(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock(), collision_cooldown=0.0)
+        engine.update_settings(low_bicker_prob=1.0, high_bicker_prob=1.0)
+        for _ in range(5):
+            out = engine.on_collision(0, "alpha", 1, "beta", impact_speed=0.0)
+            self.assertIn(
+                _fish_cat_pair(out), set(dpi._GENERIC_BICKER_EXCHANGES)
+            )
+        engine.update_settings(low_bicker_prob=0.0, high_bicker_prob=0.0)
+        for _ in range(5):
+            out = engine.on_collision(0, "alpha", 1, "beta", impact_speed=0.0)
+            self.assertIn(
+                _fish_cat_pair(out), set(dpi._GENERIC_CUDDLE_EXCHANGES)
+            )
 
 
 if __name__ == "__main__":

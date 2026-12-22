@@ -9,13 +9,17 @@ from __future__ import annotations
 import json
 import sys
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +48,12 @@ from .context_menus.icons import vector_widget_icon
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset
 from .persona_phrases import PUBLIC_DIALOGUE_EVENTS, phrase_keys
 from .persona_template import build_persona_template
+from .probability_rebalance import (
+    LruOrderTracker,
+    normalize_behavior_probs,
+    rebalance_binary_percent,
+    rebalance_group_percent,
+)
 from .settings_widgets import (
     AUDIO_NAME_FILTER,
     BrowserDoubleSpinBox,
@@ -54,6 +64,7 @@ from .settings_widgets import (
     ResourcePathPicker,
     ResponsiveToggleActionRow,
     SettingRow,
+    SettingsSection,
     ToggleSwitch,
     _line_edit,
 )
@@ -795,6 +806,445 @@ def build_pet_controls(host) -> None:
 # ------------------------------------------------------------ 主动识屏
     if sys.platform == "win32" and host.include_ai:
         host._build_proactive_controls()
+
+    _build_probability_controls(host)
+
+
+# ------------------------------------------------------------ 概率设置（行为 / 碰撞）
+
+_BEHAVIOR_PROB_KEYS = ("idle", "turn", "acts", "move")
+_BEHAVIOR_PROB_DEFAULTS = {"idle": 10, "turn": 8, "acts": 48, "move": 34}
+_BEHAVIOR_PROB_META = {
+    "idle": ("待机发呆", "behavior_prob_idle", "待机发呆动画的占比。"),
+    "turn": ("东张西望", "behavior_prob_turn", "东张西望动画的占比。"),
+    "acts": ("随机动作", "behavior_prob_acts", "随机动作动画的占比。"),
+    "move": ("随机移动", "behavior_prob_move", "随机移动的占比。"),
+}
+_BEHAVIOR_PROB_DESCRIPTION = (
+    "四个子项合计始终保持 100%；调整某项时仅优先从最久未调的未锁定项补差，"
+    "可点右侧锁头固定单一项。"
+)
+_COLLISION_PROB_META = (
+    ("low", "低速轻碰", "collision_low_bicker_prob", "低速轻碰时偏贴贴还是偏互怼。"),
+    ("high", "高速猛甩", "collision_high_bicker_prob", "高速猛甩时偏贴贴还是偏互怼。"),
+    ("chase", "抢鼠标追逐期间", "collision_chase_bicker_prob", "抢鼠标追逐期间偏贴贴还是偏互怼。"),
+)
+_COLLISION_PROB_DEFAULTS = {"low": 15, "high": 85, "chase": 100}
+_COLLISION_PROB_DESCRIPTION = (
+    "每行滑块越靠右越偏互怼；中速走撞会自动在低速与高速之间平滑过渡。"
+)
+_PROBABILITY_SECTION_TITLES = ("随机动画与移动概率", "碰撞触发互动概率")
+
+
+def probability_row_keys() -> tuple[str, ...]:
+    """本组设置行键（供域重建 claim 使用；与 SettingRow objectName 对齐）。"""
+    return (
+        "behavior_prob_idle", "behavior_prob_turn", "behavior_prob_acts", "behavior_prob_move",
+        "idle_early_exit_seconds",
+        "collision_low_bicker_prob", "collision_high_bicker_prob", "collision_chase_bicker_prob",
+        "collision_banter_cooldown_seconds", "cursor_chase_enabled", "cursor_chase_interval",
+    )
+
+
+def probability_sections(host, parent) -> list[SettingsSection]:
+    """两张概率设置卡；复用同一批行对象，旧页/域重建都只搬控件不重建状态。"""
+    return [
+        SettingsSection(
+            _PROBABILITY_SECTION_TITLES[0],
+            host.behavior_probability_rows,
+            parent,
+            description=_BEHAVIOR_PROB_DESCRIPTION,
+        ),
+        SettingsSection(
+            _PROBABILITY_SECTION_TITLES[1],
+            host.collision_probability_rows,
+            parent,
+            description=_COLLISION_PROB_DESCRIPTION,
+        ),
+    ]
+
+
+def restore_probability_descriptions(host) -> None:
+    """settings_page_guide 会按 SECTION_GUIDE 重填描述，这里把本组自带描述写回。"""
+    wanted = {
+        _PROBABILITY_SECTION_TITLES[0]: _BEHAVIOR_PROB_DESCRIPTION,
+        _PROBABILITY_SECTION_TITLES[1]: _COLLISION_PROB_DESCRIPTION,
+    }
+    for section in host.findChildren(SettingsSection):
+        label = section.findChild(QLabel, "sectionTitle")
+        if label is not None and label.text() in wanted:
+            section.set_description(wanted[label.text()])
+
+
+def _build_probability_controls(host) -> None:
+    # ---- 随机动画与移动概率
+    host._behavior_prob_syncing = False
+    host.behavior_prob_tracker = LruOrderTracker(_BEHAVIOR_PROB_KEYS)
+    raw_probs = {
+        key: host.config.get(setting_key, _BEHAVIOR_PROB_DEFAULTS[key])
+        for key, (_title, setting_key, _hint) in _BEHAVIOR_PROB_META.items()
+    }
+    probs = normalize_behavior_probs(raw_probs)
+    host._behavior_prob_values = dict(probs)
+    host.behavior_prob_sliders = {}
+    host.behavior_prob_spins = {}
+    host.behavior_prob_locks = {}
+    behavior_rows: list[QWidget] = []
+    for key in _BEHAVIOR_PROB_KEYS:
+        title, setting_key, hint = _BEHAVIOR_PROB_META[key]
+        slider = QSlider(Qt.Orientation.Horizontal, host)
+        slider.setRange(0, 100)
+        slider.setFixedWidth(140)
+        slider.setValue(int(probs[key]))
+        slider.setAccessibleName(f"{title}占比滑块")
+        spin = BrowserSpinBox(host)
+        spin.setRange(0, 100)
+        spin.setSuffix("%")
+        spin.setKeyboardTracking(False)
+        spin.setValue(int(probs[key]))
+        spin.setAccessibleName(f"{title}占比")
+        lock = QToolButton(host)
+        lock.setCheckable(True)
+        lock.setChecked(False)
+        lock.setText("🔓")
+        lock.setToolTip("锁定后调整其他项不会改变本项")
+        lock.setAutoRaise(True)
+        lock.setFixedWidth(28)
+        lock.setCursor(Qt.CursorShape.PointingHandCursor)
+        lock.setAccessibleName(f"锁定{title}")
+        lock.toggled.connect(
+            lambda checked, k=key: _on_behavior_prob_lock_toggled(host, k, checked)
+        )
+        slider.valueChanged.connect(
+            lambda value, k=key: _on_behavior_prob_changed(host, k, int(value))
+        )
+        spin.valueChanged.connect(
+            lambda value, k=key: _on_behavior_prob_changed(host, k, int(value))
+        )
+        host.behavior_prob_sliders[key] = slider
+        host.behavior_prob_spins[key] = spin
+        host.behavior_prob_locks[key] = lock
+        container = QWidget(host)
+        line = QHBoxLayout(container)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        line.addWidget(slider)
+        line.addWidget(spin)
+        line.addWidget(lock)
+        behavior_rows.append(SettingRow(setting_key, title, hint, container))
+
+    host.idle_early_exit_spin = BrowserDoubleSpinBox(host)
+    host.idle_early_exit_spin.setRange(0.0, 60.0)
+    host.idle_early_exit_spin.setSingleStep(0.5)
+    host.idle_early_exit_spin.setDecimals(1)
+    host.idle_early_exit_spin.setSuffix(" 秒")
+    host.idle_early_exit_spin.setValue(float(_float_or_default(
+        host.config.get("idle_early_exit_seconds", 4.5), 4.5, 0.0, 60.0
+    )))
+    behavior_rows.append(SettingRow(
+        "idle_early_exit_seconds",
+        "长待机提前切换",
+        "待机动画超过该时长后提前切换；0 秒表示播完再切。",
+        host.idle_early_exit_spin,
+    ))
+
+    host.behavior_prob_total_label = QLabel("总计 100%", host)
+    host.behavior_prob_total_label.setObjectName("settingHint")
+    host.behavior_prob_defaults_btn = QPushButton("恢复默认", host)
+    host.behavior_prob_defaults_btn.clicked.connect(lambda: _reset_behavior_probs(host))
+    behavior_footer = QWidget(host)
+    behavior_footer_layout = QHBoxLayout(behavior_footer)
+    behavior_footer_layout.setContentsMargins(16, 10, 16, 10)
+    behavior_footer_layout.setSpacing(8)
+    behavior_footer_layout.addWidget(host.behavior_prob_total_label)
+    behavior_footer_layout.addStretch(1)
+    behavior_footer_layout.addWidget(host.behavior_prob_defaults_btn)
+    behavior_rows.append(behavior_footer)
+    host.behavior_probability_rows = behavior_rows
+
+    # ---- 碰撞触发互动概率
+    host._collision_prob_syncing = False
+    host._cursor_chase_syncing = False
+    host.cuddle_prob_spins = {}
+    host.bicker_prob_spins = {}
+    host.bicker_prob_sliders = {}
+    collision_rows: list[QWidget] = []
+    for group, title, setting_key, hint in _COLLISION_PROB_META:
+        default_bicker = _COLLISION_PROB_DEFAULTS[group]
+        bicker_raw = host.config.get(setting_key, default_bicker)
+        bicker = int(round(_float_or_default(
+            bicker_raw, float(default_bicker), 0.0, 100.0
+        )))
+        bicker_val, cuddle_val = rebalance_binary_percent(bicker)
+        cuddle_spin = BrowserSpinBox(host)
+        cuddle_spin.setRange(0, 100)
+        cuddle_spin.setSuffix("%")
+        cuddle_spin.setKeyboardTracking(False)
+        cuddle_spin.setValue(cuddle_val)
+        cuddle_spin.setAccessibleName(f"{title}贴贴比例")
+        bicker_spin = BrowserSpinBox(host)
+        bicker_spin.setRange(0, 100)
+        bicker_spin.setSuffix("%")
+        bicker_spin.setKeyboardTracking(False)
+        bicker_spin.setValue(bicker_val)
+        bicker_spin.setAccessibleName(f"{title}互怼比例")
+        slider = QSlider(Qt.Orientation.Horizontal, host)
+        slider.setRange(0, 100)
+        slider.setFixedWidth(120)
+        slider.setValue(bicker_val)
+        slider.setAccessibleName(f"{title}互怼占比滑块")
+        slider.valueChanged.connect(
+            lambda value, g=group: _on_bicker_value_changed(host, g, int(value))
+        )
+        bicker_spin.valueChanged.connect(
+            lambda value, g=group: _on_bicker_value_changed(host, g, int(value))
+        )
+        cuddle_spin.valueChanged.connect(
+            lambda value, g=group: _on_cuddle_value_changed(host, g, int(value))
+        )
+        host.cuddle_prob_spins[group] = cuddle_spin
+        host.bicker_prob_spins[group] = bicker_spin
+        host.bicker_prob_sliders[group] = slider
+        container = QWidget(host)
+        line = QHBoxLayout(container)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        line.addWidget(QLabel("贴贴", container))
+        line.addWidget(cuddle_spin)
+        line.addWidget(slider)
+        line.addWidget(bicker_spin)
+        line.addWidget(QLabel("互怼", container))
+        collision_rows.append(SettingRow(setting_key, title, hint, container))
+
+    host.collision_banter_cooldown_spin = BrowserDoubleSpinBox(host)
+    host.collision_banter_cooldown_spin.setRange(0.0, 30.0)
+    host.collision_banter_cooldown_spin.setSingleStep(0.1)
+    host.collision_banter_cooldown_spin.setDecimals(1)
+    host.collision_banter_cooldown_spin.setSuffix(" 秒")
+    host.collision_banter_cooldown_spin.setValue(float(_float_or_default(
+        host.config.get("collision_banter_cooldown_seconds", 0.8), 0.8, 0.0, 30.0
+    )))
+    collision_rows.append(SettingRow(
+        "collision_banter_cooldown_seconds",
+        "碰撞气泡防抖",
+        "两次碰撞气泡之间的最短间隔，避免连续碰撞刷屏。",
+        host.collision_banter_cooldown_spin,
+    ))
+
+    host.cursor_chase_check = ToggleSwitch(host)
+    host.cursor_chase_check.setChecked(bool(host.config.get("cursor_chase_enabled", True)))
+    collision_rows.append(SettingRow(
+        "cursor_chase_enabled",
+        "偶尔追逐鼠标",
+        "开启后桌宠会偶尔追着鼠标光标跑。",
+        host.cursor_chase_check,
+    ))
+
+    host.cursor_chase_min_spin = BrowserDoubleSpinBox(host)
+    host.cursor_chase_max_spin = BrowserDoubleSpinBox(host)
+    for spin in (host.cursor_chase_min_spin, host.cursor_chase_max_spin):
+        spin.setRange(5.0, 600.0)
+        spin.setSingleStep(1.0)
+        spin.setDecimals(0)
+        spin.setSuffix(" 秒")
+    chase_min = float(_float_or_default(
+        host.config.get("cursor_chase_min_interval", 25.0), 25.0, 5.0, 600.0
+    ))
+    chase_max = float(_float_or_default(
+        host.config.get("cursor_chase_max_interval", 45.0), 45.0, 5.0, 600.0
+    ))
+    if chase_max < chase_min:
+        chase_max = chase_min
+    host.cursor_chase_min_spin.setValue(chase_min)
+    host.cursor_chase_max_spin.setValue(chase_max)
+    host.cursor_chase_min_spin.setAccessibleName("追鼠标最短触发间隔")
+    host.cursor_chase_max_spin.setAccessibleName("追鼠标最长触发间隔")
+    host.cursor_chase_min_spin.valueChanged.connect(
+        lambda value: _on_chase_min_changed(host, float(value))
+    )
+    host.cursor_chase_max_spin.valueChanged.connect(
+        lambda value: _on_chase_max_changed(host, float(value))
+    )
+    chase_container = QWidget(host)
+    chase_line = QHBoxLayout(chase_container)
+    chase_line.setContentsMargins(0, 0, 0, 0)
+    chase_line.setSpacing(6)
+    chase_line.addWidget(QLabel("最短", chase_container))
+    chase_line.addWidget(host.cursor_chase_min_spin)
+    chase_line.addWidget(QLabel("~", chase_container))
+    chase_line.addWidget(QLabel("最长", chase_container))
+    chase_line.addWidget(host.cursor_chase_max_spin)
+    collision_rows.append(SettingRow(
+        "cursor_chase_interval",
+        "追鼠标触发间隔",
+        "两次追鼠标之间的随机间隔范围。",
+        chase_container,
+    ))
+
+    host.collision_prob_defaults_btn = QPushButton("恢复默认", host)
+    host.collision_prob_defaults_btn.clicked.connect(lambda: _reset_collision_probs(host))
+    collision_footer = QWidget(host)
+    collision_footer_layout = QHBoxLayout(collision_footer)
+    collision_footer_layout.setContentsMargins(16, 10, 16, 10)
+    collision_footer_layout.addStretch(1)
+    collision_footer_layout.addWidget(host.collision_prob_defaults_btn)
+    collision_rows.append(collision_footer)
+    host.collision_probability_rows = collision_rows
+
+
+def _on_behavior_prob_lock_toggled(host, key: str, checked: bool) -> None:
+    host.behavior_prob_locks[key].setText("🔒" if checked else "🔓")
+
+
+def _on_behavior_prob_changed(host, key: str, value: int) -> None:
+    if host._behavior_prob_syncing:
+        return
+    locked = {k for k, button in host.behavior_prob_locks.items() if button.isChecked()}
+    try:
+        host._behavior_prob_syncing = True
+        updated = rebalance_group_percent(
+            host._behavior_prob_values,
+            key,
+            int(value),
+            locked=locked,
+            absorb_order=host.behavior_prob_tracker.absorb_order(exclude=key),
+        )
+        host._behavior_prob_values = dict(updated)
+        total = 0
+        for k in _BEHAVIOR_PROB_KEYS:
+            item_value = int(updated.get(k, host._behavior_prob_values.get(k, 0)))
+            total += item_value
+            host.behavior_prob_spins[k].setValue(item_value)
+            host.behavior_prob_sliders[k].setValue(item_value)
+        host.behavior_prob_total_label.setText(f"总计 {total}%")
+    finally:
+        host._behavior_prob_syncing = False
+    host.behavior_prob_tracker.touch(key)
+
+
+def _reset_behavior_probs(host) -> None:
+    host._behavior_prob_syncing = True
+    try:
+        host._behavior_prob_values = dict(_BEHAVIOR_PROB_DEFAULTS)
+        for key in _BEHAVIOR_PROB_KEYS:
+            value = _BEHAVIOR_PROB_DEFAULTS[key]
+            host.behavior_prob_spins[key].setValue(value)
+            host.behavior_prob_sliders[key].setValue(value)
+            host.behavior_prob_locks[key].setChecked(False)
+            host.behavior_prob_locks[key].setText("🔓")
+        host.idle_early_exit_spin.setValue(4.5)
+        host.behavior_prob_total_label.setText("总计 100%")
+    finally:
+        host._behavior_prob_syncing = False
+    host.behavior_prob_tracker = LruOrderTracker(_BEHAVIOR_PROB_KEYS)
+
+
+def _on_bicker_value_changed(host, group: str, value: int) -> None:
+    if host._collision_prob_syncing:
+        return
+    bicker_val, cuddle_val = rebalance_binary_percent(int(value))
+    host._collision_prob_syncing = True
+    try:
+        host.bicker_prob_spins[group].setValue(bicker_val)
+        host.bicker_prob_sliders[group].setValue(bicker_val)
+        host.cuddle_prob_spins[group].setValue(cuddle_val)
+    finally:
+        host._collision_prob_syncing = False
+
+
+def _on_cuddle_value_changed(host, group: str, value: int) -> None:
+    if host._collision_prob_syncing:
+        return
+    cuddle_val, bicker_val = rebalance_binary_percent(int(value))
+    host._collision_prob_syncing = True
+    try:
+        host.cuddle_prob_spins[group].setValue(cuddle_val)
+        host.bicker_prob_spins[group].setValue(bicker_val)
+        host.bicker_prob_sliders[group].setValue(bicker_val)
+    finally:
+        host._collision_prob_syncing = False
+
+
+def _on_chase_min_changed(host, value: float) -> None:
+    if host._cursor_chase_syncing:
+        return
+    if host.cursor_chase_max_spin.value() < value:
+        host._cursor_chase_syncing = True
+        try:
+            host.cursor_chase_max_spin.setValue(value)
+        finally:
+            host._cursor_chase_syncing = False
+
+
+def _on_chase_max_changed(host, value: float) -> None:
+    if host._cursor_chase_syncing:
+        return
+    if host.cursor_chase_min_spin.value() > value:
+        host._cursor_chase_syncing = True
+        try:
+            host.cursor_chase_min_spin.setValue(value)
+        finally:
+            host._cursor_chase_syncing = False
+
+
+def _reset_collision_probs(host) -> None:
+    host._collision_prob_syncing = True
+    try:
+        for group, _title, _setting_key, _hint in _COLLISION_PROB_META:
+            bicker_val, cuddle_val = rebalance_binary_percent(
+                _COLLISION_PROB_DEFAULTS[group]
+            )
+            host.cuddle_prob_spins[group].setValue(cuddle_val)
+            host.bicker_prob_spins[group].setValue(bicker_val)
+            host.bicker_prob_sliders[group].setValue(bicker_val)
+        host.collision_banter_cooldown_spin.setValue(0.8)
+        host.cursor_chase_check.setChecked(True)
+    finally:
+        host._collision_prob_syncing = False
+    host._cursor_chase_syncing = True
+    try:
+        host.cursor_chase_min_spin.setValue(25.0)
+        host.cursor_chase_max_spin.setValue(45.0)
+    finally:
+        host._cursor_chase_syncing = False
+
+
+def save_probability_settings(host) -> None:
+    """把行为概率与碰撞互动 12 个配置键写回 host.config（联动键整组原子写入防中间态重归一化）。"""
+    config = host.config
+    target = getattr(config, "_main", config)
+    target_data = getattr(target, "data", None)
+
+    behavior_updates = [
+        (_BEHAVIOR_PROB_META[key][1], int(host.behavior_prob_spins[key].value()))
+        for key in _BEHAVIOR_PROB_KEYS
+    ]
+    if isinstance(target_data, dict) and len(behavior_updates) > 1:
+        for setting_key, val in behavior_updates[:-1]:
+            target_data[setting_key] = val
+        config.set(behavior_updates[-1][0], behavior_updates[-1][1])
+    else:
+        for setting_key, val in behavior_updates:
+            config.set(setting_key, val)
+
+    config.set("idle_early_exit_seconds", float(host.idle_early_exit_spin.value()))
+    for group, _title, setting_key, _hint in _COLLISION_PROB_META:
+        config.set(setting_key, int(host.bicker_prob_spins[group].value()))
+    config.set(
+        "collision_banter_cooldown_seconds",
+        float(host.collision_banter_cooldown_spin.value()),
+    )
+    config.set("cursor_chase_enabled", bool(host.cursor_chase_check.isChecked()))
+    chase_min = float(host.cursor_chase_min_spin.value())
+    chase_max = float(host.cursor_chase_max_spin.value())
+    if chase_max < chase_min:
+        chase_max = chase_min
+    if isinstance(target_data, dict):
+        target_data["cursor_chase_min_interval"] = chase_min
+        config.set("cursor_chase_max_interval", chase_max)
+    else:
+        config.set("cursor_chase_min_interval", chase_min)
+        config.set("cursor_chase_max_interval", chase_max)
 
 
 # ------------------------------------------------------------ 灵动岛联动控制器

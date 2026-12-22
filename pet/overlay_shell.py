@@ -1097,11 +1097,31 @@ class OverlayShell(QObject):
             dual_enabled = True
         self._dual_pet_engine = DualPetInteractionEngine(
             enabled=dual_enabled,
+            collision_cooldown=self._clamped_config_float(
+                self._config, "collision_banter_cooldown_seconds",
+                0.8, 0.0, 30.0),
+            low_bicker_prob=self._clamped_config_int(
+                self._config, "collision_low_bicker_prob", 15, 0, 100) / 100.0,
+            high_bicker_prob=self._clamped_config_int(
+                self._config, "collision_high_bicker_prob", 85, 0, 100) / 100.0,
+            chase_bicker_prob=self._clamped_config_int(
+                self._config, "collision_chase_bicker_prob", 100, 0, 100) / 100.0,
             rng=random.Random(),
         )
         # 偶尔追逐鼠标：运行期开关（默认读 config），调度与采样各一只 QTimer。
         self._cursor_chase_enabled = bool(
             self._config.get("cursor_chase_enabled", True))
+        self._cursor_chase_min_interval = self._clamped_config_float(
+            self._config, "cursor_chase_min_interval",
+            _CURSOR_CHASE_DELAY_MIN_S, 5.0, 600.0)
+        self._cursor_chase_max_interval = self._clamped_config_float(
+            self._config, "cursor_chase_max_interval",
+            _CURSOR_CHASE_DELAY_MAX_S, 5.0, 600.0)
+        if self._cursor_chase_max_interval < self._cursor_chase_min_interval:
+            self._cursor_chase_min_interval, self._cursor_chase_max_interval = (
+                self._cursor_chase_max_interval,
+                self._cursor_chase_min_interval,
+            )
         self._cursor_chase_active = False
         self._cursor_chase_until = 0.0
         self._cursor_chase_timer = QTimer(self)
@@ -2983,10 +3003,18 @@ class OverlayShell(QObject):
             timer.stop()
         except RuntimeError:
             return
-        delay_ms = int(round(random.uniform(
-            _CURSOR_CHASE_DELAY_MIN_S,
-            _CURSOR_CHASE_DELAY_MAX_S) * 1000.0))
+        low = float(getattr(
+            self, "_cursor_chase_min_interval", _CURSOR_CHASE_DELAY_MIN_S))
+        high = float(getattr(
+            self, "_cursor_chase_max_interval", _CURSOR_CHASE_DELAY_MAX_S))
+        if high < low:
+            low, high = high, low
+        delay_ms = int(round(random.uniform(low, high) * 1000.0))
         timer.start(max(1, delay_ms))
+
+    def _schedule_cursor_chase(self) -> None:
+        """按当前配置的 min/max 间隔排下一次追逐（``_schedule_next_cursor_chase`` 别名）。"""
+        self._schedule_next_cursor_chase()
 
     def _cursor_chase_blocked(self) -> bool:
         """静默/全屏自动隐藏/整窗不可见时不做追逐。"""
@@ -5292,6 +5320,61 @@ class OverlayShell(QObject):
             except (TypeError, ValueError):
                 gap = 0.0
             host.behavior.animation_gap_seconds = gap
+        # 行为概率随动（4 键归一为总和 100）与长待机提前切出阈值：逐宿主行为控制器热更新
+        from .probability_rebalance import normalize_behavior_probs
+
+        behavior_probs = normalize_behavior_probs({
+            "idle": self._clamped_config_int(
+                cfg, "behavior_prob_idle", 10, 0, 100),
+            "turn": self._clamped_config_int(
+                cfg, "behavior_prob_turn", 8, 0, 100),
+            "acts": self._clamped_config_int(
+                cfg, "behavior_prob_acts", 48, 0, 100),
+            "move": self._clamped_config_int(
+                cfg, "behavior_prob_move", 34, 0, 100),
+        })
+        idle_early_exit = self._clamped_config_float(
+            cfg, "idle_early_exit_seconds", 4.5, 0.0, 60.0)
+        for host in self._hosts:
+            behavior = getattr(host, "behavior", None)
+            if behavior is None:
+                continue
+            set_probs = getattr(behavior, "set_behavior_probabilities", None)
+            if callable(set_probs):
+                set_probs(
+                    behavior_probs["idle"],
+                    behavior_probs["turn"],
+                    behavior_probs["acts"],
+                    behavior_probs["move"],
+                )
+            set_idle_exit = getattr(
+                behavior, "set_idle_early_exit_seconds", None)
+            if callable(set_idle_exit):
+                set_idle_exit(idle_early_exit)
+        # 双宠互动引擎：碰撞互怼概率与防抖冷却热更新（不重置既有冷却/轮换状态）
+        engine = getattr(self, "_dual_pet_engine", None)
+        if engine is not None and callable(getattr(engine, "update_settings", None)):
+            engine.update_settings(
+                collision_cooldown=self._clamped_config_float(
+                    cfg, "collision_banter_cooldown_seconds", 0.8, 0.0, 30.0),
+                low_bicker_prob=self._clamped_config_int(
+                    cfg, "collision_low_bicker_prob", 15, 0, 100) / 100.0,
+                high_bicker_prob=self._clamped_config_int(
+                    cfg, "collision_high_bicker_prob", 85, 0, 100) / 100.0,
+                chase_bicker_prob=self._clamped_config_int(
+                    cfg, "collision_chase_bicker_prob", 100, 0, 100) / 100.0,
+            )
+        # 追鼠标随机调度间隔：5..600 秒且保证 max >= min
+        chase_min = self._clamped_config_float(
+            cfg, "cursor_chase_min_interval",
+            _CURSOR_CHASE_DELAY_MIN_S, 5.0, 600.0)
+        chase_max = self._clamped_config_float(
+            cfg, "cursor_chase_max_interval",
+            _CURSOR_CHASE_DELAY_MAX_S, 5.0, 600.0)
+        if chase_max < chase_min:
+            chase_min, chase_max = chase_max, chase_min
+        self._cursor_chase_min_interval = chase_min
+        self._cursor_chase_max_interval = chase_max
         # 刚刚按 slot 配置重算过资格位 → 同步刷新 stat 签名缓存，下一次目录事件
         # 才能准确判断"slot 配置到底有没有变"（只 stat，不读内容）。
         self._slot_signature_cache = self._slot_config_signatures()
@@ -5393,6 +5476,22 @@ class OverlayShell(QObject):
         except (TypeError, ValueError):
             value = float(default)
         return max(low, min(high, value))
+
+    @staticmethod
+    def _clamped_config_int(cfg, key: str, default: int,
+                            low: int, high: int) -> int:
+        """读一个带上下限的整数键；缺键/坏值/NaN 回退 ``default``（再夹取）。"""
+        raw = cfg.get(key, None)
+        if raw is None:
+            raw = default
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            value = float(default)
+        if not math.isfinite(value):
+            value = float(default)
+        value = max(float(low), min(float(high), value))
+        return int(round(value))
 
     def _sync_sprite_collision_flags(self) -> None:
         """只重算逐 sprite 的**宠物间碰撞资格位**（不动其它任何设置）。
