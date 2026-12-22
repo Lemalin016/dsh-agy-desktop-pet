@@ -198,17 +198,24 @@ def main(
         args = list(sys.argv[1:] if argv is None else argv)
         options = _parse_cli(args)
         stdin_text = ""
-        stream = sys.stdin if stdin is None else stdin
-        if stream is not None:
-            try:
-                is_tty = bool(getattr(stream, "isatty", lambda: False)())
-            except Exception:
-                is_tty = True
-            if not is_tty:
+        force_stdin = any(
+            arg == "--stdin" or arg.startswith("--stdin=") for arg in args
+        )
+        # 显式 --event（且未强制 --stdin）时绝不读 sys.stdin：非交互 shell /
+        # PowerShell 后台任务的 stdin 可能一直不关闭，read() 会永久阻塞。
+        should_read_stdin = force_stdin or not options.get("event")
+        if should_read_stdin:
+            stream = sys.stdin if stdin is None else stdin
+            if stream is not None:
                 try:
-                    stdin_text = stream.read()
+                    is_tty = bool(getattr(stream, "isatty", lambda: False)())
                 except Exception:
-                    stdin_text = ""
+                    is_tty = True
+                if force_stdin or not is_tty:
+                    try:
+                        stdin_text = stream.read()
+                    except Exception:
+                        stdin_text = ""
         payload = build_payload(stdin_text, options)
         if payload is None:
             return 0

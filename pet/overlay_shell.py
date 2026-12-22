@@ -78,6 +78,7 @@ import copy
 import logging
 import math
 import queue
+import random
 import sys
 import threading
 import time
@@ -90,7 +91,7 @@ _IS_MACOS = sys.platform == "darwin"
 import shiboken6
 from PySide6.QtCore import (
     QEvent, QObject, QPoint, QPointF, QRect, QRectF, QTimer, Qt, Signal)
-from PySide6.QtGui import QBitmap, QGuiApplication, QIcon, QImage, QPixmap, QRegion
+from PySide6.QtGui import QBitmap, QCursor, QGuiApplication, QIcon, QImage, QPixmap, QRegion
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
 from . import autostart as autostart_mod
@@ -117,7 +118,7 @@ from .dual_pet_interaction import DualPetInteractionEngine, resolve_slot_agent_s
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset
 from .overlay_peripherals import FullscreenCursorWatcher
 from .overlay_window import OverlayWindow
-from .pet_sprite import INTERACTION_DRAG, INTERACTION_THROWN, PetSprite
+from .pet_sprite import INTERACTION_DRAG, INTERACTION_NORMAL, INTERACTION_THROWN, PetSprite
 from .screen_host import ScreenHost
 from .session_watcher import install_session_watcher
 from .speech_bubble import (
@@ -148,6 +149,14 @@ _LINK_ONESHOT_STATES = (STATE_ACTS, STATE_CLICK, STATE_MOVE)
 _TRAY_ICON_POLL_MS = 500
 _TRAY_ICON_POLL_BUDGET = 20
 _TRAY_ICON_SLOW_POLL_MS = 5000
+
+# 偶尔追逐鼠标：平时随机间隔触发，一次持续数秒；追逐期间按固定节拍重采样光标。
+_CURSOR_CHASE_DELAY_MIN_S = 25.0
+_CURSOR_CHASE_DELAY_MAX_S = 45.0
+_CURSOR_CHASE_DURATION_MIN_S = 7.0
+_CURSOR_CHASE_DURATION_MAX_S = 9.0
+_CURSOR_CHASE_TICK_MS = 400
+_CURSOR_CHASE_SPREAD_PX = 24.0
 
 # 自言自语配图解码缓存的安全余量：气泡出图按显示盒等比适配，呼吸气泡的图像
 # 安全区（``speech_bubble._breath_size_for_content``）在窄配图大小下会比标准盒
@@ -1087,6 +1096,17 @@ class OverlayShell(QObject):
         except Exception:
             dual_enabled = True
         self._dual_pet_engine = DualPetInteractionEngine(enabled=dual_enabled)
+        # 偶尔追逐鼠标：运行期开关（默认读 config），调度与采样各一只 QTimer。
+        self._cursor_chase_enabled = bool(
+            self._config.get("cursor_chase_enabled", True))
+        self._cursor_chase_active = False
+        self._cursor_chase_until = 0.0
+        self._cursor_chase_timer = QTimer(self)
+        self._cursor_chase_timer.setSingleShot(True)
+        self._cursor_chase_timer.timeout.connect(self._on_cursor_chase_timeout)
+        self._cursor_chase_tick_timer = QTimer(self)
+        self._cursor_chase_tick_timer.setInterval(_CURSOR_CHASE_TICK_MS)
+        self._cursor_chase_tick_timer.timeout.connect(self._on_cursor_chase_tick)
         # 多屏宿主表（首位 = 主宿主 = slot0 的窗口；见 screen_host.ScreenHost）。
         # ``_initial_screen`` 只是构造期入参，建出主宿主后一切屏信息都从宿主读。
         self._hosts: list = []
@@ -2898,6 +2918,264 @@ class OverlayShell(QObject):
             return
         self._show_bubble_text_for(sprite, str(text), 3200)
 
+    def _dual_pet_bubble_ready(self, slot) -> bool:
+        """碰撞气泡能否真正上屏：目标 sprite 存在、可见、未被门禁拦下且有气泡面。"""
+        if slot is None:
+            return False
+        sprite = self._sprite_for_slot(slot)
+        if sprite is None or not self._sprite_visible(sprite):
+            return False
+        if not self.isVisible():
+            return False
+        if self._bubble_blocked(sprite):
+            return False
+        try:
+            return self._bubble_for(sprite) is not None
+        except Exception:
+            return False
+
+    # ---- 偶尔追逐鼠标（本地小游戏；不读写持久化，开关由菜单热切）----
+    def get_cursor_chase_enabled(self) -> bool:
+        """当前运行期是否允许偶尔追逐鼠标。"""
+        return bool(getattr(self, "_cursor_chase_enabled", True))
+
+    def set_cursor_chase_enabled(self, enabled: bool) -> None:
+        """热切追逐开关；关闭时立即停表并温和收尾，打开后重新排程。"""
+        self._cursor_chase_enabled = bool(enabled)
+        if not self._cursor_chase_enabled:
+            self._shutdown_cursor_chase()
+            return
+        if getattr(self, "_started", False):
+            self._schedule_next_cursor_chase()
+
+    def _stop_cursor_chase_timers(self) -> None:
+        for attr in ("_cursor_chase_timer", "_cursor_chase_tick_timer"):
+            timer = getattr(self, attr, None)
+            if timer is None:
+                continue
+            try:
+                timer.stop()
+            except RuntimeError:
+                continue
+
+    def _shutdown_cursor_chase(self) -> None:
+        """停止调度/采样并丢弃进行中的追逐（只停发新目标，不打断已有移动）。"""
+        self._cursor_chase_active = False
+        self._cursor_chase_until = 0.0
+        self._stop_cursor_chase_timers()
+
+    def _finish_cursor_chase(self) -> None:
+        """温和收尾：停表、允许当前 walk 自然走完，并排下一次。"""
+        self._shutdown_cursor_chase()
+        if getattr(self, "_started", False) and self.get_cursor_chase_enabled():
+            self._schedule_next_cursor_chase()
+
+    def _schedule_next_cursor_chase(self) -> None:
+        timer = getattr(self, "_cursor_chase_timer", None)
+        if timer is None or not getattr(self, "_started", False):
+            return
+        if not self.get_cursor_chase_enabled():
+            return
+        try:
+            timer.stop()
+        except RuntimeError:
+            return
+        delay_ms = int(round(random.uniform(
+            _CURSOR_CHASE_DELAY_MIN_S,
+            _CURSOR_CHASE_DELAY_MAX_S) * 1000.0))
+        timer.start(max(1, delay_ms))
+
+    def _cursor_chase_blocked(self) -> bool:
+        """静默/全屏自动隐藏/整窗不可见时不做追逐。"""
+        if getattr(self, "_auto_hidden", False):
+            return True
+        try:
+            if not self._any_host_visible():
+                return True
+        except Exception:
+            return True
+        try:
+            if window_alerts.quiet_blocked(self):
+                return True
+        except Exception:
+            logging.debug("overlay: 读取免打扰状态失败", exc_info=True)
+        return False
+
+    def _cursor_chase_no_move(self) -> bool:
+        """no_move 开启（配置或任一宿主行为控制器）时跳过追逐。"""
+        try:
+            if bool(self._config.get("no_move", False)):
+                return True
+        except Exception:
+            pass
+        for host in getattr(self, "_hosts", ()) or ():
+            behavior = getattr(host, "behavior", None)
+            if bool(getattr(behavior, "no_move", False)):
+                return True
+        return False
+
+    def _cursor_chase_sprite_eligible(self, sprite, *, require_idle: bool = False) -> bool:
+        """追逐候选：未拖拽/睡觉/隐藏/飞行/探头，且未处于点击等用户交互态。"""
+        if sprite is None or not self._sprite_visible(sprite):
+            return False
+        if getattr(sprite, "dragging", False) or getattr(sprite, "_dragging", False):
+            return False
+        if (bool(getattr(sprite, "sleeping", False))
+                or bool(getattr(sprite, "is_sleeping", False))
+                or bool(getattr(sprite, "asleep", False))):
+            return False
+        if bool(getattr(sprite, "probe_active", False)):
+            return False
+        if getattr(sprite, "interaction_state", INTERACTION_NORMAL) != INTERACTION_NORMAL:
+            return False
+        behavior = self._cursor_chase_behavior_for(sprite)
+        state = None
+        if behavior is not None:
+            state_of = getattr(behavior, "state_of", None)
+            if callable(state_of):
+                try:
+                    state = state_of(sprite)
+                except Exception:
+                    state = None
+        if state == STATE_CLICK:
+            return False
+        if require_idle and state not in (None, STATE_IDLE):
+            return False
+        return True
+
+    def _cursor_chase_behavior_for(self, sprite):
+        """该 sprite 所在宿主的行为控制器（无宿主返回 None）。"""
+        host = self._host_of(sprite)
+        return getattr(host, "behavior", None) if host is not None else None
+
+    def _cursor_chase_can_start(self) -> bool:
+        if not getattr(self, "_started", False):
+            return False
+        if not self.get_cursor_chase_enabled():
+            return False
+        if self._cursor_chase_blocked() or self._cursor_chase_no_move():
+            return False
+        for host in getattr(self, "_hosts", ()) or ():
+            overlay = getattr(host, "overlay", None)
+            if overlay is None:
+                continue
+            try:
+                if not overlay.isVisible():
+                    continue
+            except RuntimeError:
+                continue
+            for sprite in list(getattr(overlay, "sprites", ()) or ()):
+                if self._cursor_chase_sprite_eligible(sprite, require_idle=True):
+                    return True
+        return False
+
+    def _on_cursor_chase_timeout(self) -> None:
+        if not getattr(self, "_started", False):
+            return
+        if not self.get_cursor_chase_enabled():
+            self._shutdown_cursor_chase()
+            return
+        if self._cursor_chase_active:
+            self._finish_cursor_chase()
+            return
+        if not self._cursor_chase_can_start():
+            self._schedule_next_cursor_chase()
+            return
+        self._cursor_chase_active = True
+        self._cursor_chase_until = time.monotonic() + random.uniform(
+            _CURSOR_CHASE_DURATION_MIN_S,
+            _CURSOR_CHASE_DURATION_MAX_S)
+        tick_timer = getattr(self, "_cursor_chase_tick_timer", None)
+        if tick_timer is not None:
+            tick_timer.start(_CURSOR_CHASE_TICK_MS)
+        self._on_cursor_chase_tick()
+
+    def _cursor_chase_host_at(self, global_pos):
+        for host in list(getattr(self, "_hosts", ()) or ()):
+            overlay = getattr(host, "overlay", None)
+            if overlay is None:
+                continue
+            try:
+                if not overlay.isVisible():
+                    continue
+                if overlay.geometry().contains(global_pos):
+                    return host
+            except RuntimeError:
+                continue
+        return None
+
+    @staticmethod
+    def _cursor_chase_offsets(count: int) -> list:
+        """多宠在指针左右轻微错开，两只刚好汇聚并自然互碰。"""
+        if count <= 1:
+            return [0.0]
+        if count == 2:
+            return [-_CURSOR_CHASE_SPREAD_PX, _CURSOR_CHASE_SPREAD_PX]
+        span = _CURSOR_CHASE_SPREAD_PX * 2.0
+        step = span / float(count - 1)
+        return [-_CURSOR_CHASE_SPREAD_PX + step * i for i in range(count)]
+
+    def _cursor_chase_walk_sprite(self, behavior, sprite, target_cx: float,
+                                  target_cy: float) -> bool:
+        """把目标身体中心换算成 sprite 左上角坐标并交给 walk_to(run=True)。"""
+        try:
+            body = (sprite.body_rect() if hasattr(sprite, "body_rect")
+                    else sprite.rect())
+            pos = sprite.pos
+            px, py = float(pos.x()), float(pos.y())
+            body_cx = float(body.x()) + float(body.width()) / 2.0
+            body_cy = float(body.y()) + float(body.height()) / 2.0
+            tx = px + (float(target_cx) - body_cx)
+            ty = py + (float(target_cy) - body_cy)
+        except Exception:
+            return False
+        try:
+            return bool(behavior.walk_to(sprite, tx, ty, run=True))
+        except Exception:
+            logging.debug("overlay: 追鼠标 walk_to 失败", exc_info=True)
+            return False
+
+    def _on_cursor_chase_tick(self) -> None:
+        active = getattr(self, "_cursor_chase_active", False)
+        if not active:
+            return
+        if not getattr(self, "_started", False) or not self.get_cursor_chase_enabled():
+            self._finish_cursor_chase()
+            return
+        if time.monotonic() >= self._cursor_chase_until:
+            self._finish_cursor_chase()
+            return
+        if self._cursor_chase_blocked() or self._cursor_chase_no_move():
+            self._finish_cursor_chase()
+            return
+        cursor_pos = QCursor.pos()
+        host = self._cursor_chase_host_at(cursor_pos)
+        if host is None:
+            self._finish_cursor_chase()
+            return
+        overlay = getattr(host, "overlay", None)
+        behavior = getattr(host, "behavior", None)
+        walk_to = getattr(behavior, "walk_to", None)
+        if overlay is None or not callable(walk_to):
+            self._finish_cursor_chase()
+            return
+        # 用户正按着鼠标/拖拽窗口时不重定向任何宠，本拍跳过、不打断交互。
+        if (getattr(overlay, "_press_global", None) is not None
+                or getattr(overlay, "_mouse_grab", None) is not None):
+            return
+        local = overlay.mapFromGlobal(cursor_pos)
+        cx, cy = float(local.x()), float(local.y())
+        candidates = [
+            sprite for sprite in list(getattr(overlay, "sprites", ()) or ())
+            if self._cursor_chase_sprite_eligible(sprite)
+        ]
+        if not candidates:
+            return
+        offsets = self._cursor_chase_offsets(len(candidates))
+        for sprite, offset_x in zip(candidates, offsets):
+            self._cursor_chase_walk_sprite(
+                behavior, sprite, cx + offset_x, cy)
+
     def hold_bubble(self, seconds: float) -> None:
         """声明重要气泡占用时长（联动/识屏气泡在此期间让路）。"""
         self._bubble_busy_until = max(
@@ -4181,6 +4459,9 @@ class OverlayShell(QObject):
         self.sync_music_lyric()
         # M5f：音乐自动唱歌轮询（可见即按开关恢复；隐藏期间保持停止）
         self.sync_music_sing()
+        # 偶尔追逐鼠标：启动后先排下一次随机调度（静默/无宠时到点跳过再排）。
+        if self.get_cursor_chase_enabled():
+            self._schedule_next_cursor_chase()
 
     def _show_all_hosts(self) -> None:
         """全部宿主窗口显示 + 起播（整组显隐的唯一入口；进程级驱动器共享）。"""
@@ -4348,6 +4629,7 @@ class OverlayShell(QObject):
             self._run_exit_step('停自我重排定时器', timer.stop)
         # B7b：子宠各自的计时同样停表
         self._run_exit_step('停止子宠自言自语计时', self._stop_all_self_talk_hosts)
+        self._run_exit_step('停止追鼠标定时器', self._shutdown_cursor_chase)
         self._run_exit_step('摘设置命令监听', self._teardown_settings_command_watch)
         # 配图加载守护线程不归 Qt 管（threading.Thread）：换代戳推一格，在飞
         # 批次下一张图前自查作废——否则壳已停、线程还在往壳的缓存里写，进程
@@ -4395,6 +4677,7 @@ class OverlayShell(QObject):
         self._run_exit_step('关闭快速对话', self._close_quick_chat)
         self._run_exit_step('关闭歌词控制器', self.shutdown_music_lyric)
         self._run_exit_step('停音乐唱歌轮询', self._stop_music_sing_polling)
+        self._run_exit_step('停止追鼠标定时器', self._shutdown_cursor_chase)
         bridge = getattr(self, "island_bridge", None)
         if bridge is not None:
             self._run_exit_step('关闭灵动岛桥', bridge.close)
@@ -6849,7 +7132,21 @@ class OverlayShell(QObject):
         instructions = engine.on_collision(
             slot_a, str(cfg_a.get("character", catalog.DEFAULT_CHARACTER) or ""),
             slot_b, str(cfg_b.get("character", catalog.DEFAULT_CHARACTER) or ""),
+            commit=False,
         )
+        if not instructions:
+            return
+        # 至少有一条气泡能真正上屏（目标存在、可见、未被门禁拦下）才记防抖，
+        # 被遮挡/隐藏/飞行丢弃时不白吃冷却。
+        if not any(
+            isinstance(item, dict)
+            and self._dual_pet_bubble_ready(item.get("slot"))
+            for item in instructions
+        ):
+            return
+        commit = getattr(engine, "commit_collision", None)
+        if callable(commit):
+            commit(slot_a, slot_b)
         self._schedule_dual_pet_bubbles(instructions)
 
     def _on_collision_squash(self, event) -> None:

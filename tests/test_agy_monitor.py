@@ -292,6 +292,41 @@ class AgyHookTest(unittest.TestCase):
         self.assertEqual(data["event"], "tool")
         self.assertEqual(data["tool"], "cli_tool")
 
+    def test_cli_event_skips_stdin_read_even_when_not_a_tty(self):
+        class _OpenStdin(io.StringIO):
+            def __init__(self):
+                super().__init__('{"event":"PreToolUse"}')
+                self.read_calls = 0
+
+            def isatty(self):
+                return False
+
+            def read(self, *args, **kwargs):
+                self.read_calls += 1
+                return super().read(*args, **kwargs)
+
+        stream = _OpenStdin()
+        rc = self.hook.main(
+            ["--event", "Stop", "--message", "done"],
+            stdin=stream,
+            env={"DSH_PET_AGY_EVENTS": str(self.events_path)},
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(stream.read_calls, 0)
+        data = json.loads(self._lines()[0])
+        self.assertEqual(data["event"], "Stop")
+        self.assertEqual(data["message"], "done")
+
+    def test_explicit_stdin_flag_still_reads_with_cli_event(self):
+        rc = self._run(
+            ["--stdin", "--event", "Stop"],
+            '{"event":"PreToolUse","session_id":"from-stdin"}',
+        )
+        self.assertEqual(rc, 0)
+        data = json.loads(self._lines()[0])
+        self.assertEqual(data["event"], "Stop")
+        self.assertEqual(data["session_id"], "from-stdin")
+
     def test_truncates_over_2mb_keeping_last_200_lines(self):
         self.events_path.parent.mkdir(parents=True, exist_ok=True)
         pad = "x" * 9000

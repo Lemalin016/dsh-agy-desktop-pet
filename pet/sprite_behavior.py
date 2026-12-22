@@ -108,6 +108,7 @@ THROWN 时后台预热全部 idle 首帧并打飞行期 `_ffr_landing_pinned`，
 from __future__ import annotations
 
 import logging
+import math
 import random
 from concurrent.futures import ThreadPoolExecutor
 from weakref import WeakKeyDictionary
@@ -174,6 +175,17 @@ _ACTS_TAIL_GRACE_MAX_S = 0.5
 #: 帧（实机 80-164ms），冷启动首帧迟到实测最长 384ms，两档都在界内；再大的
 #: 迟到量按有界失败处理，绝不把掷骰链挂在等帧上。
 _IDLE_TAIL_GRACE_S = 0.5
+
+#: 长 idle 动画提前离场的墙钟阈值（秒）：如 12fps×120 帧=10s 的待机素材，
+#: 播过该时长即允许提前结束并进入 _roll_next，避免干等整圈；duration 不超过
+#: 该阈值（短于 4.5s）的 idle 动画保持原样播完再切（见 STATE_IDLE 分支）。
+_IDLE_EARLY_EXIT_SECS = 4.5
+
+#: walk_to 最小有效目标距离（px，宿主局部坐标）：更近视为已到位，返回 False
+_WALK_MIN_TARGET_DISTANCE_PX = 24.0
+#: walk_to(..., run=True) 的有效步幅倍率：步态 cadence 不变、每圈步幅更大
+#: ⇒ 更快到达目标（时长按整圈步态时长累计，仍由 _start_move 同构消费）
+_RUN_STRIDE_FACTOR = 1.5
 
 #: MOVE 圈末等待预算：直接复用 IDLE 那一档 0.5s（见 `_move_tail_done`），不另开
 #: 常数。位置在到点那一 tick 就 snap 收口，等待只推迟**状态切换**（gap/待机），
@@ -501,6 +513,90 @@ class BehaviorController:
             return False
         return True
 
+    def walk_to(self, sprite, target_x: float, target_y: float, *,
+                run: bool = False) -> bool:
+        """走向/跑向宿主局部坐标中的目标点（与 sprite.pos() 同口径的左上角）。
+
+        目标先按 bounds + margin 与身体框几何钳到安全范围，再沿起点→目标
+        直线量化出与 _start_move 同构的移动 plan（anim/target/duration/
+        facing/curve/frames_per_loop/loops/loop_duration，另记 run）。
+        run=True 用 1.5× 有效步幅（整圈步态时长不变）提速到目标。
+
+        按当前朝向与目标方向决定是否经 _enter_turn(pending_move=plan) 平滑
+        转向后走/跑；返回 True = 计划已建立（含转向中待起步），False = 拒绝：
+        正在拖拽/睡觉/被非 normal 接管、探头中、无移动素材、钳制后距离
+        < 24px 或动画时长无效。显式调用会取消当前 gap。
+        """
+        if getattr(sprite, "dragging", False):
+            return False
+        if getattr(sprite, "interaction_state", INTERACTION_NORMAL) != INTERACTION_NORMAL:
+            return False
+        if (bool(getattr(sprite, "sleeping", False))
+                or bool(getattr(sprite, "is_sleeping", False))
+                or bool(getattr(sprite, "asleep", False))):
+            return False
+        if getattr(sprite, "probe_active", False):
+            return False
+        cats = self._categories(sprite.library)
+        moves = cats["moves"]
+        if not moves:
+            return False
+        off_x, off_y, bw, bh = self._body_geometry(sprite)
+        lo_x = float(self.bounds.x()) + self.margin - off_x
+        hi_x = (float(self.bounds.x() + self.bounds.width())
+                - self.margin - off_x - bw)
+        lo_y = float(self.bounds.y()) + self.margin - off_y
+        hi_y = (float(self.bounds.y() + self.bounds.height())
+                - self.margin - off_y - bh)
+        tx = min(max(float(target_x), min(lo_x, hi_x)), max(lo_x, hi_x))
+        ty = min(max(float(target_y), min(lo_y, hi_y)), max(lo_y, hi_y))
+        px, py = float(sprite.pos.x()), float(sprite.pos.y())
+        dx, dy = tx - px, ty - py
+        distance = math.hypot(dx, dy)
+        if distance < _WALK_MIN_TARGET_DISTANCE_PX:
+            return False
+        st = self._states.get(sprite)
+        if st is None:
+            st = self._states[sprite] = _SpriteState()
+            st.predictor = self._make_predictor(sprite)
+        name = self._pick(moves)
+        if name is None:
+            return False
+        lib = sprite.library
+        stride = ((getattr(lib, "move_strides", None) or {}).get(
+            name, catalog.MOVE_STRIDE_DEFAULT_PX)) * float(
+                getattr(sprite, "scale", 1.0))
+        if run:
+            stride *= _RUN_STRIDE_FACTOR
+        loop_duration = self._plan_duration(sprite, name)
+        if loop_duration <= 0:
+            return False
+        loops, moved, duration = movement.quantize_move(
+            distance, stride, distance, loop_duration)
+        if duration <= 0:
+            return False
+        ux, uy = dx / distance, dy / distance
+        target = QPointF(px + ux * moved, py + uy * moved)
+        curve = (getattr(lib, "move_curves", None) or {}).get(name)
+        facing = (("right" if dx > 0 else "left")
+                  if abs(dx) > 1e-6 else sprite.facing)
+        plan = {
+            "anim": name,
+            "target": target,
+            "duration": duration,
+            "facing": facing,
+            "curve": curve,
+            "frames_per_loop": self._frames_per_loop(lib, name, curve),
+            "loops": loops,
+            "loop_duration": loop_duration,
+            "run": bool(run),
+        }
+        self._cancel_gap(st)
+        if facing != sprite.facing and cats["turns"]:
+            self._enter_turn(sprite, st, cats, pending_move=plan)
+            return True
+        return self._start_move(sprite, st, plan)
+
     def state_of(self, sprite) -> str | None:
         """当前行为状态（idle/move/turn/click/acts/drag）；未接管过返回 None。"""
         st = self._states.get(sprite)
@@ -692,6 +788,12 @@ class BehaviorController:
         if st.state == STATE_IDLE:
             if st.anim is None:
                 self._enter_idle(sprite, st, self._categories(sprite.library))
+            elif (st.gap_remaining <= 0.0
+                    and st.duration > _IDLE_EARLY_EXIT_SECS
+                    and st.elapsed > _IDLE_EARLY_EXIT_SECS):
+                # 长 idle（如 10s 素材）不干等整圈：播过 4.5s 即提前进掷骰链；
+                # 短于/等于 4.5s 的 idle 动画走下面原到点收口，原样播完再切
+                self._roll_next(sprite, st)
             elif st.elapsed >= st.duration:
                 # 到点 ≠ 本圈播完（IDLE 圈末收口）：先过圈末闸门再换绑——换绑要把
                 # bind_clip 里旧 clip 的 stop() 落在真圈末上（webm_clip 的软停
@@ -1367,7 +1469,7 @@ class BehaviorController:
         return movement.inward_facing(cx, left, right)
 
     def _roll_next(self, sprite, st: _SpriteState) -> None:
-        """待机播完掷骰：30% 待机 / 10% 转向 / 40% 待机（acts 桶让位）/ 20% 移动。
+        """待机播完掷骰：10% 待机 / 8% 转向 / 48% 动作 / 34% 移动。
 
         探头会话期间移动桶必然落空（_plan_move 闸门），沿既有回退链进动作池/
         待机——「只允许待机/转向」的位移语义由此保证；动作池 clip 只播原地动画，

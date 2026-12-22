@@ -39,7 +39,7 @@ FISH_CHARACTER_IDS = frozenset({"shenshen", "dsh", "dsh1"})
 CAT_MARKER = "gemini"
 
 # 冷却与气泡时序默认值
-DEFAULT_COLLISION_COOLDOWN_SECS = 10.0
+DEFAULT_COLLISION_COOLDOWN_SECS = 0.8
 DEFAULT_AGENT_COOLDOWN_SECS = 15.0
 COLLISION_BUBBLE_DELAY_MS = 900
 
@@ -183,8 +183,9 @@ class DualPetInteractionEngine:
     ----------
     enabled:
         总开关；为 ``False`` 时两个入口都立即返回 ``[]``，不推进轮换也不记冷却。
-    collision_cooldown:
-        同一无序槽位对两次碰撞互动的冷却秒数（默认 10s）。
+        collision_cooldown:
+            同一无序槽位对两次碰撞互动的冷却秒数（默认 0.8s，仅防单次接触
+            多帧连发，不制造用户感知的长冷却）。
     agent_cooldown:
         同一 ``(source_agent, state)`` 两次联动响应的冷却秒数（默认 15s）。
     clock:
@@ -241,6 +242,13 @@ class DualPetInteractionEngine:
         self._cursor[key] = (index + 1) % len(lines)
         return lines[index]
 
+    @staticmethod
+    def _collision_pair_key(slot_a: int, slot_b: int) -> Tuple[int, int]:
+        try:
+            return (min(int(slot_a), int(slot_b)), max(int(slot_a), int(slot_b)))
+        except (TypeError, ValueError):
+            return (id(slot_a), id(slot_b))
+
     # ------------------------------------------------------------ 碰撞互动
     def on_collision(
         self,
@@ -249,21 +257,23 @@ class DualPetInteractionEngine:
         slot_b: int,
         char_b: str,
         now: Optional[float] = None,
+        commit: bool = True,
     ) -> List[Dict[str, Any]]:
         """一次宠物碰撞 → 两条有序气泡指令；冷却中 / 关闭 / 同槽位返回 ``[]``。
 
         冷却键是无序槽位对 ``(min(slot_a, slot_b), max(slot_a, slot_b))``：
-        A 撞 B 与 B 撞 A 共享同一个 10s 窗。返回顺序固定为先 ``slot_a``
+        A 撞 B 与 B 撞 A 共享同一个冷却窗。返回顺序固定为先 ``slot_a``
         （``delay_ms=0``）再 ``slot_b``（``delay_ms=900``），台词按角色归属
         分配（大肥鱼↔极其猫交换时，哪怕大肥鱼在 slot_b，它的台词也发给它）。
+
+        ``commit=False`` 时只按当前冷却判断是否放行并返回指令，不写入冷却
+        时间戳；调用方确认气泡成功上屏后再调用 :meth:`commit_collision`
+        记账，避免气泡被遮挡丢弃时白白吃掉防抖/冷却。
         """
         if not self.enabled or slot_a == slot_b:
             return []
         now_ts = self._now(now)
-        try:
-            pair_key = (min(int(slot_a), int(slot_b)), max(int(slot_a), int(slot_b)))
-        except (TypeError, ValueError):
-            pair_key = (id(slot_a), id(slot_b))
+        pair_key = self._collision_pair_key(slot_a, slot_b)
         last = self._collision_last.get(pair_key)
         if self._in_cooldown(last, now_ts, self.collision_cooldown):
             return []
@@ -282,11 +292,19 @@ class DualPetInteractionEngine:
         else:
             text_a, text_b = self._next_line("generic", _GENERIC_EXCHANGES)
 
-        self._collision_last[pair_key] = now_ts
+        if commit:
+            self._collision_last[pair_key] = now_ts
         return [
             {"slot": slot_a, "text": text_a, "delay_ms": 0},
             {"slot": slot_b, "text": text_b, "delay_ms": COLLISION_BUBBLE_DELAY_MS},
         ]
+
+    def commit_collision(
+        self, slot_a: int, slot_b: int, now: Optional[float] = None,
+    ) -> None:
+        """确认某对槽位的碰撞气泡已成功上屏，记录其冷却时间戳。"""
+        pair_key = self._collision_pair_key(slot_a, slot_b)
+        self._collision_last[pair_key] = self._now(now)
 
     # ------------------------------------------------------------ 跨 Agent 状态联动
     def on_agent_event(

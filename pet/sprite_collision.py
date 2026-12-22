@@ -22,7 +22,7 @@ before_sprites_advance 钩子里调用 tick(sprites, dt)，无 IPC、无选举�
   等价；tick 口径在 M-1 降档后会被放大 15~60 倍，见 SEPARATION_DEBOUNCE_SECS）；
 - 位移分离按求解器的 per-sprite **累计**记账一次写回（``combined`` 的
   total_dx/total_dy），不透支到下一 tick，每只 sprite 只 set_pos 一次；
-- 真撞击阈值：普通对 dv >= 300px/s、撞静态成员放宽到 60px/s、已 thrown
+- 真撞击阈值：普通对 dv >= 120px/s、撞静态成员放宽到 60px/s、已 thrown
   成员继续吸收冲量的下限 50px/s（对齐 window.py 的 COLLISION_HIT_MIN_DV /
   COLLISION_CONTACT_DV_FLOOR 与旧实现的静态放宽分支）；
 - 速度写回过 soft_clamp_speed 软上限（对齐旧实现的限速分支）。
@@ -86,7 +86,7 @@ def capsule_circles(left: float, top: float, width: float, height: float,
     return [[x0 + i * step, axis_y, r] for i in range(n)]
 
 # 真撞击阈值（语义对齐 window.py:147-150 与已退役碰撞客户端的判定分支）
-HIT_MIN_DV = 300.0          # COLLISION_HIT_MIN_DV：普通对 |dv| 阈值 (px/s)
+HIT_MIN_DV = 120.0          # COLLISION_HIT_MIN_DV：普通对 |dv| 阈值 (px/s)
 STATIC_HIT_MIN_DV = 60.0    # 撞静态布景放宽（岛的语义就是"撞上去会弹"）
 CONTACT_DV_FLOOR = 50.0     # 已 thrown 成员继续吸收冲量的下限 (px/s)
 
@@ -120,8 +120,8 @@ SUPPORT_SETTLE_TICKS = 6        # 连续支撑 tick 数达到它 → 收尾回 n
 class CollisionEvent:
     """一次真撞击事件（on_collision 回调负载）。
 
-    只对冲量非零且至少一侧达到真撞击阈值的 pair 触发；轻触（仅位置分离）
-    不触发（对齐现架构"只有有分量的撞击才响"的音效纪律）。
+    普通接触只对冲量非零且至少一侧达到真撞击阈值的 pair 触发；例外：一侧
+    被拖拽、另一侧为普通宠的身体重叠轻碰也会派发（每对 0.24s 去抖）。
     """
     tick: int
     pair: str           # "a|b"（字典序）
@@ -178,6 +178,8 @@ class SpriteCollisionWorld:
         # 纯位置分离去抖：pair -> 最近一次实际应用分离的**墙钟时刻**（秒基；
         # 旧实现记 tick 号，降档后窗口按墙钟放大）
         self._position_only_at: Dict[str, float] = {}
+        # 拖拽轻碰去抖：pair -> 最近一次向 listeners 派发轻碰事件的墙钟时刻
+        self._drag_light_at: Dict[str, float] = {}
         # 静态成员支撑落定：member_id -> 连续被静态成员托住的 tick 数
         self._support_streak: Dict[str, int] = {}
         # 静态成员（灵动岛预留）：member_id -> (left, top, width, height)
@@ -263,6 +265,7 @@ class SpriteCollisionWorld:
                 and not self._static_dirty
                 and not self._overlap_history
                 and not self._position_only_at
+                and not self._drag_light_at
                 and not self._support_streak):
             # 静止豁免（P1/③-1）：无任何成员运动（位置/速度/交互态/缩放/
             # 成员集合全未变）、无静态成员变更、无未结清的重叠/分离去抖——
@@ -572,6 +575,7 @@ class SpriteCollisionWorld:
         # 一次性写回并限速（对齐 coordinator 的 combined 语义 + 客户端单点限速）
         dv_acc: Dict[int, list] = {}
         fired: List[collision.ImpulseResult] = []
+        drag_contacts: List[collision.ImpulseResult] = []
         # 本轮被去抖抑制位置写回的 pair 的 per-member 累计位移（member_id ->
         # [dx, dy]）：这些 pair 的位移不许进合并累计，见下面的位置写回段
         suppressed_by_member: Dict[str, list[float]] = {}
@@ -581,6 +585,11 @@ class SpriteCollisionWorld:
             sprite_b = sprite_by_id.get(res.b)
             if sprite_a is None and sprite_b is None:
                 continue  # 静态对静态（理论不产生，防御）
+            # 拖拽轻碰候选：恰好一侧被拖拽、另一侧为普通宠（静态成员不在
+            # sprite_by_id 中，天然排除），且快照仍有身体重叠分离量。
+            if (res.sep > 0.0 and sprite_a is not None and sprite_b is not None
+                    and self._is_dragging(sprite_a) != self._is_dragging(sprite_b)):
+                drag_contacts.append(res)
             # 纯位置分离去抖（秒基 0.24s ≈ 旧协调者 15 tick 的墙钟等价；降档后
             # 不被放大）：j==0 且 sep>0 的 pair 在去抖窗口内整条跳过，防贴贴抖动
             if res.j == 0.0 and res.sep > 0.0:
@@ -655,7 +664,28 @@ class SpriteCollisionWorld:
             sprite.set_velocity(type(velocity)(vx, vy))
 
         if self._listeners:
+            emitted_pairs = set()
             for res in fired:
+                emitted_pairs.add(res.pair)
+                event = CollisionEvent(
+                    tick=res.tick, pair=res.pair, a=res.a, b=res.b, j=res.j,
+                    nx=res.nx, ny=res.ny,
+                    contact_x=res.contact_x, contact_y=res.contact_y)
+                for listener in list(self._listeners):
+                    listener(event)
+            # 拖拽轻碰：不写回任何位移/速度（拖拽保护在 _apply_results 前段
+            # 已跳过），只按每对 0.24s 去抖向 listeners 补发一次轻碰事件；
+            # 同一 tick 已由真撞击派发过事件的 pair 不重复派发。
+            now = self._clock()
+            for res in drag_contacts:
+                if res.pair in emitted_pairs:
+                    continue
+                last = self._drag_light_at.get(res.pair)
+                if (last is not None
+                        and now - last < self.separation_debounce_secs):
+                    continue
+                self._drag_light_at[res.pair] = now
+                emitted_pairs.add(res.pair)
                 event = CollisionEvent(
                     tick=res.tick, pair=res.pair, a=res.a, b=res.b, j=res.j,
                     nx=res.nx, ny=res.ny,
@@ -736,12 +766,13 @@ class SpriteCollisionWorld:
 
     def _prune_position_only_ticks(self) -> None:
         """去抖表防漏：远超窗口的陈旧条目清掉（sprite 进出/churn 不积累）。"""
-        if not self._position_only_at:
+        if not self._position_only_at and not self._drag_light_at:
             return
         cutoff = self._clock() - self.separation_debounce_secs * 4
-        stale = [p for p, t in self._position_only_at.items() if t < cutoff]
-        for pair in stale:
-            del self._position_only_at[pair]
+        for table in (self._position_only_at, self._drag_light_at):
+            stale = [p for p, t in table.items() if t < cutoff]
+            for pair in stale:
+                del table[pair]
 
     def _prune_position_only_members(self, present: set) -> None:
         """去抖表防漏：成员离场（隐藏退出快照/回收）即清掉它名下的条目。
@@ -751,9 +782,10 @@ class SpriteCollisionWorld:
         抑制掉。配对键口径与求解器一致（``{runtime_id}|{runtime_id}``）。
         表空时 O(1) 早退（稳态零成本）。
         """
-        if not self._position_only_at:
+        if not self._position_only_at and not self._drag_light_at:
             return
-        gone = [p for p in self._position_only_at
-                if not all(part in present for part in p.split("|"))]
-        for pair in gone:
-            del self._position_only_at[pair]
+        for table in (self._position_only_at, self._drag_light_at):
+            gone = [p for p in table
+                    if not all(part in present for part in p.split("|"))]
+            for pair in gone:
+                del table[pair]

@@ -902,6 +902,34 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
 
     dual_act.toggled.connect(_toggle_dual_interaction)
 
+    # 偶尔追逐鼠标（本地小游戏，全局开关；读取运行期状态并热切）
+    chase_act = sub.addAction("偶尔追逐鼠标")
+    chase_act.setCheckable(True)
+    current_chase = bool(pet.cfg.get("cursor_chase_enabled", True))
+    if shell is not None:
+        chase_getter = getattr(shell, "get_cursor_chase_enabled", None)
+        if callable(chase_getter):
+            try:
+                current_chase = bool(chase_getter())
+            except Exception:
+                pass
+    chase_act.setChecked(current_chase)
+
+    def _toggle_cursor_chase(on: bool) -> None:
+        pet.cfg.set("cursor_chase_enabled", bool(on))
+        save = getattr(pet.cfg, "save", None)
+        if callable(save):
+            save()
+        target_shell = shell if shell is not None else getattr(pet, "_shell", None)
+        setter = (getattr(target_shell, "set_cursor_chase_enabled", None)
+                  if target_shell is not None else None)
+        if not callable(setter):
+            setter = getattr(pet, "set_cursor_chase_enabled", None)
+        if callable(setter):
+            setter(bool(on))
+
+    chase_act.toggled.connect(_toggle_cursor_chase)
+
 
 def build_size_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:
     submenu = add_submenu(menu, "大小", "size" if icons else None)

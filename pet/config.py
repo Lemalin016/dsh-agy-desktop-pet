@@ -1165,6 +1165,7 @@ class Config:
             "roleplay_cast": "",
             "mouse_through": False,
             "cursor_hidden_passthrough": True,
+            "cursor_chase_enabled": True,
             "drag_physics": False,
             "drop_gravity": False,  # 静止放手下落：低速松手零初速受重力落地（#219，默认关=旧行为）
             "lock_position": False,  # 锁定位置：桌宠不可拖动（点击仍有效）
@@ -1535,6 +1536,7 @@ class Config:
             "self_talk_bubble_style",
             "mouse_through",
             "cursor_hidden_passthrough",
+            "cursor_chase_enabled",
             "drag_physics",
             "drop_gravity",
             "dialogue_mode",
@@ -1987,6 +1989,7 @@ class Config:
         self.data["animation_gap_seconds"] = _float_or_default(self.data.get("animation_gap_seconds"), DEFAULT_ANIMATION_GAP_SECONDS, 0.0, 3600.0)
         self.data["self_talk_voice_precache_enabled"] = _bool_or_default(self.data.get("self_talk_voice_precache_enabled"), False)
         self.data["cursor_hidden_passthrough"] = _bool_or_default(self.data.get("cursor_hidden_passthrough"), True)
+        self.data["cursor_chase_enabled"] = _bool_or_default(self.data.get("cursor_chase_enabled"), True)
         self.data["allow_cross_screen"] = _bool_or_default(self.data.get("allow_cross_screen"), False)
         self.data["spawn_inherit_size"] = _bool_or_default(self.data.get("spawn_inherit_size"), True)
         self.data["spawn_scale"] = _float_or_default(self.data.get("spawn_scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)

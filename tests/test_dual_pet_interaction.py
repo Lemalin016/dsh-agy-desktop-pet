@@ -7,6 +7,7 @@ import unittest
 
 from pet.dual_pet_interaction import (
     COLLISION_BUBBLE_DELAY_MS,
+    DEFAULT_COLLISION_COOLDOWN_SECS,
     DualPetInteractionEngine,
     resolve_slot_agent_source,
 )
@@ -63,6 +64,14 @@ class ResolveSlotAgentSourceTests(unittest.TestCase):
 
 
 class CollisionInteractionTests(unittest.TestCase):
+    def test_default_collision_cooldown_is_short_debounce(self) -> None:
+        self.assertEqual(DEFAULT_COLLISION_COOLDOWN_SECS, 0.8)
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        self.assertEqual(engine.collision_cooldown, 0.8)
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.0)), 2)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.799), [])
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.8)), 2)
+
     def test_returns_two_ordered_instructions_for_fish_and_cat(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
         out = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
@@ -137,14 +146,14 @@ class CollisionInteractionTests(unittest.TestCase):
         self.assertEqual(len(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)), 2)
         # 反向 (1, 0) 与同向都落在同一个无序对里
         self.assertEqual(engine.on_collision(1, "gemini", 0, "shenshen", now=0.0), [])
-        self.assertEqual(engine.on_collision(0, "shenshen", 1, "gemini", now=9.999), [])
+        self.assertEqual(engine.on_collision(0, "shenshen", 1, "gemini", now=0.799), [])
         # 换角色但槽位对相同，仍被节流
-        self.assertEqual(engine.on_collision(1, "alpha", 0, "beta", now=3.0), [])
+        self.assertEqual(engine.on_collision(1, "alpha", 0, "beta", now=0.4), [])
         # 不同槽位对独立计时
-        out = engine.on_collision(0, "shenshen", 2, "gemini", now=3.0)
+        out = engine.on_collision(0, "shenshen", 2, "gemini", now=0.4)
         self.assertEqual([item["slot"] for item in out], [0, 2])
         # 到点（elapsed == cooldown）恢复
-        self.assertEqual(len(engine.on_collision(1, "gemini", 0, "shenshen", now=10.0)), 2)
+        self.assertEqual(len(engine.on_collision(1, "gemini", 0, "shenshen", now=0.8)), 2)
 
     def test_collision_cooldown_is_configurable(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock(), collision_cooldown=2.5)
@@ -157,27 +166,57 @@ class CollisionInteractionTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=5.0)), 2)
 
+    def test_commit_false_skips_cooldown_until_commit_collision(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        first = engine.on_collision(0, "a", 1, "b", now=0.0, commit=False)
+        self.assertEqual(len(first), 2)
+        # 未记账：立即重试仍放行
+        second = engine.on_collision(0, "a", 1, "b", now=0.1, commit=False)
+        self.assertEqual(len(second), 2)
+        self.assertNotEqual(first[0]["text"], second[0]["text"])
+        # 确认上屏后记账，冷却窗从 commit 时刻开始
+        engine.commit_collision(1, 0, now=0.1)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.5, commit=False), [])
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.85, commit=False), [])
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.95)), 2)
+
+    def test_commit_false_still_respects_existing_cooldown(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.0)), 2)
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=0.4, commit=False), [])
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.8, commit=False)), 2)
+
+    def test_commit_collision_uses_injected_clock_when_now_omitted(self) -> None:
+        clock = _FakeClock(10.0)
+        engine = DualPetInteractionEngine(clock=clock)
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", commit=False)), 2)
+        engine.commit_collision(0, 1)
+        clock.now = 10.5
+        self.assertEqual(engine.on_collision(0, "a", 1, "b"), [])
+        clock.now = 11.0
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b")), 2)
+
     def test_injected_clock_used_when_now_omitted(self) -> None:
         clock = _FakeClock(100.0)
         engine = DualPetInteractionEngine(clock=clock)
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b")), 2)
-        clock.now = 105.0
+        clock.now = 100.5
         self.assertEqual(engine.on_collision(0, "a", 1, "b"), [])
-        clock.now = 110.0
+        clock.now = 101.0
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b")), 2)
 
     def test_explicit_now_overrides_injected_clock(self) -> None:
         clock = _FakeClock(0.0)
         engine = DualPetInteractionEngine(clock=clock)
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=50.0)), 2)
-        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=55.0)), 0)
-        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=60.0)), 2)
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=50.5)), 0)
+        self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=51.0)), 2)
 
     def test_clock_rollback_does_not_deadlock_cooldown(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=100.0)), 2)
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=50.0)), 2)
-        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=55.0), [])
+        self.assertEqual(engine.on_collision(0, "a", 1, "b", now=50.5), [])
 
     def test_same_slot_is_ignored_without_consuming_cooldown(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
