@@ -340,7 +340,9 @@ if (-not $SkipBuild) {
     #    import——本参数是不依赖这种巧合的那一份保证，产物侧的门会把它验回来。
     $rapidocrHidden = @(
         '--hidden-import', 'pet.screen_capture.ocr',
-        '--hidden-import', 'pet.screen_capture.ocr_worker'
+        '--hidden-import', 'pet.screen_capture.ocr_worker',
+        '--hidden-import', 'pet.agent_link.agy_monitor',
+        '--hidden-import', 'pet.dual_pet_interaction'
     )
 
     # DLL 冲突隔离（issue: Qt6Core "procedure not found" / 找不到指定的程序）：
