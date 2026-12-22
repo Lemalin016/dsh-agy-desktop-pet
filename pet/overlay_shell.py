@@ -1095,7 +1095,10 @@ class OverlayShell(QObject):
             dual_enabled = bool(self._config.get("dual_pet_interaction_enabled", True))
         except Exception:
             dual_enabled = True
-        self._dual_pet_engine = DualPetInteractionEngine(enabled=dual_enabled)
+        self._dual_pet_engine = DualPetInteractionEngine(
+            enabled=dual_enabled,
+            rng=random.Random(),
+        )
         # 偶尔追逐鼠标：运行期开关（默认读 config），调度与采样各一只 QTimer。
         self._cursor_chase_enabled = bool(
             self._config.get("cursor_chase_enabled", True))
@@ -7129,10 +7132,28 @@ class OverlayShell(QObject):
             return
         cfg_a = self._sprite_config(sprite_a)
         cfg_b = self._sprite_config(sprite_b)
+        try:
+            impact_speed = float(getattr(event, "j", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            impact_speed = 0.0
+        # 追逐鼠标进行中：_cursor_chase_active 为权威标志，采样定时器
+        # _cursor_chase_tick_timer 仅在追逐期间运行（_cursor_chase_timer 是
+        # 下一次追逐的调度定时器，空闲时也可能亮着，不能当作追逐中）。
+        chasing = bool(getattr(self, "_cursor_chase_active", False))
+        if not chasing:
+            chase_tick_timer = getattr(self, "_cursor_chase_tick_timer", None)
+            try:
+                chasing = bool(
+                    chase_tick_timer is not None and chase_tick_timer.isActive()
+                )
+            except RuntimeError:
+                chasing = False
         instructions = engine.on_collision(
             slot_a, str(cfg_a.get("character", catalog.DEFAULT_CHARACTER) or ""),
             slot_b, str(cfg_b.get("character", catalog.DEFAULT_CHARACTER) or ""),
             commit=False,
+            impact_speed=impact_speed,
+            context="cursor_chase" if chasing else "normal",
         )
         if not instructions:
             return

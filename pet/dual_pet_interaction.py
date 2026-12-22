@@ -7,9 +7,10 @@
 两类本地互动：
 1. :meth:`DualPetInteractionEngine.on_collision` —— 两只桌宠真碰撞时，
    按无序槽位对 ``(min(slot_a, slot_b), max(slot_a, slot_b))`` 冷却节流，
-   返回两条有序气泡指令（第二只延迟 900ms）。其中大肥鱼
-   （``shenshen`` / ``dsh`` / ``dsh1``）↔ 极其猫（``gemini``）使用内置的
-   14 组专属互怼/贴贴对话；其余角色对使用通用趣味对话。
+    返回两条有序气泡指令（第二只延迟 900ms）。其中大肥鱼
+    （``shenshen`` / ``dsh`` / ``dsh1``）↔ 极其猫（``gemini``）与通用角色对
+    各自拆分为贴贴池、互怼池、抢鼠标专属互怼池；按 ``impact_speed``（真实
+    口径为 ``CollisionEvent.j``）与 ``context`` 选择语气，追逐鼠标时恒为互怼。
 2. :meth:`DualPetInteractionEngine.on_agent_event` —— DSH / AGY 任一状态源
    进入 ``approval`` / ``error`` / ``done`` 时，按 ``(source_agent, state)``
    冷却节流，让绑定到**另一个**状态源的伙伴宠弹出一条响应气泡。槽位绑定源
@@ -21,17 +22,25 @@
 
 from __future__ import annotations
 
+import math
+import random
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 __all__ = [
     "DualPetInteractionEngine",
     "resolve_slot_agent_source",
+    "bicker_probability",
+    "pick_collision_mood",
     "FISH_CHARACTER_IDS",
     "CAT_MARKER",
     "COLLISION_BUBBLE_DELAY_MS",
     "DEFAULT_COLLISION_COOLDOWN_SECS",
     "DEFAULT_AGENT_COOLDOWN_SECS",
+    "COLLISION_BICKER_LOW_J",
+    "COLLISION_BICKER_HIGH_J",
+    "COLLISION_BICKER_LOW_PROB",
+    "COLLISION_BICKER_HIGH_PROB",
 ]
 
 # 角色归类（与 resolve_slot_agent_source 的 auto 规则同源）
@@ -43,12 +52,48 @@ DEFAULT_COLLISION_COOLDOWN_SECS = 0.8
 DEFAULT_AGENT_COOLDOWN_SECS = 15.0
 COLLISION_BUBBLE_DELAY_MS = 900
 
+# 碰撞语气概率映射（impact_speed = CollisionEvent.j，单位 px/s 的冲量量纲）：
+# 轻碰 / 低速：15% 互怼、85% 贴贴；j >= 1200（默认质量下相对接近速度约
+# 1320px/s 的猛甩撞击）：85% 互怼、15% 贴贴；中间线性平滑过渡。
+COLLISION_BICKER_LOW_J = 120.0
+COLLISION_BICKER_HIGH_J = 1200.0
+COLLISION_BICKER_LOW_PROB = 0.15
+COLLISION_BICKER_HIGH_PROB = 0.85
+
 _AGENT_SOURCES = frozenset({"dsh", "agy"})
 _AGENT_EVENT_STATES = frozenset({"approval", "error", "done"})
 _AGENT_SOURCE_LABELS = {"dsh": "大肥鱼", "agy": "极其猫"}
 
-# 大肥鱼 ↔ 极其猫专属对话：(大肥鱼台词, 极其猫台词)，共 14 组（>10）
-_FISH_CAT_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+# 大肥鱼 ↔ 极其猫贴贴池（温柔 / 贴贴 / 蹭蹭）：(大肥鱼台词, 极其猫台词)
+_FISH_CAT_CUDDLE_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    ("哎呀，极其猫～本鱼不是故意撞上来的，是鱼鳍自己游过来想蹭蹭你。",
+     "本喵勉强信你一次……那就轻轻蹭一下，不许把本喵的毛弄乱。"),
+    ("极其猫，你身上暖乎乎的，本鱼能靠着你歇一会儿吗？",
+     "可以是可以，但只许安静地靠，本喵的胡须还要晒太阳呢。"),
+    ("嘿，撞个满怀正好，本鱼把今天的抱抱额度分你一半～",
+     "本喵才不缺抱抱……不过你这条鱼挤过来的样子还挺暖和。"),
+    ("极其猫，你的耳朵软乎乎的，本鱼用脑袋轻轻碰一下可以吗？",
+     "就碰一下哦……本喵的耳朵可不是给你当枕头用的。"),
+    ("贴着贴着，本鱼都快忘了自己是在水里还是在猫猫的毛毛里了。",
+     "那就多待一会儿吧，本喵今天心情好，不赶你走。"),
+    ("报告极其猫，本鱼申请和你贴贴充电五分钟！",
+     "申请通过，本喵也顺便充个电……不许乱动，痒。"),
+    ("刚才那一下撞得不疼吧？本鱼给你吹吹毛，呼——呼——",
+     "本喵没事啦，倒是你，别把鱼腥味吹得本喵满鼻子都是。"),
+    ("极其猫，我们并排晒会儿太阳吧，尾巴碰着尾巴就算和好啦。",
+     "谁要跟你的鱼尾巴碰尾巴……好吧，就碰一下下。"),
+    ("轻一点轻一点，本鱼只是想蹭蹭你的胡须，不是要撞翻你。",
+     "本喵知道啦，你这么小心，本喵都不好意思伸爪子了。"),
+    ("哇，软绵绵的！极其猫，你这里可以贴贴吗？",
+     "这里可以……但你要乖乖的，本喵的毛刚梳好呢。"),
+    ("撞到一起就是缘分，本鱼请你吃一口刚出炉的鱼形饼干～",
+     "算你有良心，本喵收下了，分你一半当回礼。"),
+    ("极其猫，今天也谢谢你在这里，本鱼蹭蹭你，就当说晚安啦。",
+     "晚安，笨鱼……本喵就让你多蹭一会儿。"),
+)
+
+# 大肥鱼 ↔ 极其猫互怼池（互怼 / 炸毛 / 斗嘴）
+_FISH_CAT_BICKER_EXCHANGES: Tuple[Tuple[str, str], ...] = (
     ("哎呀！极其猫，你又踩着本鱼的尾巴啦！",
      "明明是你在本喵的领地里横着漂，撞上来还怪我？"),
     ("让让让让，本鱼赶着去干饭！",
@@ -57,37 +102,93 @@ _FISH_CAT_EXCHANGES: Tuple[Tuple[str, str], ...] = (
      "缘分？本喵只看见一条胖鱼在碰瓷。"),
     ("哇！极其猫，你是不是偷偷又胖了一圈？",
      "是毛蓬松！还有，你肚子上的肉先收一收再说话。"),
-    ("贴贴！今天的鱼腥味限定抱抱，不收钱～",
-     "走开走开！本喵的毛要被你蹭湿了啦！"),
-    ("报告！本鱼申请在猫猫旁边躺平三分钟。",
-     "申请驳回——除非你先把刚才撞乱的本喵的胡须扶正。"),
     ("你这一撞，把本鱼脑子里的摸鱼计划都撞出来了！",
      "哦？说来听听，本喵考虑要不要一起摸。"),
-    ("咕噜咕噜……撞得本鱼肚子都叫了。",
-     "正好，本喵也饿了，你说这算不算碰撞出的一顿饭？"),
     ("极其猫！你走路不看路的吗，本鱼差点被你撞飞！",
      "本喵是优雅地路过，是你自己游得太圆了。"),
-    ("嘿嘿，撞一下代表友好，再来一下代表特别喜欢！",
-     "停！本喵只允许一下——最多一下半！"),
-    ("本鱼宣布，这里从今天起改名叫鱼猫相撞角！",
-     "谁要跟你组什么相撞角，本喵只是路过顺便撞了你一下。"),
     ("哎哟喂，闪着本鱼的腰了，补偿补偿！",
      "碰瓷鱼……行吧，本喵分你半块小鱼干，不许再撞了。"),
-    ("检测到毛茸茸障碍物一枚，本鱼决定就地蹭一蹭。",
-     "检测到油腻障碍物一枚，本喵决定……算了，就让你蹭一下吧。"),
     ("今天的碰撞能量已送达，请极其猫签收～",
      "签收完毕，回礼一爪子，请大肥鱼查收。"),
+    ("大肥鱼！你撞得本喵的毛都炸起来了，站好别跑！",
+     "本鱼才没跑，是极其猫你自己炸毛像一团蒲公英。"),
+    ("本鱼警告你，再撞一下本鱼就要翻肚皮抗议了！",
+     "翻肚皮？本喵正好看看你是不是在装死碰瓷。"),
+    ("极其猫，你是不是把本鱼当保龄球了？撞得本鱼七荤八素！",
+     "保龄球哪有这么圆，本喵看你是颗会游泳的汤圆。"),
+    ("刚才那一下是宣战吗？本鱼可不会让着极其猫！",
+     "宣战就宣战，本喵的爪子早就痒了——先让你三招。"),
 )
 
-# 通用角色对对话：(槽位角色 A 台词, 槽位角色 B 台词)
-_GENERIC_EXCHANGES: Tuple[Tuple[str, str], ...] = (
-    ("咦？撞到啦！", "嘿嘿，撞一下就当打过招呼啦～"),
-    ("哎呀，站稳站稳，差点滚成一团！", "没事没事，我扶着……不对，你怎么更重了！"),
-    ("这位朋友，你是不是偷偷跟着我？", "才没有！明明是缘分把我们挤到一块儿了。"),
-    ("嘘——你听，这是不是友谊的碰撞声？", "我只听见啪的一声，还有你肚子在叫。"),
-    ("让一让让一让……哎，来不及了！", "来不及就一起弹开呗，一二三——"),
-    ("碰到你啦，今天的运气是不是要变好？", "那必须的，撞一下算是互相沾沾喜气！"),
+# 大肥鱼 ↔ 极其猫抢鼠标专属互怼池（抢光标 / 逗猫棒 / 别挡路）
+_FISH_CAT_CURSOR_CHASE_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    ("极其猫！你挡在光标前面干嘛，本鱼要追不上了！",
+     "本喵就爱趴在光标上，有本事你从本喵旁边绕过去呀。"),
+    ("别抢别抢！那个跳来跳去的小点是本鱼的逗猫棒！",
+     "什么你的逗猫棒，明明是主人给本喵准备的移动玩具，让开！"),
+    ("极其猫你慢点跑，本鱼跟着光标都快游成陀螺了！",
+     "追不上就认输嘛，本喵可是盯着那个小箭头长大的。"),
+    ("喂喂，别挡路！本鱼要扑光标，你毛茸茸的一团卡在中间算怎么回事！",
+     "本喵偏要挡，谁让你刚才撞得本喵差点从桌上滑下去。"),
+    ("本鱼宣布，从现在起光标归本鱼管，极其猫去追别的！",
+     "本喵否决！光标在哪里本喵就在哪里，你这胖鱼挤不进来的。"),
+    ("你爪子别按着光标，本鱼点不到啦！",
+     "本喵没按，本喵只是在帮主人试试鼠标灵不灵——顺便挡你一下。"),
+    ("极其猫，我们这样撞来撞去，追鼠标追成了斗鸡场！",
+     "还不是你非要跟本喵抢那根看不见的逗猫棒，快点让路！"),
+    ("追光标就追光标，你突然刹住撞本鱼干嘛！",
+     "本喵是在急转弯，是你这条胖鱼自己没刹住贴上来的。"),
 )
+
+# 通用角色贴贴池：(槽位角色 A 台词, 槽位角色 B 台词)
+_GENERIC_CUDDLE_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    ("轻轻撞了一下，就当互相打个招呼吧～", "好呀，那我也轻轻回碰一下，今天也要开开心心的。"),
+    ("哎呀，撞到你啦，没撞疼吧？", "不疼不疼，正好靠一下，你的肩膀还挺暖的。"),
+    ("贴贴一下，把今天的坏心情都撞走～", "那我可要多贴一会儿，把好运都蹭给你。"),
+    ("这么巧在这里碰到你，蹭蹭～", "嘿嘿，我也正想找你待一会儿呢。"),
+    ("撞一下，交换一个软乎乎的抱抱。", "成交！再附赠一个靠靠，不许推开我。"),
+    ("慢点慢点，我们轻轻挨着就好，别弹开啦。", "好，那就挨着站一会儿，像两朵并排的小云。"),
+)
+
+# 通用角色互怼池
+_GENERIC_BICKER_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    ("喂喂，走路看着点，撞到我了！", "是你自己横冲直撞，还好意思怪我？"),
+    ("哎呀，撞得我眼冒金星，你赔！", "赔什么赔，明明是你不看路，我这还疼着呢。"),
+    ("别挤啦，这里明明是我先站的！", "先站到就算你的？我还说是你先撞过来的呢。"),
+    ("你是不是故意的？撞完还装没事！", "谁装了，你自己站不稳还要赖我，哼。"),
+    ("让一让让一让，别挡我路！", "路这么宽偏往我身上撞，你才该让一让。"),
+    ("再撞一下我可要炸毛了！", "炸就炸，谁怕谁，刚才那下还没跟你算账呢。"),
+)
+
+# 通用角色抢鼠标专属互怼池
+_GENERIC_CURSOR_CHASE_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    ("让开让开，你挡住我追鼠标了！", "什么叫我挡路，是你在光标前面挤来挤去！"),
+    ("别抢光标，那是我先看到的！", "先看到又怎样，有本事追上去别撞我呀。"),
+    ("喂，你踩到鼠标指针了，快挪开！", "我是在帮主人按住它，你才别在旁边瞎扑腾。"),
+    ("追光标就好好追，别横着挡道！", "路就这么点宽，你自己撞上来还怪我挡路？"),
+    ("我宣布，这根逗猫棒归我了！", "谁同意了？光标明明在往我这边跑，你快让开！"),
+    ("停停停，我们撞成一团还怎么抢光标！", "那还不快让路，再磨蹭光标都跑到屏幕边上了！"),
+)
+
+# 缺省参数兼容轮换池：仅在未显式注入 rng 且 impact_speed<=0 / normal 时使用，
+# 由显式双池组合成原来的 14 组（鱼猫）与 6 组（通用）确定性轮换。
+_FISH_CAT_LEGACY_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    _FISH_CAT_CUDDLE_EXCHANGES[:7] + _FISH_CAT_BICKER_EXCHANGES[:7]
+)
+_GENERIC_LEGACY_EXCHANGES: Tuple[Tuple[str, str], ...] = (
+    _GENERIC_CUDDLE_EXCHANGES[:3] + _GENERIC_BICKER_EXCHANGES[:3]
+)
+
+_FISH_CAT_POOLS: Dict[str, Tuple[Tuple[str, str], ...]] = {
+    "cuddle": _FISH_CAT_CUDDLE_EXCHANGES,
+    "bicker": _FISH_CAT_BICKER_EXCHANGES,
+    "cursor_chase": _FISH_CAT_CURSOR_CHASE_EXCHANGES,
+}
+_GENERIC_POOLS: Dict[str, Tuple[Tuple[str, str], ...]] = {
+    "cuddle": _GENERIC_CUDDLE_EXCHANGES,
+    "bicker": _GENERIC_BICKER_EXCHANGES,
+    "cursor_chase": _GENERIC_CURSOR_CHASE_EXCHANGES,
+}
 
 # 跨 Agent 状态联动台词：键 (source_agent, state)，占位符 {src}=状态源伙伴，
 # {me}=响应伙伴。全部为本地静态文案，不调用任何模型。
@@ -154,6 +255,73 @@ def _character_label(character_id: Any) -> str:
     return "小伙伴"
 
 
+def _normalize_context(context: Any) -> str:
+    return _normalize_id(context) or "normal"
+
+
+def _coerce_speed(value: Any) -> float:
+    try:
+        speed = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(speed):
+        return 0.0
+    return speed
+
+
+def bicker_probability(impact_speed: float, *, context: str = "normal") -> float:
+    """给定碰撞冲量/速度，返回出「互怼」的概率。
+
+    ``impact_speed`` 直接对应 :class:`pet.sprite_collision.CollisionEvent`
+    的 ``j``（px/s 量纲的冲量大小，约化质量 × 恢复系数 × 法向接近速度）。
+    ``context="cursor_chase"`` 时恒为 1.0；``context="normal"`` 时按
+    ``COLLISION_BICKER_LOW_J`` / ``COLLISION_BICKER_HIGH_J`` 做分段线性映射：
+    低速段 0.15，中段线性过渡，高速段 0.85。
+    """
+    if _normalize_context(context) == "cursor_chase":
+        return 1.0
+    speed = _coerce_speed(impact_speed)
+    if speed <= COLLISION_BICKER_LOW_J:
+        return COLLISION_BICKER_LOW_PROB
+    if speed >= COLLISION_BICKER_HIGH_J:
+        return COLLISION_BICKER_HIGH_PROB
+    t = (speed - COLLISION_BICKER_LOW_J) / (
+        COLLISION_BICKER_HIGH_J - COLLISION_BICKER_LOW_J
+    )
+    return COLLISION_BICKER_LOW_PROB + (
+        COLLISION_BICKER_HIGH_PROB - COLLISION_BICKER_LOW_PROB
+    ) * t
+
+
+_MOOD_RNG = random.Random()
+
+
+def pick_collision_mood(
+    impact_speed: float,
+    *,
+    context: str = "normal",
+    rng: Optional[Any] = None,
+) -> str:
+    """按碰撞冲量/上下文抽一次语气：返回 ``"bicker"`` 或 ``"cuddle"``。
+
+    ``context="cursor_chase"`` 恒返回 ``"bicker"`` 且不消耗随机数；
+    其余情况按 :func:`bicker_probability` 的概率用 ``rng.random()`` 抽样。
+    ``rng`` 省略时使用模块级默认 ``random.Random()``。
+    """
+    normalized = _normalize_context(context)
+    if normalized == "cursor_chase":
+        return "bicker"
+    probability = bicker_probability(impact_speed, context=normalized)
+    if probability <= 0.0:
+        return "cuddle"
+    if probability >= 1.0:
+        return "bicker"
+    source = _MOOD_RNG if rng is None else rng
+    random_fn = getattr(source, "random", None)
+    draw = float(random_fn()) if callable(random_fn) else random.random()
+    return "bicker" if draw < probability else "cuddle"
+
+
 def resolve_slot_agent_source(character_id: str, configured_source: str = "auto") -> str:
     """解析某个槽位绑定的 Agent 状态源。
 
@@ -190,6 +358,10 @@ class DualPetInteractionEngine:
         同一 ``(source_agent, state)`` 两次联动响应的冷却秒数（默认 15s）。
     clock:
         单调时钟（默认 ``time.monotonic``），单测可注入假钟。
+    rng:
+        语气抽样随机源（默认新建 ``random.Random()``）；单测可注入固定种子
+        或桩对象。未显式注入且 ``impact_speed`` 缺省（<=0）时走旧版确定性
+        轮换池，保证缺省参数调用完全向后兼容。
     """
 
     def __init__(
@@ -199,11 +371,15 @@ class DualPetInteractionEngine:
         collision_cooldown: float = DEFAULT_COLLISION_COOLDOWN_SECS,
         agent_cooldown: float = DEFAULT_AGENT_COOLDOWN_SECS,
         clock: Callable[[], float] = time.monotonic,
+        rng: Optional[Any] = None,
     ) -> None:
         self.enabled = bool(enabled)
         self.collision_cooldown = max(0.0, float(collision_cooldown))
         self.agent_cooldown = max(0.0, float(agent_cooldown))
         self._clock = clock if callable(clock) else time.monotonic
+        valid_rng = rng is not None and callable(getattr(rng, "random", None))
+        self._rng_explicit = bool(valid_rng)
+        self._rng = rng if valid_rng else random.Random()
         # 冷却记账
         self._collision_last: Dict[Tuple[int, int], float] = {}
         self._agent_last: Dict[Tuple[str, str], float] = {}
@@ -258,6 +434,8 @@ class DualPetInteractionEngine:
         char_b: str,
         now: Optional[float] = None,
         commit: bool = True,
+        impact_speed: float = 0.0,
+        context: str = "normal",
     ) -> List[Dict[str, Any]]:
         """一次宠物碰撞 → 两条有序气泡指令；冷却中 / 关闭 / 同槽位返回 ``[]``。
 
@@ -269,6 +447,12 @@ class DualPetInteractionEngine:
         ``commit=False`` 时只按当前冷却判断是否放行并返回指令，不写入冷却
         时间戳；调用方确认气泡成功上屏后再调用 :meth:`commit_collision`
         记账，避免气泡被遮挡丢弃时白白吃掉防抖/冷却。
+
+        ``impact_speed`` 传真实碰撞冲量（``CollisionEvent.j``）或实测速度，
+        ``context`` 为 ``"normal"`` / ``"cursor_chase"``。追逐鼠标时恒走
+        抢鼠标专属互怼池；普通碰撞按 :func:`bicker_probability` 选贴贴或互怼池。
+        缺省参数（未注入 ``rng``、``impact_speed<=0``、非追逐）保持旧版 14/6 组
+        混合轮换，完全向后兼容。
         """
         if not self.enabled or slot_a == slot_b:
             return []
@@ -282,15 +466,44 @@ class DualPetInteractionEngine:
         fish_b = _is_fish_character(char_b)
         cat_a = _is_cat_character(char_a) and not fish_a
         cat_b = _is_cat_character(char_b) and not fish_b
+        speed_value = _coerce_speed(impact_speed)
+        context_key = _normalize_context(context)
+        legacy_default = (
+            context_key != "cursor_chase"
+            and not self._rng_explicit
+            and speed_value <= 0.0
+        )
+        if legacy_default:
+            pool_name = None
+        elif context_key == "cursor_chase":
+            pool_name = "cursor_chase"
+        else:
+            pool_name = pick_collision_mood(
+                speed_value, context=context_key, rng=self._rng
+            )
 
         if (fish_a and cat_b) or (fish_b and cat_a):
-            fish_line, cat_line = self._next_line("fish_cat", _FISH_CAT_EXCHANGES)
+            if pool_name is None:
+                fish_line, cat_line = self._next_line(
+                    "fish_cat", _FISH_CAT_LEGACY_EXCHANGES
+                )
+            else:
+                fish_line, cat_line = self._next_line(
+                    "fish_cat:" + pool_name, _FISH_CAT_POOLS[pool_name]
+                )
             if fish_a:
                 text_a, text_b = fish_line, cat_line
             else:
                 text_a, text_b = cat_line, fish_line
         else:
-            text_a, text_b = self._next_line("generic", _GENERIC_EXCHANGES)
+            if pool_name is None:
+                text_a, text_b = self._next_line(
+                    "generic", _GENERIC_LEGACY_EXCHANGES
+                )
+            else:
+                text_a, text_b = self._next_line(
+                    "generic:" + pool_name, _GENERIC_POOLS[pool_name]
+                )
 
         if commit:
             self._collision_last[pair_key] = now_ts

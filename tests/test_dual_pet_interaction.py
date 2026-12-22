@@ -3,12 +3,20 @@
 
 from __future__ import annotations
 
+import random
 import unittest
 
+from pet import dual_pet_interaction as dpi
 from pet.dual_pet_interaction import (
     COLLISION_BUBBLE_DELAY_MS,
+    COLLISION_BICKER_HIGH_J,
+    COLLISION_BICKER_HIGH_PROB,
+    COLLISION_BICKER_LOW_J,
+    COLLISION_BICKER_LOW_PROB,
     DEFAULT_COLLISION_COOLDOWN_SECS,
     DualPetInteractionEngine,
+    bicker_probability,
+    pick_collision_mood,
     resolve_slot_agent_source,
 )
 
@@ -451,6 +459,245 @@ class EnabledSwitchTests(unittest.TestCase):
         self.assertEqual(len(engine.on_collision(0, "a", 1, "b", now=0.0)), 2)
         self.assertEqual(len(engine.on_agent_event("dsh", "done", _both_bindings(), now=0.0)), 1)
         self.assertEqual(len(engine.on_agent_event("dsh", "done", _both_bindings(), now=0.0)), 1)
+
+
+class _StubRng:
+    """固定返回值的随机源桩：可断言是否被消费。"""
+
+    def __init__(self, value: float = 0.0) -> None:
+        self.value = float(value)
+        self.calls = 0
+
+    def random(self) -> float:
+        self.calls += 1
+        return self.value
+
+
+def _fish_cat_pair(out):
+    return (out[0]["text"], out[1]["text"])
+
+
+class CollisionMoodPoolTests(unittest.TestCase):
+    def test_explicit_pools_have_required_sizes_and_unique_exchanges(self) -> None:
+        self.assertGreaterEqual(len(dpi._FISH_CAT_CUDDLE_EXCHANGES), 8)
+        self.assertGreaterEqual(len(dpi._FISH_CAT_BICKER_EXCHANGES), 8)
+        self.assertGreaterEqual(len(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES), 6)
+        for pool in (
+            dpi._FISH_CAT_CUDDLE_EXCHANGES,
+            dpi._FISH_CAT_BICKER_EXCHANGES,
+            dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES,
+            dpi._GENERIC_CUDDLE_EXCHANGES,
+            dpi._GENERIC_BICKER_EXCHANGES,
+            dpi._GENERIC_CURSOR_CHASE_EXCHANGES,
+        ):
+            self.assertTrue(pool)
+            self.assertEqual(len(pool), len(set(pool)))
+        self.assertGreaterEqual(len(dpi._GENERIC_CUDDLE_EXCHANGES), 1)
+        self.assertGreaterEqual(len(dpi._GENERIC_BICKER_EXCHANGES), 1)
+        self.assertGreaterEqual(len(dpi._GENERIC_CURSOR_CHASE_EXCHANGES), 1)
+        # 三套鱼猫池互不串词，避免“贴贴池里混入互怼词”这类假分池。
+        cuddle = set(dpi._FISH_CAT_CUDDLE_EXCHANGES)
+        bicker = set(dpi._FISH_CAT_BICKER_EXCHANGES)
+        cursor = set(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES)
+        self.assertFalse(cuddle & bicker)
+        self.assertFalse(cuddle & cursor)
+        self.assertFalse(bicker & cursor)
+
+    def test_bicker_probability_cursor_chase_is_always_one(self) -> None:
+        for speed in (0.0, 30.0, 660.0, 1200.0, 5000.0, -10.0):
+            self.assertEqual(
+                bicker_probability(speed, context="cursor_chase"), 1.0, speed
+            )
+
+    def test_bicker_probability_normal_piecewise_linear(self) -> None:
+        self.assertAlmostEqual(
+            bicker_probability(0.0, context="normal"), COLLISION_BICKER_LOW_PROB
+        )
+        self.assertAlmostEqual(
+            bicker_probability(COLLISION_BICKER_LOW_J), COLLISION_BICKER_LOW_PROB
+        )
+        self.assertAlmostEqual(
+            bicker_probability(COLLISION_BICKER_HIGH_J), COLLISION_BICKER_HIGH_PROB
+        )
+        self.assertAlmostEqual(
+            bicker_probability(5000.0), COLLISION_BICKER_HIGH_PROB
+        )
+        self.assertAlmostEqual(
+            bicker_probability(0.0, context="normal"), 0.15
+        )
+        self.assertAlmostEqual(
+            bicker_probability(COLLISION_BICKER_HIGH_J), 0.85
+        )
+        mid = (COLLISION_BICKER_LOW_J + COLLISION_BICKER_HIGH_J) / 2.0
+        self.assertAlmostEqual(bicker_probability(mid), 0.5)
+        # 中段斜率恒定、两端夹住中间值，整体单调不减。
+        quarter = (COLLISION_BICKER_LOW_J + mid) / 2.0
+        three_quarter = (mid + COLLISION_BICKER_HIGH_J) / 2.0
+        self.assertAlmostEqual(
+            bicker_probability(mid) - bicker_probability(quarter),
+            bicker_probability(three_quarter) - bicker_probability(mid),
+        )
+        speeds = (0.0, 60.0, 120.0, 300.0, 660.0, 900.0, 1200.0, 2000.0)
+        values = [bicker_probability(speed) for speed in speeds]
+        self.assertEqual(values, sorted(values))
+        self.assertLess(values[0], values[4])
+        self.assertLess(values[4], values[-1])
+
+    def test_pick_collision_mood_cursor_chase_never_consumes_random(self) -> None:
+        for speed in (0.0, 660.0, 5000.0):
+            rng = _StubRng(0.999999)
+            self.assertEqual(
+                pick_collision_mood(speed, context="cursor_chase", rng=rng),
+                "bicker",
+            )
+            self.assertEqual(rng.calls, 0)
+
+    def test_pick_collision_mood_uses_injected_rng_at_boundaries(self) -> None:
+        self.assertEqual(
+            pick_collision_mood(0.0, rng=_StubRng(0.149999)), "bicker"
+        )
+        self.assertEqual(
+            pick_collision_mood(0.0, rng=_StubRng(0.150001)), "cuddle"
+        )
+        self.assertEqual(
+            pick_collision_mood(5000.0, rng=_StubRng(0.849999)), "bicker"
+        )
+        self.assertEqual(
+            pick_collision_mood(5000.0, rng=_StubRng(0.850001)), "cuddle"
+        )
+        mid = (COLLISION_BICKER_LOW_J + COLLISION_BICKER_HIGH_J) / 2.0
+        self.assertEqual(
+            pick_collision_mood(mid, rng=_StubRng(0.499999)), "bicker"
+        )
+        self.assertEqual(
+            pick_collision_mood(mid, rng=_StubRng(0.500001)), "cuddle"
+        )
+
+    def test_engine_cursor_chase_always_hits_fish_cat_cursor_pool(self) -> None:
+        rng = _StubRng(0.999999)  # 普通碰撞会抽到贴贴；追逐必须无视它
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=rng
+        )
+        cursor_pairs = set(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES)
+        seen = set()
+        for speed in (0.0, 660.0, 5000.0):
+            for _ in range(len(cursor_pairs) + 2):
+                out = engine.on_collision(
+                    0, "shenshen", 1, "gemini",
+                    impact_speed=speed, context="cursor_chase",
+                )
+                self.assertEqual(len(out), 2)
+                pair = _fish_cat_pair(out)
+                self.assertIn(pair, cursor_pairs, speed)
+                seen.add(pair)
+        self.assertEqual(seen, cursor_pairs)
+        self.assertEqual(rng.calls, 0)
+
+    def test_engine_cursor_chase_generic_uses_dedicated_cursor_pool(self) -> None:
+        rng = _StubRng(0.999999)
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=rng
+        )
+        cursor_pairs = set(dpi._GENERIC_CURSOR_CHASE_EXCHANGES)
+        for speed in (0.0, 660.0, 5000.0):
+            for _ in range(len(cursor_pairs)):
+                out = engine.on_collision(
+                    0, "alpha", 1, "beta",
+                    impact_speed=speed, context="cursor_chase",
+                )
+                self.assertIn(_fish_cat_pair(out), cursor_pairs, speed)
+        self.assertEqual(rng.calls, 0)
+
+    def test_engine_normal_speed_selects_mood_pool_by_fixed_seed_rate(self) -> None:
+        sample_count = 2000
+        low_speed = 0.0
+        mid_speed = (COLLISION_BICKER_LOW_J + COLLISION_BICKER_HIGH_J) / 2.0
+        high_speed = 5000.0
+        cuddle_pairs = set(dpi._FISH_CAT_CUDDLE_EXCHANGES)
+        bicker_pairs = set(dpi._FISH_CAT_BICKER_EXCHANGES)
+
+        def bicker_rate(speed: float) -> float:
+            engine = DualPetInteractionEngine(
+                clock=_FakeClock(),
+                collision_cooldown=0.0,
+                rng=random.Random(20261222),
+            )
+            bicker_count = 0
+            for _ in range(sample_count):
+                out = engine.on_collision(
+                    0, "shenshen", 1, "gemini",
+                    impact_speed=speed, context="normal",
+                )
+                pair = _fish_cat_pair(out)
+                if pair in bicker_pairs:
+                    bicker_count += 1
+                else:
+                    self.assertIn(pair, cuddle_pairs, speed)
+            return bicker_count / float(sample_count)
+
+        low_rate = bicker_rate(low_speed)
+        mid_rate = bicker_rate(mid_speed)
+        high_rate = bicker_rate(high_speed)
+        self.assertAlmostEqual(low_rate, 0.15, delta=0.05)
+        self.assertAlmostEqual(mid_rate, 0.50, delta=0.05)
+        self.assertAlmostEqual(high_rate, 0.85, delta=0.05)
+        self.assertLess(low_rate, mid_rate)
+        self.assertLess(mid_rate, high_rate)
+
+    def test_engine_generic_pools_follow_mood_and_cursor_context(self) -> None:
+        cuddle_pairs = set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        bicker_pairs = set(dpi._GENERIC_BICKER_EXCHANGES)
+        cursor_pairs = set(dpi._GENERIC_CURSOR_CHASE_EXCHANGES)
+        low_engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=_StubRng(0.99)
+        )
+        low_out = low_engine.on_collision(
+            0, "alpha", 1, "beta", impact_speed=0.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(low_out), cuddle_pairs)
+        high_engine = DualPetInteractionEngine(
+            clock=_FakeClock(), collision_cooldown=0.0, rng=_StubRng(0.01)
+        )
+        high_out = high_engine.on_collision(
+            0, "alpha", 1, "beta", impact_speed=5000.0, context="normal"
+        )
+        self.assertIn(_fish_cat_pair(high_out), bicker_pairs)
+        cursor_out = high_engine.on_collision(
+            0, "alpha", 1, "beta", impact_speed=0.0, context="cursor_chase"
+        )
+        self.assertIn(_fish_cat_pair(cursor_out), cursor_pairs)
+
+    def test_default_arguments_keep_legacy_rotation_and_instruction_shape(self) -> None:
+        engine = DualPetInteractionEngine(clock=_FakeClock())
+        out = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        self.assertEqual(len(out), 2)
+        for item in out:
+            self.assertEqual(set(item.keys()), {"slot", "text", "delay_ms"})
+        self.assertEqual(
+            _fish_cat_pair(out), dpi._FISH_CAT_LEGACY_EXCHANGES[0]
+        )
+        # 显式传默认值（impact_speed=0.0, context="normal"）与缺省调用等价：
+        # 不注入 rng 时继续走旧版确定性轮换，而不是随机换池。
+        explicit = engine.on_collision(
+            0, "shenshen", 1, "gemini", now=10.0,
+            impact_speed=0.0, context="normal",
+        )
+        self.assertEqual(
+            _fish_cat_pair(explicit), dpi._FISH_CAT_LEGACY_EXCHANGES[1]
+        )
+        fresh = DualPetInteractionEngine(clock=_FakeClock())
+        self.assertEqual(
+            fresh.on_collision(0, "shenshen", 1, "gemini", now=0.0),
+            out,
+        )
+        generic_pairs = set()
+        for i in range(6):
+            generic_out = engine.on_collision(
+                2, "alpha", 3, "beta", now=20.0 + i,
+                impact_speed=0.0, context="normal",
+            )
+            generic_pairs.add(_fish_cat_pair(generic_out))
+        self.assertEqual(len(generic_pairs), 6)
 
 
 if __name__ == "__main__":
