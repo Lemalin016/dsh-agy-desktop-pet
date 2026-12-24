@@ -322,7 +322,7 @@ def build_pet_controls(host) -> None:
     # 静止放手下落（#219）：低速松手零初速受重力落地。独立于「拖动物理」——
     # 拖动物理关时低速松手同样是「原地放下」，用户要的下落不该被那个开关挡住。
     host.drop_gravity_check = ToggleSwitch(host)
-    host.drop_gravity_check.setChecked(bool(host.config.get("drop_gravity", False)))
+    host.drop_gravity_check.setChecked(bool(host.config.get("drop_gravity", True)))
     if not _is_overlay_topology():
         # 静止放手下落只被 sprite 路径消费（pet_sprite；legacy 的 PetWindow 没有
         # 对应行为）。捕获模式接通后 legacy 已是真实用户路径，开关摆在那里改了
@@ -1098,6 +1098,7 @@ _SLOT_FILE_RE = re.compile(r"^config-slot-(\d+)\.json$")
 def _sync_slot_profiles_for_character(host, char_id: str, global_map: dict) -> None:
     """把托盘全局角色覆写投影进所有同角色已有 slot 档案（清旧单宠覆写）。"""
     from . import pet_profiles
+    from .slot_id import parse_profile_filename
 
     config_dir = getattr(host.config, "dir", None)
     if config_dir is None:
@@ -1107,10 +1108,9 @@ def _sync_slot_profiles_for_character(host, char_id: str, global_map: dict) -> N
     except OSError:
         return
     for path in paths:
-        match = _SLOT_FILE_RE.match(path.name)
-        if match is None:
+        slot = parse_profile_filename(path.name)
+        if slot is None:
             continue
-        slot = int(match.group(1))
         try:
             profile = pet_profiles.read_slot_profile(config_dir, slot)
         except Exception:

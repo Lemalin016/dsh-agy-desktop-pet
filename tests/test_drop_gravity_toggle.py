@@ -65,16 +65,34 @@ def _write_config(tmp_path, payload: dict) -> None:
 
 
 # ---------------------------------------------------------------- ① 配置键契约
-def test_default_is_off_and_survives_round_trip(tmp_path):
-    """默认关闭（现状语义）；set → save → 重载仍为开（reload 白名单覆盖）。"""
+def test_default_is_on_and_explicit_false_survives_round_trip(tmp_path):
+    """默认开启（2026-12-24 起）；显式 set(False) → save → 重载仍为关，改回开同样往返。"""
     cfg = _slot0_config(tmp_path)
-    assert cfg.get("drop_gravity") is False          # 默认关 = 现状
+    assert cfg.get("drop_gravity") is True           # 默认开
 
+    cfg.set("drop_gravity", False)
+    assert cfg.save() is True
+    assert _slot0_config(tmp_path).get("drop_gravity") is False
+    assert _slot0_config(tmp_path).data["drop_gravity"] is False
+
+    cfg = _slot0_config(tmp_path)
     cfg.set("drop_gravity", True)
     assert cfg.save() is True
 
     assert _slot0_config(tmp_path).get("drop_gravity") is True
     assert _slot0_config(tmp_path).data["drop_gravity"] is True
+
+
+def test_missing_key_defaults_to_on_but_explicit_false_is_kept(tmp_path):
+    """未写该键的旧配置取新默认 True；显式写过 false 的旧配置保留用户值。"""
+    _write_config(tmp_path, {"version": 4})
+    assert Config(base=tmp_path).data["drop_gravity"] is True
+
+    _write_config(tmp_path, {"version": 4, "drop_gravity": False})
+    assert Config(base=tmp_path).data["drop_gravity"] is False
+
+    _write_config(tmp_path, {"version": 4, "drop_gravity": "false"})
+    assert Config(base=tmp_path).data["drop_gravity"] is False
 
 
 def test_string_false_is_not_truthy(tmp_path):
@@ -147,7 +165,7 @@ def test_per_slot_value_applies_to_that_pet_only(tmp_path):
 
 # ---------------------------------------------------------------- ③ 设置页
 def test_settings_row_reads_and_writes_the_key(tmp_path):
-    """设置页行与 config 双向：读当前值、勾选后 _save 写回。"""
+    """设置页行与 config 双向：默认读为开、取消勾选后 _save 写回显式 False。"""
     from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
 
     cfg = Config(base=tmp_path)
@@ -155,14 +173,14 @@ def test_settings_row_reads_and_writes_the_key(tmp_path):
     try:
         row = dialog.findChild(SettingRow, "settingRow_drop_gravity")
         assert row is not None
-        assert dialog.drop_gravity_check.isChecked() is False
+        assert dialog.drop_gravity_check.isChecked() is True
 
-        dialog.drop_gravity_check.setChecked(True)
+        dialog.drop_gravity_check.setChecked(False)
         assert dialog._save() is not False
         # #271：空身份会话按 slot0 分流——每宠键落 config-slot-0.json，
         # 传入的空身份对象读的是主配置（不含每宠键），真值从档案读回。
         from pet import pet_profiles as profiles
-        assert profiles.read_slot_profile(cfg.dir, 0).value("drop_gravity") is True
+        assert profiles.read_slot_profile(cfg.dir, 0).value("drop_gravity") is False
 
         # 归属：与「拖动物理」同域页（组内相邻，可发现性由既有分组承担）
         physics_row = dialog.findChild(SettingRow, "settingRow_drag_physics")

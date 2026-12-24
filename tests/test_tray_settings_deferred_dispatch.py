@@ -7,10 +7,10 @@
 用 ``close_on_trigger`` + ``exec()`` 返回后派发解决，托盘菜单没有 ``exec()``
 收口点，故走 ``shared.run_after_menu_closed``：菜单先关、等它真的不在了再执行）。
 
-同一口径覆盖托盘菜单里**会改窗面**的其余条目（显示/隐藏、回到右下角、切换角色、
+同一口径覆盖托盘菜单里**会改窗面**的其余条目（显示/隐藏、回到右下角、
 鼠标穿透、开机自启、灵动岛）：它们的旧接法是裸 ``menu.addAction``(回调) 或
 ``toggled``(回调)，都在菜单跟踪会话里内联执行——显示/隐藏要 ``show()`` 桌宠窗、
-切换角色要重建角色窗面（与 issue #4 同病），其余条目改的是窗面/冒泡/系统登录项，
+其余条目改的是窗面/冒泡/系统登录项，
 统一到「菜单先关、回调延后」这一条契约上。
 
 验收口径：菜单可见期内回调不得执行；点击后菜单先关；菜单关闭后执行一次。
@@ -282,27 +282,18 @@ def test_tray_return_to_corner_waits_for_menu_close(tmp_path):
 
 
 @pytest.mark.usefixtures("synthetic_dsh1_env")
-def test_tray_switch_character_waits_for_menu_close(tmp_path):
-    """托盘「切换角色」要重建角色窗面，与开窗入口同族：菜单先关再换。"""
+def test_tray_has_no_switch_character_menu(tmp_path):
+    """「切换角色」菜单下线后，托盘不再暴露该子菜单入口。"""
     shell, _win, tray, menu = _tray_shell(tmp_path)
-    calls: list = []
-    shell.instance.switch_character = lambda cid: calls.append(cid)
-    char_menu = _submenu(menu, "切换角色")
-    target = char_menu.actions()[0]
     try:
-        _open_menu(menu)
-        char_menu.show()
-        app.processEvents()
-        assert char_menu.isVisible(), "前提：子菜单在显示态"
-
-        target.trigger()
-        assert calls == [], "菜单还开着，换角色不许内联执行"
-        assert not char_menu.isVisible(), "点击后子菜单必须先关"
-
-        assert _wait_until(lambda: calls == [target.text()]), \
-            f"菜单关闭后必须换一次角色，实际 {calls}"
+        labels = [action.text() for action in menu.actions() if not action.isSeparator()]
+        assert "切换角色" not in labels
+        assert all(
+            action.menu() is None or action.text() != "切换角色"
+            for action in menu.actions()
+        )
     finally:
-        _close_tray(tray, char_menu, menu)
+        _close_tray(tray, menu)
 
 
 def test_tray_island_check_waits_for_menu_close(tmp_path):
@@ -444,24 +435,26 @@ def test_overlay_tray_return_to_corner_waits_for_menu_close(tmp_path):
 
 @pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_overlay_tray_spawn_menu_entry_waits_for_menu_close(tmp_path):
-    """overlay 托盘「召唤桌宠 → dsh1」：新建 sprite 与各自库，同样延迟派发。"""
+    """overlay 托盘「召唤桌宠 → dsh1」：复活已退出的唯一主槽，同样延迟派发。"""
     shell, menu = _overlay_tray(tmp_path)
     try:
+        # Wave B 唯一主槽契约：先退出当前主宠，再由托盘召唤复活其唯一主槽。
+        shell.exit_pet(shell.sprite)
+        assert shell.sprite is None
         spawn = _submenu(menu, "召唤桌宠")
         target = _entry(spawn, "dsh1")
-        before = len(shell._spawned)
         _open_menu(menu)
         spawn.show()
         app.processEvents()
         assert spawn.isVisible(), "前提：子菜单在显示态"
 
         target.trigger()
-        assert len(shell._spawned) == before, "召唤桌宠：菜单还开着不许内联执行"
+        assert shell.sprite is None, "召唤桌宠：菜单还开着不许内联执行"
         assert not menu.isVisible() and not spawn.isVisible(), \
             "点击后菜单树必须先关"
 
-        assert _wait_until(lambda: len(shell._spawned) == before + 1), \
-            "菜单关闭后必须召唤一只桌宠"
+        assert _wait_until(lambda: shell.sprite is not None), \
+            "菜单关闭后必须召唤复活主宠"
     finally:
         _close_overlay_tray(shell)
 

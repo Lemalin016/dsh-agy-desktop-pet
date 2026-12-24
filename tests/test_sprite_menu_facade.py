@@ -269,6 +269,17 @@ def test_switch_character_swaps_library(tmp_path):
         shell._delete_runtime_marker()
 
 
+def test_facade_no_longer_exposes_character_switch_menu_hooks(tmp_path):
+    """「切换角色」菜单下线后，facade 不再提供对应的菜单接缝。"""
+    shell, _ = _make_shell(tmp_path)
+    try:
+        facade = SpriteMenuFacade(shell)
+        assert not hasattr(facade, "request_switch_character")
+        assert not hasattr(facade, "can_switch_character")
+    finally:
+        shell._delete_runtime_marker()
+
+
 # ---------------------------------------------------------------- 菜单图标缓存（B08 / 复审#5）
 def _argb32(color: int, size: int = 4) -> QImage:
     image = QImage(size, size, QImage.Format.Format_ARGB32)

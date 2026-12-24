@@ -84,10 +84,14 @@ def _settings_instance_id(argv) -> str:
 
 
 def _settings_page(argv) -> str:
+    """解析 ``--settings-page`` / 兼容别名 ``--initial-page``。"""
     try:
         index = argv.index("--settings-page")
     except ValueError:
-        return ""
+        try:
+            index = argv.index("--initial-page")
+        except ValueError:
+            return ""
     if index + 1 >= len(argv):
         return ""
     return str(argv[index + 1] or "").strip()

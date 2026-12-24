@@ -100,7 +100,17 @@ from . import click_sound
 from . import feature_activation
 from . import overlay_settings_command
 from . import overlay_spawn_state
+from . import settings_targets
 from . import slot_manager
+from .slot_id import (
+    SlotId,
+    is_child_slot,
+    is_main_slot,
+    parent_slot_of,
+    parse_slot_id,
+    slot_instance_id,
+    slot_sort_key,
+)
 from . import window_alerts
 from .context_menus.shared import (
     add_tray_action,
@@ -741,11 +751,13 @@ class _SettingsIdentity:
     这里不建 Config、不碰磁盘。
     """
 
-    __slots__ = ("config", "settings_scope")
+    __slots__ = ("config", "settings_scope", "initial_page")
 
-    def __init__(self, instance_id: str, *, scope: str | None = None) -> None:
+    def __init__(self, instance_id: str, *, scope: str | None = None,
+                 initial_page: str = "") -> None:
         self.config = _SettingsIdentityConfig(instance_id)
         self.settings_scope = scope or "pet"
+        self.initial_page = str(initial_page or "").strip()
 
 
 def _screen_name(screen) -> str:
@@ -1419,6 +1431,9 @@ class OverlayShell(QObject):
             remembered = list(pet_profiles.load_active_set(config_dir).slots)
             if slot0_unusable:
                 remembered = [n for n in remembered if n != 0]
+            # 历史同角色多余主槽旧档：保留编号最小主槽，删除其余非活跃重复档。
+            pet_profiles.reconcile_main_slot_profiles(
+                config_dir, active_slots=remembered)
             self._remembered_active = remembered
         else:
             self._remembered_active = [0]
@@ -2790,7 +2805,12 @@ class OverlayShell(QObject):
         if not self._any_host_visible():
             return None
         visible = [s for s in self._all_sprites() if self._sprite_visible(s)]
-        return min(visible, key=lambda s: self._spawned_slots.get(s, 0), default=None)
+
+        def _slot_key(sprite):
+            sid = self._slot_for_sprite(sprite)
+            return slot_sort_key(sid if sid is not None else 0)
+
+        return min(visible, key=_slot_key, default=None)
 
     def _show_bubble_text(self, text: str, duration_ms: int, target=None, **kwargs) -> bool:
         if target is None:
@@ -2804,7 +2824,7 @@ class OverlayShell(QObject):
     _SLOT_AGENT_SOURCES = ("auto", "dsh", "agy", "none")
 
     def _slot_for_sprite(self, sprite):
-        """sprite → 槽位号（主 sprite = 0；未登记返回 None）。"""
+        """sprite → 槽位标识（主槽 int / 子槽 ``"N-M"``；未登记返回 None）。"""
         if sprite is None:
             return None
         if sprite is getattr(self, "sprite", None):
@@ -2812,11 +2832,14 @@ class OverlayShell(QObject):
         return getattr(self, "_spawned_slots", {}).get(sprite)
 
     def _sprite_for_slot(self, slot):
-        """槽位号 → 当前 sprite（不存在返回 None）。"""
-        if slot == 0:
+        """槽位标识（主槽 int / 子槽 ``"N-M"``）→ 当前 sprite（不存在返回 None）。"""
+        normalized = parse_slot_id(slot)
+        if normalized is None:
+            return None
+        if normalized == 0:
             return getattr(self, "sprite", None)
         for sprite in getattr(self, "_spawned", ()):
-            if getattr(self, "_spawned_slots", {}).get(sprite) == slot:
+            if getattr(self, "_spawned_slots", {}).get(sprite) == normalized:
                 return sprite
         return None
 
@@ -2839,14 +2862,13 @@ class OverlayShell(QObject):
                 candidates.append((slot, sprite))
         if not candidates:
             return None
-        candidates.sort(key=lambda item: item[0])
+        candidates.sort(key=lambda item: slot_sort_key(item[0]))
         return candidates[0][1]
 
     def get_slot_agent_source(self, slot_idx) -> str:
         """读某槽位绑定的 Agent 状态源（auto/dsh/agy/none，缺省 auto）。"""
-        try:
-            slot = int(slot_idx)
-        except (TypeError, ValueError):
+        slot = parse_slot_id(slot_idx)
+        if slot is None:
             return "auto"
         sprite = self._sprite_for_slot(slot)
         if sprite is not None:
@@ -2873,9 +2895,8 @@ class OverlayShell(QObject):
 
     def set_slot_agent_source(self, slot_idx, source) -> bool:
         """写某槽位的 ``agent_source`` 进该 slot 档案；非法值拒绝。"""
-        try:
-            slot = int(slot_idx)
-        except (TypeError, ValueError):
+        slot = parse_slot_id(slot_idx)
+        if slot is None:
             return False
         normalized = str(source or "").strip().lower()
         if normalized not in self._SLOT_AGENT_SOURCES:
@@ -2913,7 +2934,7 @@ class OverlayShell(QObject):
             if slot is None:
                 continue
             cfg = self._sprite_config(sprite)
-            active_slots[int(slot)] = (
+            active_slots[slot] = (
                 str(cfg.get("character", catalog.DEFAULT_CHARACTER) or ""),
                 str(cfg.get("agent_source", "auto") or "auto"),
             )
@@ -2928,9 +2949,11 @@ class OverlayShell(QObject):
             if not isinstance(item, dict):
                 continue
             try:
-                slot = int(item.get("slot"))
+                slot = parse_slot_id(item.get("slot"))
                 delay = max(0, int(item.get("delay_ms", 0) or 0))
             except (TypeError, ValueError):
+                continue
+            if slot is None:
                 continue
             text = str(item.get("text") or "")
             if not text:
@@ -2939,7 +2962,7 @@ class OverlayShell(QObject):
                 delay, self,
                 lambda s=slot, t=text: self._show_dual_pet_bubble(s, t))
 
-    def _show_dual_pet_bubble(self, slot: int, text: str) -> None:
+    def _show_dual_pet_bubble(self, slot: SlotId, text: str) -> None:
         """双宠互动台词落到指定槽位自己的气泡（不可见/抑制/飞行期让路）。"""
         sprite = self._sprite_for_slot(slot)
         if sprite is None or not self.isVisible() or not self._sprite_visible(sprite):
@@ -5088,7 +5111,8 @@ class OverlayShell(QObject):
             cid = str(self._sprite_config(sprite).get(
                 "character", catalog.DEFAULT_CHARACTER) or catalog.DEFAULT_CHARACTER)
             name = self._character_display_name(cid)
-            label = f"{name} [slot-{slot}]" if slot is not None else name
+            label = (f"{name} [{slot_instance_id(slot)}]"
+                     if slot is not None else name)
             entries.append((sprite, label))
         return entries
 
@@ -5446,7 +5470,13 @@ class OverlayShell(QObject):
         sprite.throw_speed_cap = throw_speed_cap(cfg.get("throw_strength"))
         sprite.drag_physics = bool(cfg.get("drag_physics", False))
         # 静止放手下落（#219）：与 drag_physics 平级，逐 sprite 取自己那份配置
-        sprite.drop_gravity = bool(cfg.get("drop_gravity", False))
+        sprite.drop_gravity = bool(cfg.get("drop_gravity", True))
+        # 本宠状态源绑定（auto / dsh / agy / none）：从槽档案同步到运行态，
+        # 供热重载后立即生效；读取方仍以 ``_sprite_config`` 为唯一真值源。
+        try:
+            sprite.agent_source = str(cfg.get("agent_source", "auto") or "auto")
+        except Exception:  # noqa: BLE001 - 只读/扩展属性 sprite 不阻断其它键
+            logging.debug("overlay: agent_source 应用失败", exc_info=True)
         # 桌宠大小（scale）：旧机 refresh_pet_settings 即时 change_scale
         # （window.py:3937-3938），改完即改气泡画布/锚点。
         scale = self._config_scale(cfg)
@@ -6067,17 +6097,22 @@ class OverlayShell(QObject):
         """子肥鱼身份/几何的落盘目录（= 主配置目录）；假配置对象无 dir → None。"""
         return getattr(self._config, "dir", None)
 
-    def _active_slots(self) -> list[int]:
-        """进程内活跃身份（spawn 顺序）= 当前活跃宠清单的内容。"""
-        return sorted(self._remembered_active)
+    def _active_slots(self) -> list[SlotId]:
+        """进程内活跃身份（主槽 int / 子槽 ``"N-M"``，按 ``slot_sort_key`` 排序）。"""
+        return sorted(self._remembered_active, key=slot_sort_key)
 
     def _all_sprites(self):
         return ([self.sprite] if self.sprite is not None else []) + list(self._spawned)
 
     def _sprite_for_slot(self, slot):
-        if slot == 0:
-            return self.sprite
-        return next((s for s in self._spawned if self._spawned_slots.get(s) == slot), None)
+        normalized = parse_slot_id(slot)
+        if normalized is None:
+            return None
+        if normalized == 0:
+            return getattr(self, "sprite", None)
+        return next(
+            (s for s in getattr(self, "_spawned", ())
+             if self._spawned_slots.get(s) == normalized), None)
 
     def _persist_active_slots(self) -> bool:
         """活跃宠清单落盘（spawn/退出/复活各调一次，原子替换）。返回是否真的写成。
@@ -6110,7 +6145,7 @@ class OverlayShell(QObject):
                             result.backup_path)
         return True
 
-    def _spawn_failure_text(self, slot: int, exc: Exception) -> str:
+    def _spawn_failure_text(self, slot: SlotId, exc: Exception) -> str:
         """生成失败的说明文案：点名槽位与**该槽档案路径**，slot0 损坏时用降级诊断。
 
         slot0 降级诊断（``slot0_profile_diagnosis``）本来就是"含路径 + 修好即可恢复"
@@ -6120,7 +6155,7 @@ class OverlayShell(QObject):
 
         if slot == 0 and self.slot0_profile_diagnosis():
             return f"生成桌宠失败：{self.slot0_profile_diagnosis()}"
-        text = f"生成桌宠失败（slot-{slot}）：{exc}"
+        text = f"生成桌宠失败（{slot_instance_id(slot)}）：{exc}"
         config_dir = self._spawn_config_dir()
         if config_dir:
             try:
@@ -6129,7 +6164,7 @@ class OverlayShell(QObject):
                 logging.debug("overlay: 取该槽档案路径失败", exc_info=True)
         return text
 
-    def _notify_spawn_failed(self, slot: int, exc: Exception) -> None:
+    def _notify_spawn_failed(self, slot: SlotId, exc: Exception) -> None:
         """生成失败的**可见**反馈（2026-10-10 终审 ops D2-新）。
 
         旧实现只有 ``logging.exception``：坏 slot0 期间点「生成 / 恢复」没有任何反应，
@@ -6162,59 +6197,108 @@ class OverlayShell(QObject):
         except RuntimeError:                      # 窗口已随进程销毁
             logging.debug("overlay: 恢复窗诊断标签已失效", exc_info=True)
 
+    def _active_main_sprite_for_character(self, character_id: str):
+        """活跃主槽里是否已有该角色的主宠（子槽 ``"N-M"`` 不算主槽）。"""
+        target = str(character_id or "").strip() or catalog.DEFAULT_CHARACTER
+        for sprite in self._all_sprites():
+            sid = self._slot_for_sprite(sprite)
+            if sid is None or not is_main_slot(sid):
+                continue
+            try:
+                if self._sprite_character_id(sprite) == target:
+                    return sprite
+            except Exception:  # noqa: BLE001 - 单只读角色失败不阻断其它
+                continue
+        return None
+
+    def _show_spawn_exhausted_bubble(self) -> None:
+        self.show_bubble(
+            f"生小肥鱼失败：位置身份已耗尽（1-{overlay_spawn_state.MAX_SCAN_SLOTS}"
+            " 全部占用）", duration_ms=6000)
+
     def spawn_pet(self, *, character_id: str | None = None,
-                  source_sprite=None) -> None:
-        """生小肥鱼（app.py spawn_pet 进程内路径语义 + D6 无锁身份分配）。
+                  source_sprite=None):
+        """召唤主角色 / 右键「再来一只」生成子角色。
 
-        分配 slot 身份 → 建 per-pet 库 + 新 sprite（自主宠向右逐级错开，重叠
-        规避由 body 钳制兜底）→ 进活跃清单并落盘。无可用身份时冒泡告知（B01，
-        分配器兜底后几乎不可达），**建库/读档案失败也一律可见告知**（带该槽档案
-        路径，见 :meth:`_notify_spawn_failed`）；两条失败都不留半只 sprite。
+        - ``source_sprite`` 非空：在所属主槽下分配最小空子槽 ``"N-M"``（无子子槽），
+          即使被点的是子槽也归到同一主槽，继承所属主槽当前设置；
+        - ``character_id`` 非空：托盘召唤主角色，在该角色的唯一永久主槽里复活
+          （继承旧档）或分配最小空主槽；同角色主槽已活跃时直接返回那只主宠，
+          不另开第二个同角色主槽；
+        - 两者都空：历史无参入口（恢复 slot0 / legacy 生小肥鱼），仍在主槽空间
+          取最小非活跃槽。
 
-        目标槽仍是**最小非活跃槽**（含 0）：slot0 档案损坏期间每次点都落到 0 并失败，
-        这是用户明确的取舍（最小补位，不静默跳号）；能做的不是绕开它，而是把失败说清楚
-        （2026-10-10 ops D2-新）。
+        分配成功 → 建 sprite/落档案 → 写活跃集；无可用身份或建库/读档失败一律
+        可见告知（带档案路径），失败不留半只 sprite。
         """
         config_dir = self._spawn_config_dir()
-        resolved_character = character_id
+        slot = None
         if source_sprite is not None:
+            resolved_character = character_id
             if not resolved_character:
                 resolved_character = str(
                     self._sprite_config(source_sprite).get(
                         'character') or catalog.DEFAULT_CHARACTER)
-        elif resolved_character is not None:
-            resolved_character = (str(resolved_character).strip()
-                                  or catalog.DEFAULT_CHARACTER)
-        try:
-            if source_sprite is not None or character_id is not None:
-                slot = overlay_spawn_state.allocate_slot_for_character(
-                    config_dir, resolved_character,
+            source_slot = self._slot_for_sprite(source_sprite)
+            if source_slot is None:
+                source_slot = 0
+            try:
+                slot = overlay_spawn_state.allocate_child_slot(
+                    config_dir, source_slot,
                     active_slots=self._active_slots())
-            else:
-                slot = overlay_spawn_state.allocate_slot(
-                    config_dir, active_slots=self._active_slots())
-        except Exception:
-            logging.exception("overlay: 生小肥鱼失败（无可用 slot 身份）")
-            # B01：分配兜底后这条路径只剩「128 个身份全活跃」一种可能，但绝不
-            # 能再只写日志——静默失败在用户眼里就是「点了没反应」。
-            self.show_bubble(
-                f"生小肥鱼失败：位置身份已耗尽（1-{overlay_spawn_state.MAX_SCAN_SLOTS}"
-                " 全部占用）", duration_ms=6000)
-            return
-        try:
-            if source_sprite is not None:
+            except Exception:
+                logging.exception("overlay: 生小肥鱼失败（无可用子槽身份）")
+                self._show_spawn_exhausted_bubble()
+                return None
+            try:
                 self._spawn_slot(
                     slot, character_id=resolved_character,
                     source_sprite=source_sprite)
-            elif character_id is not None:
+            except Exception as exc:
+                logging.exception("overlay: 生小肥鱼失败 (slot=%s)", slot)
+                self._notify_spawn_failed(slot, exc)
+                return None
+        elif character_id is not None:
+            resolved_character = (str(character_id).strip()
+                                  or catalog.DEFAULT_CHARACTER)
+            existing = self._active_main_sprite_for_character(resolved_character)
+            if existing is not None:
+                logging.info(
+                    "overlay: 角色 %s 的永久主槽 %s 已活跃，不再分配第二个主槽",
+                    resolved_character,
+                    slot_instance_id(self._slot_for_sprite(existing)))
+                return existing
+            try:
+                slot = overlay_spawn_state.allocate_main_slot_for_character(
+                    config_dir, resolved_character,
+                    active_slots=self._active_slots())
+            except Exception:
+                logging.exception("overlay: 生小肥鱼失败（无可用 slot 身份）")
+                self._show_spawn_exhausted_bubble()
+                return None
+            try:
                 self._spawn_slot(slot, character_id=resolved_character)
-            else:
+            except Exception as exc:
+                logging.exception("overlay: 生小肥鱼失败 (slot=%s)", slot)
+                self._notify_spawn_failed(slot, exc)
+                return None
+        else:
+            try:
+                slot = overlay_spawn_state.allocate_slot(
+                    config_dir, active_slots=self._active_slots())
+            except Exception:
+                logging.exception("overlay: 生小肥鱼失败（无可用 slot 身份）")
+                self._show_spawn_exhausted_bubble()
+                return None
+            try:
                 self._spawn_slot(slot)
-        except Exception as exc:
-            logging.exception("overlay: 生小肥鱼失败 (slot=%s)", slot)
-            self._notify_spawn_failed(slot, exc)
-            return
-        self._remembered_active.append(slot)
+            except Exception as exc:
+                logging.exception("overlay: 生小肥鱼失败 (slot=%s)", slot)
+                self._notify_spawn_failed(slot, exc)
+                return None
+        self._remembered_active = sorted(
+            dict.fromkeys([*self._remembered_active, slot]),
+            key=slot_sort_key)
         self._slot_signature_cache = self._slot_config_signatures()
         if slot == 0:
             self._rebind_main_sprite()
@@ -6222,11 +6306,12 @@ class OverlayShell(QObject):
             self._schedule_self_talk()
         self._persist_active_slots()
         self._refresh_tray_menu()  # 托盘逐只条目随生灭重建（4.2c）
-        logging.info("overlay: 已生成子肥鱼 (slot=%s)", slot)
+        logging.info("overlay: 已生成 %s", slot_instance_id(slot))
         # 无宠期留着的待恢复提醒：有新宠上屏时补回（仍是同一条，不重新入队）
         self._sync_alert_copy()
+        return self._sprite_for_slot(slot)
 
-    def _spawn_slot(self, slot: int, *, character_id=None,
+    def _spawn_slot(self, slot: SlotId, *, character_id=None,
                     source_sprite=None) -> None:
         before = set(self._all_sprites())
         try:
@@ -6250,53 +6335,94 @@ class OverlayShell(QObject):
                 self._shutdown_library(lib, "failed-spawn")
             raise
 
-    def _build_slot_sprite(self, slot: int, *, character_id=None,
+    def _clone_parent_profile_settings(self, config_dir, parent_slot, *,
+                                       character_id=None) -> dict:
+        """克隆所属主槽当前设置的全部每宠键（去掉位置/朝向/屏幕几何）。
+
+        - 有配置目录：以主档 ``config-slot-parent.json`` 的新鲜内容为准（缺键
+          走同源默认），并叠加内存主宠的最新运行态尺寸；
+        - 无目录（测试替身/假配置）：读内存主宠视图或 ``_slot_memory``；
+        - ``character`` 取触发角色；``spawn_inherit_size`` 为 False 时 ``scale``
+          取 ``spawn_scale``。
+        """
+        from . import pet_profiles
+        from .config import normalize_pet_profile_snapshot
+
+        parent = parent_slot_of(parent_slot)
+        parent_sprite = self._sprite_for_slot(parent)
+        global_by_character = self._config.get(
+            "global_self_talk_by_character", {})
+        raw = None
+        if config_dir:
+            disk_profile = pet_profiles.read_slot_profile(config_dir, parent)
+            if disk_profile.status == "ok" and disk_profile.data:
+                raw = dict(disk_profile.data)
+        if raw is None and parent_sprite is not None:
+            # 调用方可能正持有目录锁：只读已缓存的视图，不再触发磁盘快照读。
+            cache = getattr(self, "_sprite_cfg_cache", None)
+            view = cache.get(parent_sprite) if isinstance(cache, dict) else None
+            if view is not None:
+                raw = {key: view.get(key, pet_profiles.same_source_default(key))
+                       for key in pet_profiles.PER_PET_SETTING_KEYS}
+        if raw is None:
+            memory = getattr(self, "_slot_memory", {}) or {}
+            base = memory.get(parent) or {}
+            raw = {key: copy.deepcopy(base.get(
+                key, self._config.get(key, pet_profiles.same_source_default(key))))
+                for key in pet_profiles.PER_PET_SETTING_KEYS}
+        source = normalize_pet_profile_snapshot(
+            raw, global_by_character=global_by_character)
+        seed = {key: copy.deepcopy(source[key])
+                for key in pet_profiles.PER_PET_SETTING_KEYS}
+        seed["character"] = str(
+            character_id or source.get("character")
+            or catalog.DEFAULT_CHARACTER)
+        if not self._config.get("spawn_inherit_size", True):
+            seed["scale"] = self._config.get(
+                "spawn_scale", catalog.DEFAULT_SCALE)
+        elif parent_sprite is not None:
+            live_scale = getattr(parent_sprite, "scale", None)
+            if isinstance(live_scale, (int, float)) and live_scale > 0:
+                seed["scale"] = float(live_scale)
+        return seed
+
+    def _build_slot_sprite(self, slot: SlotId, *, character_id=None,
                            source_sprite=None) -> None:
         """按 slot 身份建一只子肥鱼（spawn 与重启复活共用路径，不落清单）。
 
-        身份几何（rx/ry/facing/scale）与**角色**从 ``config-slot-N.json`` 读；
+        身份几何（rx/ry/facing/scale）与**角色**从 ``config-slot-<sid>.json`` 读；
         有记录 = 重启复活，按比例恢复上次位置、按它自己存的角色建库；无记录 =
-        首次生成，自主宠向右错开（角色继承主配置）。spawn 后按该 slot 的配置
+        首次生成：子槽一律克隆所属主槽当前设置（含从子宠再点「再来一只」），
+        新主槽按角色默认落种，历史无参入口继承 slot0。spawn 后按该 slot 的配置
         下发设置，并建它自己的气泡/自言自语宿主（旧架构一窗一气泡一计时）。
         """
         from . import config_write_lock, pet_profiles
 
+        slot = parse_slot_id(slot)
+        if slot is None:
+            raise RuntimeError(f"非法槽位标识: {slot!r}")
         config_dir = self._spawn_config_dir()
         snapshot = None
         if config_dir:
             with config_write_lock.config_write_lock(config_dir):
                 snapshot = pet_profiles.read_slot_snapshot(config_dir, slot)
                 if snapshot.status != "ok":
-                    raise RuntimeError(f"slot-{slot}: {snapshot}")
+                    raise RuntimeError(f"{slot_instance_id(slot)}: {snapshot}")
                 if not snapshot.profile.exists:
                     from .config import normalize_pet_profile_snapshot
 
-                    if source_sprite is not None:
-                        src_slot = (0 if source_sprite is self.sprite
-                                    else self._spawned_slots.get(source_sprite))
-                        src_view = self._sprite_config(source_sprite)
-                        disk_src = (
-                            pet_profiles.read_slot_profile(config_dir, src_slot).data
-                            if src_slot is not None else {}
-                        )
-                        src_raw = {
-                            key: disk_src.get(
-                                key,
-                                src_view.get(key, pet_profiles.same_source_default(key)),
-                            )
-                            for key in pet_profiles.PER_PET_SETTING_KEYS
-                        }
-                        source = normalize_pet_profile_snapshot(src_raw)
-                        seed = {key: copy.deepcopy(source[key])
-                                for key in pet_profiles.PER_PET_SETTING_KEYS}
-                        seed["character"] = character_id or catalog.DEFAULT_CHARACTER
-                        if not self._config.get("spawn_inherit_size", True):
-                            seed["scale"] = self._config.get(
-                                "spawn_scale", catalog.DEFAULT_SCALE)
-                        else:
-                            live_scale = getattr(source_sprite, "scale", None)
-                            if isinstance(live_scale, (int, float)) and live_scale > 0:
-                                seed["scale"] = float(live_scale)
+                    if is_child_slot(slot):
+                        # 子槽：无论被点的是主宠还是子宠，一律克隆所属主槽当前设置。
+                        seed = self._clone_parent_profile_settings(
+                            config_dir, parent_slot_of(slot),
+                            character_id=character_id)
+                    elif source_sprite is not None:
+                        src_slot = self._slot_for_sprite(source_sprite)
+                        if src_slot is None:
+                            src_slot = 0
+                        seed = self._clone_parent_profile_settings(
+                            config_dir, parent_slot_of(src_slot),
+                            character_id=character_id)
                     elif character_id is not None:
                         defaults = pet_profiles.per_pet_defaults()
                         seed = {key: copy.deepcopy(defaults[key])
@@ -6325,13 +6451,13 @@ class OverlayShell(QObject):
                                 "spawn_scale", catalog.DEFAULT_SCALE)
                     result = pet_profiles.write_profile_settings(config_dir, slot, seed)
                     if not result.ok:
-                        raise RuntimeError(f"slot-{slot}: {result}")
+                        raise RuntimeError(f"{slot_instance_id(slot)}: {result}")
                 result = pet_profiles.begin_slot_generation(config_dir, slot)
                 if not result.ok:
-                    raise RuntimeError(f"slot-{slot}: {result}")
+                    raise RuntimeError(f"{slot_instance_id(slot)}: {result}")
                 snapshot = pet_profiles.read_slot_snapshot(config_dir, slot)
                 if snapshot.status != "ok":
-                    raise RuntimeError(f"slot-{slot}: {snapshot}")
+                    raise RuntimeError(f"{slot_instance_id(slot)}: {snapshot}")
             slot_data = dict(snapshot.profile.data)
         else:
             memory = getattr(self, "_slot_memory", None)
@@ -6339,25 +6465,16 @@ class OverlayShell(QObject):
                 self._slot_memory = memory = {}
             if slot in memory:
                 slot_data = memory[slot]
+            elif is_child_slot(slot):
+                seed = self._clone_parent_profile_settings(
+                    None, parent_slot_of(slot), character_id=character_id)
+                memory[slot] = slot_data = seed
             elif source_sprite is not None:
-                from .config import normalize_pet_profile_snapshot
-
-                src_view = self._sprite_config(source_sprite)
-                src_raw = {
-                    key: src_view.get(key, pet_profiles.same_source_default(key))
-                    for key in pet_profiles.PER_PET_SETTING_KEYS
-                }
-                source = normalize_pet_profile_snapshot(src_raw)
-                seed = {key: copy.deepcopy(source[key])
-                        for key in pet_profiles.PER_PET_SETTING_KEYS}
-                seed["character"] = character_id or catalog.DEFAULT_CHARACTER
-                if not self._config.get("spawn_inherit_size", True):
-                    seed["scale"] = self._config.get(
-                        "spawn_scale", catalog.DEFAULT_SCALE)
-                else:
-                    live_scale = getattr(source_sprite, "scale", None)
-                    if isinstance(live_scale, (int, float)) and live_scale > 0:
-                        seed["scale"] = float(live_scale)
+                src_slot = self._slot_for_sprite(source_sprite)
+                if src_slot is None:
+                    src_slot = 0
+                seed = self._clone_parent_profile_settings(
+                    None, parent_slot_of(src_slot), character_id=character_id)
                 memory[slot] = slot_data = seed
             elif character_id is not None:
                 from .config import normalize_pet_profile_snapshot
@@ -6451,7 +6568,7 @@ class OverlayShell(QObject):
             # 自写当成"外部变更"，把**别的**子宠的运行态一起重下发（窄契约破了）。
             self._slot_signature_cache = self._slot_config_signatures()
 
-    def _slot_writer(self, slot: int):
+    def _slot_writer(self, slot: SlotId):
         """该 slot 的设置写入器（键/值 → ``config-slot-N.json``，原子写）。
 
         用于"回退默认角色"这类需要把值写回**发起方那份配置**的路径：子肥鱼切角色
@@ -6471,7 +6588,7 @@ class OverlayShell(QObject):
                 memory.setdefault(slot, {})[key] = copy.deepcopy(value)
                 return True
             result = pet_profiles.write_profile_settings(
-                config_dir, int(slot), {key: value}, user_customized=True)
+                config_dir, slot, {key: value}, user_customized=True)
             if not result.ok:
                 logging.warning("overlay: slot-%s 设置未保存：%s (%s)",
                                 slot, result.status, result.reason)
@@ -6479,7 +6596,7 @@ class OverlayShell(QObject):
 
         return _write
 
-    def _create_sprite_library(self, slot_data: dict, slot: int):
+    def _create_sprite_library(self, slot_data: dict, slot: SlotId):
         """按**这只子肥鱼自己那份**配置的角色建库（B7b）。
 
         缺 ``character`` 键或与主宠同角色 → 走既有的 per-pet 库工厂入口
@@ -6682,22 +6799,88 @@ class OverlayShell(QObject):
             if slot is not None:
                 self._save_child_geometry(sprite, slot=slot)
 
-    def _remove_spawned_sprite(self, sprite) -> None:
-        """退出一只子肥鱼：几何先落盘（配置保留）→ remove_sprite（clip 释放
-        V-8 + 行为注销 V-9 挂点）→ 库 shutdown 收尾。
+    def _cascade_exit_children(self, parent_slot: SlotId, *,
+                               config_dir=None) -> int:
+        """连带退出某主槽下全部活跃子槽，并清理磁盘上该主槽的全部子档。
 
-        B7b：随该 sprite 一起收掉它自己的气泡窗、自言自语定时器与缓存视图
-        （旧架构进程退出即整套资源释放；留着就是孤儿顶层气泡 + 空转定时器）。
+        只删临时子档 ``config-slot-N-*.json``（活跃子槽 + 磁盘孤儿），主槽自己
+        的永久档案 ``config-slot-N.json`` 不动。
+        """
+        from . import pet_profiles
+
+        parent = parent_slot_of(parent_slot)
+        if config_dir is None:
+            config_dir = self._spawn_config_dir()
+        removed = 0
+        for child_sprite in list(self._all_sprites()):
+            sid = self._slot_for_sprite(child_sprite)
+            if (sid is None or not is_child_slot(sid)
+                    or parent_slot_of(sid) != parent):
+                continue
+            if child_sprite in self._spawned:
+                self._remove_spawned_sprite(child_sprite)
+                removed += 1
+        self._remembered_active = [
+            n for n in self._remembered_active
+            if not (is_child_slot(n) and parent_slot_of(n) == parent)
+        ]
+        memory = getattr(self, "_slot_memory", None)
+        if isinstance(memory, dict):
+            for key in [k for k in list(memory)
+                        if is_child_slot(k) and parent_slot_of(k) == parent]:
+                memory.pop(key, None)
+        if config_dir:
+            for sid in sorted(pet_profiles.scan_slot_profiles(config_dir),
+                              key=slot_sort_key):
+                if is_child_slot(sid) and parent_slot_of(sid) == parent:
+                    if not overlay_spawn_state.delete_slot_profile(
+                            config_dir, sid):
+                        logging.warning(
+                            "overlay: 子槽临时档案删除失败: %s",
+                            slot_instance_id(sid))
+            self._slot_signature_cache = self._slot_config_signatures()
+        if removed:
+            logging.info(
+                "overlay: 已连带退出主槽 %s 下 %d 只子槽并清理其临时档案",
+                slot_instance_id(parent), removed)
+        return removed
+
+    def _remove_spawned_sprite(self, sprite) -> None:
+        """退出一只非 slot0 sprite。
+
+        - 子槽 ``"N-M"``：显式退出 → 从活跃集移除后立即删除临时档案
+          ``config-slot-N-M.json`` 并释放槽位号（不再保留几何/临时档）；
+        - 主槽 ``N``（N>0）：保留自己的永久档案 ``config-slot-N.json``（先存
+          几何），并连带退出该主槽下全部活跃子槽、清理磁盘孤儿子档。
+
+        随后 remove_sprite（clip 释放 V-8 + 行为注销 V-9 挂点）→ 库 shutdown
+        收尾，并收掉它自己的气泡窗、自言自语定时器与缓存视图。
         """
         config_dir = self._spawn_config_dir()
         slot = self._spawned_slots.pop(sprite, None)
         self._remembered_active = [n for n in self._remembered_active if n != slot]
         host = self._host_of(sprite)
-        geometry = (self._sprite_geometry(
-            sprite, self._screen_rect(self._screen_of_sprite(sprite)))
-            if host is not None else None)
-        if config_dir and slot and geometry:
-            self._save_child_geometry(sprite, slot=slot, geometry=geometry)
+        if slot is not None and is_child_slot(slot):
+            memory = getattr(self, "_slot_memory", None)
+            if isinstance(memory, dict):
+                memory.pop(slot, None)
+            if config_dir:
+                if not overlay_spawn_state.delete_slot_profile(config_dir, slot):
+                    logging.warning("overlay: 子槽临时档案删除失败: %s",
+                                    slot_instance_id(slot))
+                self._slot_signature_cache = self._slot_config_signatures()
+            logging.info("overlay: 已退出子槽 %s 并清理其临时档案",
+                         slot_instance_id(slot))
+        elif slot is not None:
+            geometry = (self._sprite_geometry(
+                sprite, self._screen_rect(self._screen_of_sprite(sprite)))
+                if host is not None else None)
+            if config_dir and geometry:
+                if not self._save_child_geometry(
+                        sprite, slot=slot, geometry=geometry):
+                    logging.warning("overlay: %s 主槽几何未落盘，重启后位置可能回退",
+                                    slot_instance_id(slot))
+            self._cascade_exit_children(slot, config_dir=config_dir)
         lib = self._spawned_libs.pop(sprite, None)
         # 菜单缩略图缓存挂壳上、按库身份分键：这只宠退出即定向摘掉它自己的条目
         # （只摘它的，不动同壳其他宠的图；死条目留着只占 128 条上限）。
@@ -6730,9 +6913,11 @@ class OverlayShell(QObject):
         self._sync_alert_copy()
 
     def clear_spawned_pets(self) -> None:
-        """退出全部子肥鱼（app.py clear_spawned_pets 语义）：逐只出活跃清单
-        （slot 配置保留），最后清单落盘为空——退出即不再复活（D5）。"""
+        """退出全部非 slot0 sprite：子槽删临时档案并释放槽位号，主槽保留永久档
+        （连同其临时子槽一并清理），最后活跃清单落盘。"""
         for sprite in list(self._spawned):
+            if sprite not in self._spawned:
+                continue
             self._remove_spawned_sprite(sprite)
         self._spawned = []
         self._persist_active_slots()
@@ -6776,7 +6961,8 @@ class OverlayShell(QObject):
         return count
 
     def exit_all_pets(self) -> int:
-        """退出全部桌宠（含主宠）：档案全保留，活跃清单落盘为空，不退出应用。"""
+        """退出全部桌宠（含主宠）：主槽永久档保留，子槽临时档随退出删除，
+        活跃清单落盘为空，不退出应用。"""
         count = 0
         for sprite in list(self._all_sprites()):
             if sprite is self.sprite:
@@ -6811,7 +6997,8 @@ class OverlayShell(QObject):
     def exit_pet(self, sprite=None) -> bool:
         """退出单只（菜单「退出这只」的 overlay 落点）。
 
-        只移除目标活跃身份，档案保留；slot0与子宠同样可逆，不提升、不退出应用。
+        主槽：保留永久档案并连带退出其全部子槽；子槽：删除临时档案并释放槽位号。
+        不提升、不退出应用。
         """
         target = self.sprite if sprite is None else sprite
         if target is self.sprite:
@@ -6876,10 +7063,12 @@ class OverlayShell(QObject):
         return count
 
     def _exit_main_pet(self) -> bool:
-        """关闭slot0的呈现资源，保留其档案、共享服务与所有子身份。"""
+        """关闭 slot0 的呈现资源：保留其永久档案、共享服务与其它主槽，
+        先连带退出全部 ``slot-0-*`` 活跃子槽并清理磁盘孤儿子档。"""
         if self.sprite is None:
             return False
         self.save_position()
+        self._cascade_exit_children(0, config_dir=self._spawn_config_dir())
         old_main, old_lib = self.sprite, self.lib
         host = self._host_of(old_main)
         self._settle_golden_spin_if_target(old_main)
@@ -6996,9 +7185,11 @@ class OverlayShell(QObject):
         self._command_timer.start()
         # 启动即消费：设置进程可能在主进程起来之前就写下了指令（保鲜窗口内有效）
         self._consume_settings_command()
+        self._consume_settings_handoff()
 
     def _on_settings_command_dir_changed(self, _path: str) -> None:
         self._consume_settings_command()
+        self._consume_settings_handoff()
         self._refresh_slot_settings_if_changed()
 
     def _slot_config_signatures(self) -> dict:
@@ -7017,9 +7208,9 @@ class OverlayShell(QObject):
                 stat = overlay_spawn_state.slot_config_path(
                     config_dir, slot).stat()
             except OSError:
-                signatures[int(slot)] = None
+                signatures[slot] = None
                 continue
-            signatures[int(slot)] = (stat.st_mtime_ns, stat.st_size)
+            signatures[slot] = (stat.st_mtime_ns, stat.st_size)
         return signatures
 
     def _refresh_slot_settings_if_changed(self) -> None:
@@ -7047,7 +7238,7 @@ class OverlayShell(QObject):
                    if previous.get(slot) != sig}
         # 首次（无缓存）或签名真的变了 → 读 slot 配置内容（内容读只在这里发生）
         logging.info("overlay: 子肥鱼 slot 配置有变更 → 按各自配置重下发设置 %s",
-                     sorted(changed))
+                     sorted(changed, key=slot_sort_key))
         for slot in changed:
             if not self._apply_child_profile(slot):
                 self._slot_signature_cache.pop(slot, None)
@@ -7055,6 +7246,7 @@ class OverlayShell(QObject):
     def _on_settings_command_poll(self) -> None:
         """0.8s 兜底轮询：每拍消费指令；每 4 拍（约 3.2s）检查子宠 slot 设置变更。"""
         self._consume_settings_command()
+        self._consume_settings_handoff()
         count = int(getattr(self, "_command_poll_count", 0)) + 1
         self._command_poll_count = count
         if count % 4 == 0:
@@ -7077,14 +7269,53 @@ class OverlayShell(QObject):
         retry = False
         try:
             name, target = command["command"], command["target"]
-            if name == overlay_settings_command.CMD_PROFILE_RESET:
-                if target is None or not 0 <= target <= overlay_spawn_state.MAX_SCAN_SLOTS:
+            if name == overlay_settings_command.CMD_APPLY_PET_SETTINGS:
+                targets = []
+                for raw_sid in command.get("targets") or []:
+                    sid = parse_slot_id(raw_sid)
+                    if sid is not None and sid not in targets:
+                        targets.append(sid)
+                self._config.reload()
+                self._invalidate_sprite_configs()
+                active = set(self._active_slots())
+                for sprite in self._all_sprites():
+                    sprite_slot = self._slot_for_sprite(sprite)
+                    if sprite_slot is not None:
+                        active.add(sprite_slot)
+                if not targets:
+                    targets = sorted(active, key=slot_sort_key)
+                applied: list[SlotId] = []
+                for sid in sorted(set(targets), key=slot_sort_key):
+                    if sid not in active and self._sprite_for_slot(sid) is None:
+                        logging.info(
+                            "overlay: apply_pet_settings 目标是 %s 不在活跃清单，跳过",
+                            slot_instance_id(sid))
+                        continue
+                    if not self._apply_child_profile(sid):
+                        retry = True
+                        logging.warning(
+                            "overlay: apply_pet_settings %s 未应用，保留有界重试",
+                            slot_instance_id(sid))
+                    else:
+                        applied.append(sid)
+                self._sync_collision_physics()
+                self._slot_signature_cache = None
+                logging.info(
+                    "overlay: apply_pet_settings 已热重载 %s",
+                    [slot_instance_id(sid) for sid in applied])
+            elif name == overlay_settings_command.CMD_PROFILE_RESET:
+                slot = parse_slot_id(target)
+                if slot is None:
                     logging.warning("overlay: profile_reset target=%s 永久无效，失败结束", target)
-                elif not self._apply_child_profile(target):
+                elif not self._apply_child_profile(slot):
                     retry = True
-                    logging.warning("overlay: profile_reset slot-%s 未应用，保留有界重试", target)
+                    logging.warning(
+                        "overlay: profile_reset %s 未应用，保留有界重试",
+                        slot_instance_id(slot))
                 else:
-                    logging.info("overlay: profile_reset slot-%s 已同步（位置保留/关闭目标不复活）", target)
+                    logging.info(
+                        "overlay: profile_reset %s 已同步（位置保留/关闭目标不复活）",
+                        slot_instance_id(slot))
             elif name == overlay_settings_command.CMD_APPLY_SETTINGS_RESET:
                 self.apply_settings_reset(target)
             elif name == overlay_settings_command.CMD_EXIT_ALL_PETS:
@@ -7102,12 +7333,16 @@ class OverlayShell(QObject):
             elif target is None:
                 self.clear_spawned_pets()
             else:
-                sprite = next((item for item in self._spawned
-                               if self._spawned_slots.get(item) == target), None)
+                target_slot = parse_slot_id(target)
+                sprite = (self._sprite_for_slot(target_slot)
+                          if target_slot is not None else None)
                 if sprite is not None:
                     self.exit_pet(sprite)
                 else:
-                    logging.info("overlay: 指令目标 slot-%s 已关闭，空操作结束", target)
+                    logging.info(
+                        "overlay: 指令目标 %s 已关闭，空操作结束",
+                        slot_instance_id(target_slot)
+                        if target_slot is not None else target)
         except Exception:
             retry = True
             logging.exception("overlay: 指令应用失败，保留有界重试")
@@ -7153,9 +7388,11 @@ class OverlayShell(QObject):
         slot = self._spawned_slots.get(sprite)
         if slot is None:
             return main_id
-        return slot_manager.slot_to_instance_id(int(slot))
+        return slot_instance_id(slot)
 
-    def open_settings_for(self, sprite=None, *, scope: str | None = None) -> bool:
+    def open_settings_for(self, sprite=None, *, scope: str | None = None,
+                          settings_scope: str | None = None,
+                          initial_page: str = "") -> bool:
         """按被点 sprite 的 config 身份打开设置页（D13 落点）。
 
         返回 True = 已交给独立设置进程（与 ``AppShell.open_settings_process``
@@ -7169,11 +7406,77 @@ class OverlayShell(QObject):
                          "open_settings_process", None)
         if not callable(opener):
             return False
-        if bool(opener(_SettingsIdentity(self.sprite_instance_id(sprite),
-                                         scope=scope))):
+        effective_scope = str(settings_scope or scope or "pet").strip().lower()
+        if effective_scope == "tray":
+            # 托盘总体设置：不绑定具体单宠实例（instance_id="" → 主配置路径），
+            # 由选择器自行读写默认模板/逐槽档案，绝不把 slot-0 当隐藏写入目标。
+            identity = _SettingsIdentity("", scope="tray", initial_page=initial_page)
+        else:
+            identity = _SettingsIdentity(
+                self.sprite_instance_id(sprite), scope="pet",
+                initial_page=initial_page)
+        if bool(opener(identity)):
             return True
         self._notify_settings_unavailable()
         return False
+
+    def _settings_lock_held(self, config_dir) -> bool:
+        """``settings.lock`` 是否被存活的设置进程持有（与 AppShell 同口径探测）。"""
+        lock_path = Path(config_dir) / "settings.lock"
+        try:
+            if not lock_path.exists():
+                return False
+        except OSError:
+            return False
+        from PySide6.QtCore import QLockFile
+
+        lock = QLockFile(str(lock_path))
+        lock.setStaleLockTime(30000)
+        try:
+            if lock.tryLock(0):
+                lock.unlock()
+                return False
+            return True
+        except Exception:  # noqa: BLE001 - 探测异常按仍被占用保守处理
+            logging.debug("overlay: 探测 settings.lock 失败", exc_info=True)
+            return True
+
+    def _consume_settings_handoff(self) -> None:
+        """检测「前往总体设置…」交接请求：settings.lock 释放后拉起总体设置窗。"""
+        config_dir = self._spawn_config_dir()
+        if not config_dir:
+            return
+        path = settings_targets.settings_handoff_path(config_dir)
+        try:
+            exists = path.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            self._handoff_pending_since = 0.0
+            return
+        now = time.monotonic()
+        if self._settings_lock_held(config_dir):
+            started = float(getattr(self, "_handoff_pending_since", 0.0) or 0.0)
+            if not started:
+                self._handoff_pending_since = now
+                return
+            if now - started < settings_targets.HANDOFF_LOCK_TIMEOUT_S:
+                return
+            logging.warning(
+                "overlay: 设置交接请求等待 settings.lock 超时（%.1fs），丢弃",
+                now - started)
+            settings_targets.consume_settings_handoff(config_dir)
+            self._handoff_pending_since = 0.0
+            return
+        self._handoff_pending_since = 0.0
+        request = settings_targets.consume_settings_handoff(config_dir)
+        if not request:
+            return
+        scope = str(request.get("scope") or "tray")
+        initial_page = str(request.get("initial_page") or "")
+        logging.info("overlay: 收到设置交接请求 → scope=%s page=%r",
+                     scope, initial_page)
+        self.open_settings_for(None, scope=scope, initial_page=initial_page)
 
     def _notify_settings_unavailable(self) -> None:
         """设置进程交不出去时的可见反馈（气泡说明 + 日志）。

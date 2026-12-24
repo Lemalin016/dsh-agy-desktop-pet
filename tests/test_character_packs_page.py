@@ -11,22 +11,31 @@ from pet import character_packs_page as page
 
 
 def _write_pack(root: Path, cid: str, folder: str, *, clips=3, broken=False,
-                origin=None, materialize=False, parts=None) -> Path:
+                origin=None, materialize=False, parts=None,
+                categories=None, source=None) -> Path:
     d = root / cid / folder
     d.mkdir(parents=True)
     if broken:
         (d / "character.json").write_text("{ not json", encoding="utf-8")
         return d
+    if categories is not None:
+        specs = [(f"c{i}", str(cat), f"anim/{cat}/c{i}")
+                 for i, cat in enumerate(categories)]
+    else:
+        specs = [(f"c{i}", "idle", f"anim/idle/c{i}") for i in range(clips)]
     doc = {
         "schema": 1, "id": cid, "name": "大肥鱼", "canvas": [640, 360], "fps": 24.0,
         "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": list(parts or ["core"]),
-        "clips": [{"name": f"c{i}", "category": "idle", "dir": f"anim/idle/c{i}",
+        "clips": [{"name": name, "category": category, "dir": rel,
                    "frames": 4, "key_every": 12, "part": "core",
-                   "content_sha": "a" * 64, "bytes": 1000} for i in range(clips)],
+                   "content_sha": "a" * 64, "bytes": 1000}
+                  for name, category, rel in specs],
     }
     if origin:
         doc["origin"] = origin
+    if source:
+        doc["source"] = source
     (d / "character.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     if materialize:
         for clip in doc["clips"]:
@@ -1145,6 +1154,108 @@ def test_aboutme_known_part_bytes_render_mb(tmp_path, monkeypatch, qapp):
         assert not any("0 MB" in t for t in texts + buttons)
         assert page._batch_progress_text(pack.parts[0], 1, 2) == \
             "下载 core（1/2，12 MB）…"
+    finally:
+        widget.deleteLater()
+        qapp.processEvents()
+
+
+# ------------------------------------------------------------------ 收口失败原因透传与 aboutme 温和提示
+def test_friendly_error_preserves_core_gap_reason():
+    """core_gaps 缺口必须原样显示（具体缺哪类/哪段），不能被通用「校验失败」吞掉。"""
+    raw = ("角色包安装校验失败（core 缺口，未写入 active.json）："
+           "（缺 drag 类动作）、坏段")
+    out = page._friendly_error(raw)
+    assert "core 缺口" in out
+    assert "未写入 active.json" in out
+    assert "缺 drag 类动作" in out
+    assert "坏段" in out
+    assert out != "下载内容校验失败，请重试"
+
+
+def test_download_failure_shows_core_gap_reason_on_card(
+        tmp_path, monkeypatch, qapp):
+    """下载收口失败：明确缺口原因经 done 信号透传并展示到卡片信息行。"""
+    from PySide6.QtWidgets import QLabel
+
+    from pet import aboutme_download as aboutme
+    from pet import pack_download as pd
+
+    def boom(_part, _target, *, progress=None):
+        raise pd.DownloadError(
+            "角色包安装校验失败（core 缺口，未写入 active.json）："
+            "（缺 drag 类动作）")
+
+    monkeypatch.setattr(aboutme, "download_and_install_aboutme_part", boom)
+    part = pd.Part(
+        name="core", urls=aboutme._mirror_urls("pets/dsh1/manifest.json"),
+        bytes=1024, sha256="a" * 64)
+    card = page._PackCard("标题", "○ 未安装", "静态提示")
+    downloader = page._Downloader(part, tmp_path / "target")
+    done: list[tuple[str, bool]] = []
+    downloader.done.connect(lambda text, ok: done.append((text, ok)))
+    try:
+        downloader.button().click()
+        assert _wait_until(qapp, lambda: bool(done))
+        assert "缺 drag 类动作" in done[0][0]
+        assert done[0][1] is False
+        page._safe_card_done(card, "静态提示", done[0][0], False)
+        texts = [lb.text() for lb in card.findChildren(QLabel)]
+        assert any("未写入 active.json" in text for text in texts)
+        assert any("失败：" in text for text in texts)
+    finally:
+        card.deleteLater()
+        downloader.deleteLater()
+        qapp.processEvents()
+
+
+def test_aboutme_cards_show_gentle_hint_when_click_turn_missing(
+        tmp_path, monkeypatch, qapp):
+    """在线/已安装 aboutme 缺 click/turn 时显示温和提示；标准包与齐全包不显示。"""
+    from PySide6.QtWidgets import QLabel
+
+    _write_pack(tmp_path, "aboutme", "1.0.0-aboutme-640x360",
+                categories=("idle", "drag"), source="aboutme", materialize=True)
+    _write_pack(tmp_path, "aboutmefull", "1.0.0-aboutme-640x360",
+                categories=("idle", "drag", "click", "turn"),
+                source="aboutme", materialize=True)
+    _write_pack(tmp_path, "standard", "1.0.0-base-640x360",
+                categories=("idle", "drag"), materialize=True)
+    aboutme_pack = _make_pack("aboutme", "AboutMe", "1.0.0", variant="aboutme")
+    full_pack = _make_pack("aboutmefull", "AboutMeFull", "1.0.0", variant="aboutme")
+    standard_pack = _make_pack("standard", "Standard", "1.0.0")
+    widget, controller = _loaded_page(
+        tmp_path, monkeypatch, qapp,
+        [(p, p.parts[0]) for p in (aboutme_pack, full_pack, standard_pack)])
+    try:
+        def _card_texts(cid, folder):
+            card = controller._cards[controller._key(cid, folder)]
+            return "\n".join(lb.text() for lb in card.findChildren(QLabel))
+
+        hint = page.ABOUTME_ACTION_HINT
+        assert hint == "不含专属点击/转向动作，将使用待机替代"
+        aboutme_text = _card_texts("aboutme", "1.0.0-aboutme-640x360")
+        assert hint in aboutme_text
+        full_text = _card_texts("aboutmefull", "1.0.0-aboutme-640x360")
+        assert hint not in full_text
+        standard_text = _card_texts("standard", "1.0.0-base-640x360")
+        assert hint not in standard_text
+    finally:
+        widget.deleteLater()
+        qapp.processEvents()
+
+
+def test_aboutme_installed_offline_card_shows_gentle_hint(
+        tmp_path, monkeypatch, qapp):
+    """离线回退的已安装 aboutme 卡（旧包无 source 字段按目录名识别）同样提示。"""
+    from PySide6.QtWidgets import QLabel
+
+    _write_pack(tmp_path, "aboutme", "1.0.0-aboutme-640x360",
+                categories=("idle", "drag"), materialize=True)
+    widget, controller = _loaded_page(tmp_path, monkeypatch, qapp, fail=True)
+    try:
+        card = controller._cards[controller._key("aboutme", "1.0.0-aboutme-640x360")]
+        texts = "\n".join(lb.text() for lb in card.findChildren(QLabel))
+        assert page.ABOUTME_ACTION_HINT in texts
     finally:
         widget.deleteLater()
         qapp.processEvents()

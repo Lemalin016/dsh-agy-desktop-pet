@@ -13,12 +13,14 @@ import io
 import json
 import logging
 import os
+import shutil
 import threading
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote
 
 from . import pack_download as pd
+from .frameseq_provision import ENCODER_DESC
 from .updater import trusted_urlopen
 
 ABOUTME_REPO = "hunmer/aboutme-pets"
@@ -37,6 +39,76 @@ _CATEGORY_MAP = {
     "点击": "click",
     "拖拽": "drag",
 }
+
+#: 索引 ``source`` 标记：在线 aboutme 精灵图切片源（``core_gaps`` 据此放宽
+#: 缺失专属 click/turn/move 的校验，并保留 idle/drag 硬要求）。
+ABOUTME_SOURCE = "aboutme"
+_BACKUP_SUFFIX = ".__aboutme_old__"
+
+_CATEGORY_ALIASES = {
+    "待机": "idle", "待機": "idle", "idle": "idle",
+    "移动": "move", "move": "move",
+    "转向": "turn", "turn": "turn",
+    "点击": "click", "click": "click",
+    "拖拽": "drag", "drag": "drag",
+}
+
+#: 类别名与动画名共用的关键词表（按优先级：idle → click → drag → turn → move）。
+_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("idle", ("待机", "待機", "idle", "呼吸", "休息", "发呆", "站立")),
+    ("click", ("点击", "点按", "click", "回应", "触摸")),
+    ("drag", ("拖拽", "拖动", "悬空", "drag")),
+    ("turn", ("转向", "转身", "回头", "turn", "东张西望", "张望", "旋转")),
+    ("move", ("移动", "走路", "行走", "奔跑", "move", "walk", "run", "踏步", "巡游")),
+)
+
+
+def _classify_animation(name: str, raw_category) -> str:
+    """把 aboutme 条目的中文/英文类别或动画名映射到标准动作类。
+
+    ``aboutme-pets`` 的角色类别并不统一（如 ``dsh1-pet`` 用「日常起居 / 未分类」，
+    其余角色混用中英文）。先按类别名精确/关键词匹配，再退回动画名关键词；
+    都不命中归入 ``random``（由调用方在整包无 idle 时做首段兜底）。
+    """
+    category = str(raw_category or "").strip()
+    low_category = category.lower()
+    if category in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[category]
+    if low_category in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[low_category]
+    for target, keywords in _CATEGORY_KEYWORDS:
+        if any(word in low_category for word in keywords):
+            return target
+    low_name = str(name or "").strip().lower()
+    for target, keywords in _CATEGORY_KEYWORDS:
+        if any(word in low_name for word in keywords):
+            return target
+    return "random"
+
+
+def _plan_animations(animations: list) -> list[dict]:
+    """预计算每个可用动画的目标类别；全包无 idle 时把首个可用动画补为 idle。"""
+    plan: list[dict] = []
+    for idx, anim in enumerate(animations, start=1):
+        if not isinstance(anim, dict):
+            continue
+        sources = anim.get("sources")
+        webp_rel = (str(sources.get("webp") or "").strip()
+                    if isinstance(sources, dict) else "")
+        sheet = anim.get("spritesheet")
+        if not webp_rel or not isinstance(sheet, dict) or not sheet:
+            continue
+        anim_name = str(anim.get("name") or anim.get("id") or f"clip_{idx}").strip()
+        plan.append({
+            "idx": idx,
+            "name": anim_name,
+            "webp_rel": webp_rel,
+            "sheet": sheet,
+            "category": _classify_animation(anim_name, anim.get("category")),
+        })
+    if plan and not any(item["category"] == "idle" for item in plan):
+        plan[0]["category"] = "idle"
+    return plan
 
 
 def is_aboutme_registry(data) -> bool:
@@ -392,8 +464,13 @@ def download_and_install_aboutme_part(
     if not pet_root:
         raise pd.DownloadError(f"无法解析分件根路径: {part.urls}")
 
+    plan = _plan_animations(animations)
+    if not plan:
+        raise pd.DownloadError(f"分件 {part.name} 没有可切片的动画")
+
     target_dir = Path(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_existed = target_dir.is_dir()
+    parent_existed = target_dir.parent.is_dir()
     index_path = target_dir / "character.json"
     existing_clips: dict[str, dict] = {}
     existing_meta: dict = {}
@@ -409,77 +486,163 @@ def download_and_install_aboutme_part(
     char_id = str(doc.get("id") or doc.get("petId") or target_dir.parent.name)
     if char_id.endswith("-pet"):
         char_id = char_id[:-4]
+    canvas_w = int(doc.get("canvasWidth") or 640)
+    canvas_h = int(doc.get("canvasHeight") or 360)
+    index_fps = float(existing_meta.get("fps") or doc.get("fps") or 12.0)
     total = len(animations)
     installed_count = 0
-
-    for idx, anim in enumerate(animations, start=1):
-        if not isinstance(anim, dict):
-            continue
-        webp_rel = str((anim.get("sources") or {}).get("webp") or "").strip()
-        sheet = anim.get("spritesheet") or {}
-        if not webp_rel or not sheet:
-            continue
-        anim_name = str(anim.get("name") or anim.get("id") or f"clip_{idx}").strip()
-        cat = _CATEGORY_MAP.get(str(anim.get("category") or "").strip(), "random")
-        rel_dir = f"anim/{cat}/{anim_name}"
-        out_dir = target_dir / rel_dir
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        blob = _fetch_bytes(_mirror_urls(f"{pet_root}/{webp_rel}"), timeout=60.0)
-        fw = int(sheet.get("frameWidth") or 640)
-        fh = int(sheet.get("frameHeight") or 360)
-        cols = max(1, int(sheet.get("columns") or 1))
-        rows = max(1, int(sheet.get("rows") or 1))
-        count = max(1, min(cols * rows, int(sheet.get("frameCount") or cols * rows)))
-
-        clip_bytes = 0
-        digest = hashlib.sha256()
-        with Image.open(io.BytesIO(blob)) as im:
-            im_rgba = im.convert("RGBA")
-            for f_idx in range(count):
-                r, c = divmod(f_idx, cols)
-                box = (c * fw, r * fh, (c + 1) * fw, (r + 1) * fh)
-                frame = im_rgba.crop(box)
-                frame_path = out_dir / f"f_{f_idx + 1:04d}.webp"
-                frame.save(frame_path, format="WEBP", lossless=True, exact=True, method=2)
-                raw_frame = frame_path.read_bytes()
-                clip_bytes += len(raw_frame)
-                digest.update(raw_frame)
-
-        existing_clips[rel_dir] = {
-            "name": anim_name,
-            "category": cat,
-            "dir": rel_dir,
-            "frames": count,
-            "key_every": 12,
-            "part": part.name,
-            "content_sha": digest.hexdigest(),
-            "bytes": clip_bytes,
-        }
-        installed_count += 1
-        if progress is not None:
-            progress(idx, total)
-
-    parts_present = sorted({str(c.get("part") or "core") for c in existing_clips.values()})
-    disk_bytes = 0
-    for clip in existing_clips.values():
+    old_index_bytes: bytes | None = None
+    if index_path.is_file():
         try:
-            disk_bytes += max(0, int(clip.get("bytes") or 0))
-        except (AttributeError, TypeError, ValueError):
+            old_index_bytes = index_path.read_bytes()
+        except OSError:
+            old_index_bytes = None
+    backups: list[tuple[Path, Path | None]] = []
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    def _rollback() -> None:
+        """撤销本次切片写入：新目录整删；旧目录只恢复本次备份的 clip 与索引。"""
+        if not target_existed:
+            shutil.rmtree(target_dir, ignore_errors=True)
+            if not parent_existed:
+                try:
+                    target_dir.parent.rmdir()
+                except OSError:
+                    pass
+            return
+        for out_dir, backup in reversed(backups):
+            try:
+                if out_dir.is_dir():
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                elif out_dir.exists():
+                    out_dir.unlink(missing_ok=True)
+                if backup is not None and backup.exists():
+                    backup.rename(out_dir)
+            except OSError:
+                pass
+        try:
+            if old_index_bytes is not None:
+                index_path.write_bytes(old_index_bytes)
+            else:
+                index_path.unlink(missing_ok=True)
+        except OSError:
             pass
-    merged = {
-        "schema": 1,
-        "id": str(existing_meta.get("id") or char_id),
-        "name": str(existing_meta.get("name") or doc.get("name") or char_id),
-        "canvas": [int(doc.get("canvasWidth") or 640), int(doc.get("canvasHeight") or 360)],
-        "fps": float(existing_meta.get("fps") or 12.0),
-        "pipeline": "white-v6",
-        "format": "lossless-frame-v1",
-        "parts": parts_present,
-        "disk_bytes": disk_bytes,
-        "clips": list(existing_clips.values()),
-    }
-    _write_json_atomic(index_path, merged)
+        for sub in sorted((p for p in target_dir.rglob("*") if p.is_dir()),
+                          key=lambda p: len(p.parts), reverse=True):
+            try:
+                sub.rmdir()
+            except OSError:
+                pass
+
+    try:
+        for item in plan:
+            idx = item["idx"]
+            anim_name = item["name"]
+            webp_rel = item["webp_rel"]
+            sheet = item["sheet"]
+            cat = item["category"]
+            rel_dir = f"anim/{cat}/{anim_name}"
+            out_dir = target_dir / rel_dir
+            backup: Path | None = None
+            if out_dir.exists():
+                backup = out_dir.with_name(out_dir.name + _BACKUP_SUFFIX)
+                if backup.exists():
+                    shutil.rmtree(backup, ignore_errors=True)
+                out_dir.rename(backup)
+            backups.append((out_dir, backup))
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            blob = _fetch_bytes(_mirror_urls(f"{pet_root}/{webp_rel}"), timeout=60.0)
+            fw = int(sheet.get("frameWidth") or 640)
+            fh = int(sheet.get("frameHeight") or 360)
+            cols = max(1, int(sheet.get("columns") or 1))
+            rows = max(1, int(sheet.get("rows") or 1))
+            count = max(1, min(cols * rows, int(sheet.get("frameCount") or cols * rows)))
+
+            clip_bytes = 0
+            digest = hashlib.sha256()
+            with Image.open(io.BytesIO(blob)) as im:
+                im_rgba = im.convert("RGBA")
+                for f_idx in range(count):
+                    r, c = divmod(f_idx, cols)
+                    box = (c * fw, r * fh, (c + 1) * fw, (r + 1) * fh)
+                    frame = im_rgba.crop(box)
+                    frame_path = out_dir / f"f_{f_idx + 1:04d}.webp"
+                    frame.save(frame_path, format="WEBP", lossless=True, exact=True, method=2)
+                    raw_frame = frame_path.read_bytes()
+                    clip_bytes += len(raw_frame)
+                    digest.update(raw_frame)
+
+            content_sha = digest.hexdigest()
+            # 帧落盘后立即写规范 meta.json（与 core_gaps/admissible 同尺：
+            # content_sha / encoder / fps / frames 缺一不可）。
+            _write_json_atomic(out_dir / "meta.json", {
+                "content_sha": content_sha,
+                "encoder": ENCODER_DESC,
+                "fps": index_fps,
+                "frames": count,
+            })
+            existing_clips[rel_dir] = {
+                "name": anim_name,
+                "category": cat,
+                "dir": rel_dir,
+                "frames": count,
+                "key_every": 12,
+                "part": part.name,
+                "content_sha": content_sha,
+                "bytes": clip_bytes,
+            }
+            installed_count += 1
+            if progress is not None:
+                progress(idx, total)
+
+        parts_present = sorted({str(c.get("part") or "core") for c in existing_clips.values()})
+        disk_bytes = 0
+        for clip in existing_clips.values():
+            try:
+                disk_bytes += max(0, int(clip.get("bytes") or 0))
+            except (AttributeError, TypeError, ValueError):
+                pass
+        merged = {
+            "schema": 1,
+            "id": str(existing_meta.get("id") or char_id),
+            "name": str(existing_meta.get("name") or doc.get("name") or char_id),
+            "canvas": [canvas_w, canvas_h],
+            "fps": index_fps,
+            "pipeline": "white-v6",
+            "format": "lossless-frame-v1",
+            "source": ABOUTME_SOURCE,
+            "parts": parts_present,
+            "disk_bytes": disk_bytes,
+            "clips": list(existing_clips.values()),
+        }
+        _write_json_atomic(index_path, merged)
+
+        # 收口复核：任何缺口都在写 active.json 之前拦下并回滚，绝不静默激活。
+        from . import character_pack as cp
+        try:
+            verified = cp.load_index(target_dir)
+        except cp.IndexError_ as exc:
+            verified = None
+            detail = f"character.json 无法解析: {exc}"
+        else:
+            detail = ""
+        if verified is not None:
+            gaps = cp.core_gaps(target_dir, verified)
+            if gaps:
+                detail = "、".join(str(g) for g in gaps)
+        elif not detail:
+            detail = "character.json 缺失"
+        if verified is None or detail:
+            raise pd.DownloadError(
+                f"角色包安装校验失败（core 缺口，未写入 active.json）：{detail}")
+    except Exception:
+        _rollback()
+        raise
+
+    for _out_dir, backup in backups:
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
 
     active_path = target_dir.parent / "active.json"
     if not active_path.is_file():

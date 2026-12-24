@@ -106,6 +106,22 @@ from typing import Any, Iterable, Mapping
 from . import catalog
 from . import config_write_lock as cwl
 from .config import Config, atomic_replace_with_retry
+from .slot_id import (
+    CHILD_MAX,
+    SLOT_MAX,
+    SLOT_MIN,
+    SlotId,
+    child_slot_id,
+    is_child_slot,
+    is_main_slot,
+    normalize_slot_id,
+    parent_slot_of,
+    parse_profile_filename,
+    parse_slot_id,
+    slot_profile_filename,
+    slot_sort_key,
+    slot_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +134,7 @@ __all__ = [
     "ACTIVE_SET_VERSION",
     "ActiveSet",
     "CapacityFullError",
+    "CHILD_MAX",
     "DEFERRED_PER_PET_KEYS",
     "GENERATION_FILENAME",
     "GENERATION_FILE_VERSION",
@@ -141,10 +158,15 @@ __all__ = [
     "SlotProfile",
     "SlotSnapshot",
     "SlotRangeError",
+    "SlotId",
     "active_set_path",
+    "allocate_child_slot",
+    "allocate_main_slot_for_character",
     "allocate_slot",
     "allocate_slot_for_character",
     "begin_slot_generation",
+    "child_slots_of",
+    "delete_slot_profile",
     "generation_path",
     "generation_status",
     "global_config_path",
@@ -155,21 +177,20 @@ __all__ = [
     "per_pet_defaults",
     "read_slot_profile",
     "read_slot_snapshot",
+    "reconcile_main_slot_profiles",
     "reset_slot_profile",
     "same_source_default",
     "save_active_set",
     "slot_generation",
     "slot_profile_exists",
     "slot_profile_path",
+    "scan_slot_profiles",
     "write_profile_geometry",
     "write_profile_settings",
 ]
 
 # ------------------------------------------------------------------ 身份空间与文件名
-#: 槽编号空间：0（主宠）.. 128（沿用旧扫描上限 1..128 的最高编号）。**总数 129**——
-#: 0 加入后不许把上界缩到 127（那会凭空丢掉既有 ``config-slot-128.json`` 的身份）。
-SLOT_MIN = 0
-SLOT_MAX = 128
+#: 主槽编号空间：0..128（与 ``pet.slot_id.SLOT_MAX`` 同一来源）；子槽另有 0..128。
 SLOT_COUNT = SLOT_MAX - SLOT_MIN + 1
 
 #: 档案文档版本 = Config schema 版本（``Config._initial_data()["version"]``）。
@@ -178,7 +199,8 @@ PROFILE_FILE_VERSION = 4
 
 #: 活跃集合文件名沿用生产名（v2 原地替换 v1，不另起名字）。
 ACTIVE_SET_FILENAME = "overlay-active-pets.json"
-ACTIVE_SET_VERSION = 2
+ACTIVE_SET_VERSION = 3
+LEGACY_ACTIVE_SET_V2_VERSION = 2
 LEGACY_ACTIVE_SET_VERSION = 1
 ACTIVE_SET_V1_BACKUP_SUFFIX = ".v1.bak"
 
@@ -193,7 +215,8 @@ PROFILE_MIGRATION_BACKUP_SUFFIX = ".pre-slot0-migration.bak"
 #: ``<name>.corrupt-<毫秒>-<pid>``，连续恢复不覆盖旧备份）。
 CORRUPT_BACKUP_MARKER = ".corrupt-"
 
-_SLOT_PROFILE_RE = re.compile(r"^config-slot-(\d+)\.json$")
+_SLOT_PROFILE_RE = re.compile(r"^config-slot-(\d+(?:-\d+)?)\.json$")
+_MAIN_PROFILE_RE = re.compile(r"^config-slot-(\d+)\.json$")
 
 # ------------------------------------------------------------------ 每宠键集
 #: 每宠设置键 = 旧 per-slot 取源集（``overlay_spawn_state.PER_SLOT_SETTING_KEYS``
@@ -296,7 +319,7 @@ class ProfileResult:
 class ActiveSet:
     """活跃集合的读取视图（``slots`` 已规范化、已按规范处理 v1/缺失/损坏）。"""
 
-    slots: tuple[int, ...]
+    slots: tuple[SlotId, ...]
     status: str
     reason: str = ""
     path: Path | None = None
@@ -352,7 +375,7 @@ class SlotSnapshot:
     做任何写（档案那一侧同样可能是不可信的）。
     """
 
-    slot: int
+    slot: SlotId
     status: str
     reason: str = ""
     profile: SlotProfile | None = None
@@ -408,21 +431,17 @@ SLOT0_DEGRADED_STATUSES: tuple[str, ...] = ("target-corrupt",)
 
 
 # ------------------------------------------------------------------ 路径与编号
-def _validate_slot(slot) -> int:
-    if isinstance(slot, bool) or slot is None:
-        raise SlotRangeError(f"slot 必须是 {SLOT_MIN}..{SLOT_MAX} 的整数，收到 {slot!r}")
+def _validate_slot(slot) -> SlotId:
     try:
-        value = int(slot)
+        return normalize_slot_id(slot)
     except (TypeError, ValueError) as exc:
-        raise SlotRangeError(f"slot 必须是整数，收到 {slot!r}") from exc
-    if not SLOT_MIN <= value <= SLOT_MAX:
-        raise SlotRangeError(f"slot 必须在 {SLOT_MIN}..{SLOT_MAX}，收到 {slot!r}")
-    return value
+        raise SlotRangeError(
+            f"slot 必须是主槽 {SLOT_MIN}..{SLOT_MAX} 或子槽 N-M，收到 {slot!r}") from exc
 
 
 def slot_profile_path(config_dir: Path | str, slot) -> Path:
-    """槽档案路径：``<config_dir>/config-slot-N.json``（含 slot 0）。"""
-    return Path(config_dir) / f"config-slot-{_validate_slot(slot)}.json"
+    """槽档案路径：``config-slot-N.json`` / ``config-slot-N-M.json``。"""
+    return Path(config_dir) / slot_profile_filename(_validate_slot(slot))
 
 
 def global_config_path(config_dir: Path | str) -> Path:
@@ -445,30 +464,42 @@ def slot_profile_exists(config_dir: Path | str, slot) -> bool:
         return False
 
 
-def normalize_slots(slots: Iterable, *, max_slot: int = SLOT_MAX) -> list[int]:
-    """去重保序的合法槽列表：``SLOT_MIN..max_slot`` 之外与非整数一律丢弃。"""
+def normalize_slots(slots: Iterable, *, max_slot: int = SLOT_MAX) -> list[SlotId]:
+    """去重保序的合法槽列表：主槽 int / 子槽 ``"N-M"``；非法条目丢弃。"""
     normalized, _dropped = _normalize_with_dropped(slots, max_slot=max_slot)
     return normalized
 
 
 def _normalize_with_dropped(slots: Iterable, *,
-                            max_slot: int = SLOT_MAX) -> tuple[list[int], tuple[Any, ...]]:
-    result: list[int] = []
+                            max_slot: int = SLOT_MAX,
+                            allow_child: bool = True) -> tuple[list[SlotId], tuple[Any, ...]]:
+    result: list[SlotId] = []
     dropped: list[Any] = []
-    seen: set[int] = set()
+    seen: set[SlotId] = set()
+    try:
+        upper = min(int(max_slot), SLOT_MAX)
+    except (TypeError, ValueError):
+        upper = SLOT_MAX
     for item in slots if slots is not None else ():
         if isinstance(item, bool) or item is None:
             dropped.append(item)
             continue
         try:
-            value = int(item)
+            value = normalize_slot_id(item)
         except (TypeError, ValueError):
             dropped.append(item)
             continue
-        if value < SLOT_MIN or value > int(max_slot) or value in seen:
+        if is_child_slot(value):
+            if not allow_child or parent_slot_of(value) > upper:
+                dropped.append(item)
+                continue
+        elif value < SLOT_MIN or value > upper:
             if value in seen:
                 continue  # 重复不算非法（去重即可）
+            # 越界值不是重复项，照旧丢弃并记账
             dropped.append(item)
+            continue
+        if value in seen:
             continue
         seen.add(value)
         result.append(value)
@@ -523,7 +554,8 @@ def load_active_set(config_dir: Path | str) -> ActiveSet:
     """读活跃集合（**只读**，绝不创建/覆盖文件）。
 
     ``status``：``"missing"``（文件不在 → 新装默认 ``(0,)``）、``"ok"``（v2，可能
-    为空）、``"migrated-v1"``（v1 视图 = 0 + 旧集合，**含旧空列表 → ``(0,)``**）、
+    为空；v3 可混合主槽 int 与子槽 ``"N-M"``）、``"migrated-v1"``（v1 视图 = 0 +
+    旧集合，**含旧空列表 → ``(0,)``**）、
     ``"corrupt"``（非法 JSON / 非对象 / 结构不对）、``"unsupported-version"``
     （版本不认识）、``"unreadable"``（OSError）。
 
@@ -548,13 +580,23 @@ def load_active_set(config_dir: Path | str) -> ActiveSet:
             return ActiveSet(slots=(), status="corrupt", path=path,
                              raw_version=raw_version,
                              reason="slots 不是列表")
-        slots, dropped = _normalize_with_dropped(raw_slots)
-        if dropped:
-            logger.warning("overlay: 活跃集合丢弃非法条目 %s: %s", dropped, path)
         if raw_version == ACTIVE_SET_VERSION:
+            slots, dropped = _normalize_with_dropped(raw_slots, allow_child=True)
+            if dropped:
+                logger.warning("overlay: 活跃集合丢弃非法条目 %s: %s", dropped, path)
             return ActiveSet(slots=tuple(slots), status="ok", path=path,
                              raw_version=raw_version, dropped=dropped)
+        if raw_version == LEGACY_ACTIVE_SET_V2_VERSION:
+            slots, dropped = _normalize_with_dropped(raw_slots, allow_child=False)
+            if dropped:
+                logger.warning("overlay: v2 活跃集合丢弃非法条目 %s: %s", dropped, path)
+            return ActiveSet(slots=tuple(slots), status="ok", path=path,
+                             raw_version=raw_version, dropped=dropped,
+                             reason="v2 兼容读取：主槽整型列表，不自动改写")
         if raw_version == LEGACY_ACTIVE_SET_VERSION:
+            slots, dropped = _normalize_with_dropped(raw_slots, allow_child=False)
+            if dropped:
+                logger.warning("overlay: 活跃集合丢弃非法条目 %s: %s", dropped, path)
             if SLOT_MIN not in slots:
                 slots.insert(0, SLOT_MIN)
             return ActiveSet(slots=tuple(slots), status="migrated-v1", path=path,
@@ -562,7 +604,7 @@ def load_active_set(config_dir: Path | str) -> ActiveSet:
                              reason="v1 的 slot0 是隐式主宠：迁移视图补 0")
         logger.warning("overlay: 活跃集合版本不受支持 (%s): %s", raw_version, path)
         return ActiveSet(slots=(), status="unsupported-version", path=path,
-                         raw_version=raw_version, dropped=dropped,
+                         raw_version=raw_version, dropped=(),
                          reason=f"版本 {raw_version} 不受支持（不覆盖、不当新装）")
     # corrupt / not-object / unreadable
     resolved = "unreadable" if status == "unreadable" else "corrupt"
@@ -575,19 +617,20 @@ def load_active_set(config_dir: Path | str) -> ActiveSet:
 def save_active_set(config_dir: Path | str, slots, *, on_broken: str = "refuse",
                     timeout: float = cwl.DEFAULT_TIMEOUT_S,
                     poll: float = cwl.DEFAULT_POLL_S) -> ProfileResult:
-    """原子写 v2 活跃集合（``{"version": 2, "slots": [...]}``，保序去重）。
+    """原子写 v3 活跃集合（``{"version": 3, "slots": [...]}``，保序去重）。
 
     允许空列表（空集合是合法状态）；0 正常持久化。默认 ``refuse`` 的三种情况**一个
     字节都不写**：损坏/非对象/不可读（``refused-corrupt``）、版本不认识
-    （``refused-unsupported-version``）、**仍是 v1**（``refused-legacy-v1``——v1 → v2 属
+    （``refused-unsupported-version``）、**仍是 v1**（``refused-legacy-v1``——v1 升级属
     迁移，必须走 :func:`migrate_active_set` 的备份升级路径，不在写路径里偷偷升级）。
+    显式写入会把合法 v2 文件升级为 v3；读取路径从不自动改写 v2。
     ``on_broken="backup-overwrite"`` 才先备份（v1 用 ``.v1.bak`` 且校验既有备份，
     其它用 ``.corrupt-<ms>-<pid>``）再覆盖。
     """
     if on_broken not in ("refuse", "backup-overwrite"):
         raise ValueError(f"on_broken 只接受 'refuse'/'backup-overwrite'，收到 {on_broken!r}")
     path = active_set_path(config_dir)
-    normalized, dropped = _normalize_with_dropped(slots)
+    normalized, dropped = _normalize_with_dropped(slots, allow_child=True)
     if dropped:
         logger.warning("overlay: 活跃集合忽略非法条目 %s", dropped)
     payload = {"version": ACTIVE_SET_VERSION, "slots": normalized}
@@ -607,8 +650,8 @@ def save_active_set(config_dir: Path | str, slots, *, on_broken: str = "refuse",
             elif status == "ok":
                 version = _existing.get("version") if _existing else None
                 if version == LEGACY_ACTIVE_SET_VERSION:
-                    # 审查 P6：v1 → v2 必须走**同一条备份升级路径**（migrate_active_set），
-                    # 直接在这里写 v2 会把 v1 文件无声升级、迁移前快照一份没留。
+                    # 审查 P6：v1 升级必须走**同一条备份升级路径**（migrate_active_set），
+                    # 直接在这里写 v3 会把 v1 文件无声升级、迁移前快照一份没留。
                     if on_broken != "backup-overwrite":
                         return ProfileResult(
                             status="refused-legacy-v1", path=path, dropped=dropped,
@@ -627,7 +670,7 @@ def save_active_set(config_dir: Path | str, slots, *, on_broken: str = "refuse",
                                    "（不覆盖、不升级）" if state == BACKUP_INVALID
                                    else "备份 v1 文件失败，放弃写入")
                     backup = legacy_backup
-                elif version != ACTIVE_SET_VERSION:
+                elif version not in (LEGACY_ACTIVE_SET_V2_VERSION, ACTIVE_SET_VERSION):
                     if on_broken != "backup-overwrite":
                         return ProfileResult(
                             status="refused-unsupported-version", path=path,
@@ -641,14 +684,14 @@ def save_active_set(config_dir: Path | str, slots, *, on_broken: str = "refuse",
     except cwl.ConfigWriteError as exc:
         return ProfileResult(status=_failure_status(exc), path=path, reason=str(exc))
     return ProfileResult(status="ok", path=path,
-                         changed=tuple(str(slot) for slot in normalized),
+                         changed=tuple(slot_token(slot) for slot in normalized),
                          dropped=dropped, backup_path=backup)
 
 
 def migrate_active_set(config_dir: Path | str, *,
                        timeout: float = cwl.DEFAULT_TIMEOUT_S,
                        poll: float = cwl.DEFAULT_POLL_S) -> ProfileResult:
-    """v1 → v2 迁移：**先备份、可重跑（幂等）**，绝不覆盖坏文件。
+    """v1 → v3 迁移：**先备份、可重跑（幂等）**，绝不覆盖坏文件。
 
     - v1（含空列表）→ ``[0] + 旧集合``（主代理裁决：空子集合迁移后是 ``[0]``，
       不是 ``[]``——v1 的 0 是隐式主宠）；
@@ -656,7 +699,8 @@ def migrate_active_set(config_dir: Path | str, *,
       已存在时**先校验它是有效的 v1 文档**：通过 → 保留第一份（重跑不覆盖）；
       不通过 → ``backup-invalid``（既不覆盖它也不迁移——备份路径上的任意文件不算
       "备份已完成"）；
-    - v2 → ``already-v2``；文件缺失 → ``no-file``（缺失=新装默认 ``[0]``，不必凭空
+    - v2 → ``already-v2``（不自动改写，合法 v2 由读取层无损兼容）；v3 →
+      ``already-v3``；文件缺失 → ``no-file``（缺失=新装默认 ``[0]``，不必凭空
       造文件）；损坏 → ``corrupt``；未知版本 → ``unsupported-version``（都不写）；
     - 多文件多步骤**不是事务**（文档与日志都如实说），中途失败重跑即可收敛。
     """
@@ -674,6 +718,8 @@ def migrate_active_set(config_dir: Path | str, *,
                                      reason=f"读取状态 {status}：不迁移、不覆盖")
             version = data.get("version") if data else None
             if version == ACTIVE_SET_VERSION:
+                return ProfileResult(status="already-v3", path=path)
+            if version == LEGACY_ACTIVE_SET_V2_VERSION:
                 return ProfileResult(status="already-v2", path=path)
             if version != LEGACY_ACTIVE_SET_VERSION:
                 return ProfileResult(status="unsupported-version", path=path,
@@ -682,7 +728,7 @@ def migrate_active_set(config_dir: Path | str, *,
             if not isinstance(raw_slots, list):
                 return ProfileResult(status="corrupt", path=path,
                                      reason="v1 的 slots 不是列表")
-            slots, dropped = _normalize_with_dropped(raw_slots)
+            slots, dropped = _normalize_with_dropped(raw_slots, allow_child=False)
             if dropped:
                 logger.warning("overlay: v1 活跃集合丢弃非法条目 %s", dropped)
             if SLOT_MIN not in slots:
@@ -697,12 +743,15 @@ def migrate_active_set(config_dir: Path | str, *,
                     reason="备份路径上的既有文件不是有效的 v1 活跃集合"
                            "（不覆盖、不迁移）" if backup_state == BACKUP_INVALID
                            else "备份 v1 文件失败，放弃迁移")
-            cwl.atomic_write_json(path, {"version": ACTIVE_SET_VERSION, "slots": slots})
+            cwl.atomic_write_json(path, {
+                "version": ACTIVE_SET_VERSION,
+                "slots": normalize_slots(slots),
+            })
     except cwl.ConfigWriteError as exc:
         return ProfileResult(status=_failure_status(exc), path=path, reason=str(exc))
     return ProfileResult(status="migrated", path=path, backup_path=backup,
-                         changed=tuple(str(slot) for slot in slots), dropped=dropped,
-                         reason="v1 → v2（已备份 .v1.bak，可重跑）")
+                         changed=tuple(slot_token(slot) for slot in slots), dropped=dropped,
+                         reason="v1 → v3（已备份 .v1.bak，可重跑）")
 
 
 # ------------------------------------------------------------------ 身份分配
@@ -715,7 +764,10 @@ def allocate_slot(*, active_slots: Iterable = (), max_slot: int = SLOT_MAX) -> i
     "名额用尽复用最小退役身份并覆盖其位置/设置记忆"的分支被规范废除（跨身份替换
     禁止），故这里没有 recycle 分支：真满就报错，绝不为了"能生成"去覆盖别宠档案。
     """
-    active = set(normalize_slots(active_slots, max_slot=max_slot))
+    active = {
+        sid for sid in normalize_slots(active_slots, max_slot=max_slot)
+        if is_main_slot(sid)
+    }
     for candidate in range(SLOT_MIN, int(max_slot) + 1):
         if candidate not in active:
             return candidate
@@ -727,34 +779,207 @@ def allocate_slot(*, active_slots: Iterable = (), max_slot: int = SLOT_MAX) -> i
 def allocate_slot_for_character(config_dir: Path | str | None, character_id: str, *,
                                 active_slots: Iterable = (),
                                 max_slot: int = SLOT_MAX) -> int:
-    """按角色分配槽位：优先复活非活跃的同角色旧档，其次取首个空白槽。
+    """兼容入口：对齐 :func:`allocate_main_slot_for_character` 的唯一主槽语义。"""
+    return allocate_main_slot_for_character(
+        config_dir, character_id, active_slots=active_slots, max_slot=max_slot)
 
-    严禁覆盖别宠已存在的档案：损坏档案跳过（既不复活也不覆盖）。``config_dir``
-    为空时退回 :func:`allocate_slot`。
+
+def _normalized_character(character_id: str) -> str:
+    return str(character_id or "").strip() or catalog.DEFAULT_CHARACTER
+
+
+def allocate_main_slot_for_character(
+        config_dir: Path | str | None, character_id: str, *,
+        active_slots: Iterable = (), max_slot: int = SLOT_MAX) -> int:
+    """在 0..max_slot 主槽空间里取该角色的唯一主槽。
+
+    磁盘上已有同角色主槽档时返回编号最小的那个（非活跃=复活，已活跃也不另开
+    第二主槽）；否则取最小“不在 active_slots 且盘上无该主槽档”的空位。
+    子槽条目会被忽略；损坏或别角色档案占用的槽位绝不覆盖。
     """
-    active = set(normalize_slots(active_slots, max_slot=max_slot))
-    target = str(character_id or "").strip() or catalog.DEFAULT_CHARACTER
-    if not config_dir:
-        return allocate_slot(active_slots=active, max_slot=max_slot)
-    first_empty = None
-    for candidate in range(SLOT_MIN, int(max_slot) + 1):
+    target = _normalized_character(character_id)
+    upper = min(int(max_slot), SLOT_MAX)
+    active_main = {
+        sid for sid in normalize_slots(active_slots)
+        if is_main_slot(sid) and sid <= upper
+    }
+    if config_dir:
+        existing = []
+        for candidate in range(SLOT_MIN, upper + 1):
+            profile = read_slot_profile(config_dir, candidate)
+            if profile.exists and profile.status == "ok":
+                if _normalized_character(profile.data.get("character")) == target:
+                    existing.append(candidate)
+        if existing:
+            return min(existing)
+        for candidate in range(SLOT_MIN, upper + 1):
+            if candidate in active_main:
+                continue
+            if slot_profile_exists(config_dir, candidate):
+                continue
+            return candidate
+    else:
+        for candidate in range(SLOT_MIN, upper + 1):
+            if candidate not in active_main:
+                return candidate
+    count = max(0, upper - SLOT_MIN + 1)
+    raise CapacityFullError(
+        f"overlay: 没有可分配给角色 {target!r} 的主槽位"
+        f"（{SLOT_MIN}..{upper} 共 {count} 个身份）")
+
+
+def allocate_child_slot(config_dir: Path | str | None, parent_slot: SlotId, *,
+                        active_slots: Iterable = (),
+                        max_child: int = CHILD_MAX) -> str:
+    """在所属主槽下分配最小可用子槽 ``"N-M"``；传入子槽也归到其主槽。"""
+    parent = parent_slot_of(parent_slot)
+    upper = min(int(max_child), CHILD_MAX)
+    active = set(normalize_slots(active_slots))
+    for child_index in range(0, upper + 1):
+        candidate = child_slot_id(parent, child_index)
         if candidate in active:
             continue
-        profile = read_slot_profile(config_dir, candidate)
-        if profile.exists and profile.status == "ok":
-            slot_char = (str(profile.data.get("character") or "").strip()
-                         or catalog.DEFAULT_CHARACTER)
-            if slot_char == target:
-                return candidate
-        elif not profile.exists and profile.status == "missing":
-            if first_empty is None:
-                first_empty = candidate
-    if first_empty is not None:
-        return first_empty
-    count = int(max_slot) - SLOT_MIN + 1
+        if config_dir and slot_profile_exists(config_dir, candidate):
+            continue
+        return candidate
     raise CapacityFullError(
-        f"overlay: 没有可分配给角色 {target!r} 的槽位"
-        f"（{SLOT_MIN}..{int(max_slot)} 共 {count} 个身份）")
+        f"overlay: 主槽 {parent} 下没有可用子槽位（0..{upper}）")
+
+
+def child_slots_of(parent_slot: SlotId, slots: Iterable) -> list[str]:
+    """筛出归属该主槽的全部合法子槽，按 ``(N, M)`` 排序。"""
+    parent = parent_slot_of(parent_slot)
+    children = [
+        sid for sid in normalize_slots(slots)
+        if is_child_slot(sid) and parent_slot_of(sid) == parent
+    ]
+    return sorted(children, key=slot_sort_key)
+
+
+def scan_slot_profiles(config_dir: Path | str) -> set[SlotId]:
+    """扫描目录内全部合法的 ``config-slot-N.json`` 与 ``config-slot-N-M.json``。"""
+    if not config_dir:
+        return set()
+    root = Path(config_dir)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return set()
+    found: set[SlotId] = set()
+    for entry in entries:
+        slot = parse_profile_filename(entry.name)
+        if slot is None:
+            continue
+        try:
+            if entry.is_file():
+                found.add(slot)
+        except OSError:
+            continue
+    return found
+
+
+def _main_profile_files(config_dir: Path) -> list[tuple[int, Path]]:
+    """仅列出主槽档案（``config-slot-N.json``），子槽绝不进入去重清理。"""
+    try:
+        entries = list(Path(config_dir).iterdir())
+    except OSError:
+        return []
+    found: dict[int, Path] = {}
+    for entry in entries:
+        match = _MAIN_PROFILE_RE.fullmatch(entry.name)
+        if match is None:
+            continue
+        slot = int(match.group(1))
+        if not SLOT_MIN <= slot <= SLOT_MAX:
+            continue
+        try:
+            if entry.is_file():
+                found.setdefault(slot, entry)
+        except OSError:
+            continue
+    return sorted(found.items(), key=lambda item: item[0])
+
+
+def _delete_profile_file(path: Path) -> bool:
+    """删档案本体与残留 ``.tmp``；已不存在视为成功。"""
+    ok = True
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("overlay: 删除槽档案失败: %s", path, exc_info=True)
+        ok = False
+    try:
+        temp_files = list(path.parent.glob(f"{path.name}*.tmp"))
+        temp_files.append(path.with_name(f"{path.stem}.tmp"))
+        for temp in temp_files:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                ok = False
+    except OSError:
+        ok = False
+    return ok
+
+
+def reconcile_main_slot_profiles(config_dir: Path | str,
+                                 active_slots: Iterable = ()) -> list[int]:
+    """清理同角色多余主槽旧档：仅扫主槽、保留同角色最小编号、跳过活跃档。"""
+    if not config_dir:
+        return []
+    root = Path(config_dir)
+    if not root.is_dir():
+        return []
+    active = set(normalize_slots(active_slots))
+    deleted: list[int] = []
+    try:
+        with cwl.config_write_lock(root):
+            groups: dict[str, list[tuple[int, Path]]] = {}
+            for slot, path in _main_profile_files(root):
+                profile = read_slot_profile(root, slot)
+                if not profile.exists or profile.status != "ok":
+                    continue
+                key = _normalized_character(profile.data.get("character"))
+                groups.setdefault(key, []).append((slot, path))
+            for entries in groups.values():
+                entries.sort(key=lambda item: item[0])
+                for slot, path in entries[1:]:
+                    if slot in active:
+                        continue
+                    if _delete_profile_file(path):
+                        deleted.append(slot)
+            if deleted:
+                try:
+                    _clear_generation_entries_locked(root, deleted)
+                except cwl.ConfigWriteError:
+                    logger.warning("overlay: 清理重复主槽代次条目失败: %s", deleted,
+                                   exc_info=True)
+    except cwl.ConfigWriteError:
+        logger.warning("overlay: 主槽去重清理拿不到目录锁", exc_info=True)
+        return []
+    if deleted:
+        logger.info("overlay: 已清理同角色多余主槽旧档: %s", sorted(deleted))
+    return sorted(deleted)
+
+
+def delete_slot_profile(config_dir: Path | str, slot_id: SlotId) -> bool:
+    """锁内删除槽档案本体/残留 tmp，并清理代次表与 pending_resets。"""
+    slot = _validate_slot(slot_id)
+    path = slot_profile_path(config_dir, slot)
+    try:
+        with cwl.config_write_lock(Path(config_dir)):
+            try:
+                cleaned = _clear_generation_entries_locked(config_dir, [slot])
+            except cwl.ConfigWriteError:
+                logger.warning("overlay: 删除槽档案前清理代次失败: %s", path,
+                               exc_info=True)
+                return False
+            if not cleaned:
+                logger.warning("overlay: 代次侧车不可信，保留原文件仅清理档案: %s",
+                               generation_path(config_dir))
+            return _delete_profile_file(path)
+    except cwl.ConfigWriteError:
+        logger.warning("overlay: 删除槽档案拿不到目录锁: %s", path, exc_info=True)
+        return False
 
 
 # ------------------------------------------------------------------ 档案读
@@ -989,9 +1214,11 @@ def reset_slot_profile(config_dir: Path | str, slot, *, generation: int | None =
                 # 没有档案可重置，但照样推进代次：迟到的写必须被作废
                 generations[slot_id] = bumped
                 document = _generation_document(generations)
-                previous, _ = cwl.read_json_dict(generation_path(config_dir))
-                if (previous or {}).get("pending_resets"):
-                    document["pending_resets"] = [n for n in previous["pending_resets"] if n != slot_id]
+                previous_pending = _read_pending_resets(config_dir) or []
+                remaining_pending = [n for n in previous_pending if n != slot_id]
+                if remaining_pending:
+                    document["pending_resets"] = [
+                        slot_token(n) for n in remaining_pending]
                 cwl.atomic_write_json(generation_path(config_dir), document)
                 return ProfileResult(status="no-profile", path=path, generation=bumped,
                                      reason="没有档案可重置；已推进代次作废迟到写")
@@ -1012,17 +1239,21 @@ def reset_slot_profile(config_dir: Path | str, slot, *, generation: int | None =
             generations[slot_id] = bumped
             try:
                 document = _generation_document(generations)
-                previous, _ = cwl.read_json_dict(generation_path(config_dir))
-                pending = list((previous or {}).get("pending_resets", []))
-                document["pending_resets"] = sorted(set(pending) | {slot_id})
+                previous_pending = _read_pending_resets(config_dir) or []
+                pending = sorted(set(previous_pending) | {slot_id}, key=slot_sort_key)
+                document["pending_resets"] = [slot_token(n) for n in pending]
                 cwl.atomic_write_json(generation_path(config_dir), document)
             except cwl.ConfigWriteError as exc:
                 return ProfileResult(status=_failure_status(exc), path=path,
                                      reason=f"代次未推进、档案未动（无变化）: {exc}")
             try:
                 cwl.atomic_write_json(path, rebuilt)
-                document["pending_resets"] = [n for n in document["pending_resets"] if n != slot_id]
-                cwl.atomic_write_json(generation_path(config_dir), document)
+                remaining = [n for n in pending if n != slot_id]
+                final_document = _generation_document(generations)
+                if remaining:
+                    final_document["pending_resets"] = [
+                        slot_token(n) for n in remaining]
+                cwl.atomic_write_json(generation_path(config_dir), final_document)
             except cwl.ConfigWriteError as exc:
                 return ProfileResult(
                     status="partial", path=path, generation=bumped, kept=kept,
@@ -1164,12 +1395,74 @@ def migrate_slot0_profile(config_dir: Path | str, *, source: Path | str | None =
 
 
 # ------------------------------------------------------------------ 数据代次
-#: 代次表键的规范写法：十进制无前导零（``0`` / ``7`` / ``128``）。``"01"`` / ``"+1"`` /
-#: ``" 1"`` / ``"1.0"`` 都是"看起来像但不是我写的"——一律算坏。
-_GENERATION_KEY_RE = re.compile(r"^(0|[1-9][0-9]*)$")
+#: 代次表键的规范写法：主槽无前导零十进制，或 ``N-M`` 子槽。``"01"`` / ``"+1"`` /
+#: ``" 1"`` / ``"1.0"`` / ``"0-0-0"`` 都是"看起来像但不是我写的"——一律算坏。
+_GENERATION_KEY_RE = re.compile(r"^(0|[1-9][0-9]*)(?:-(0|[1-9][0-9]*))?$")
 
 
-def _read_generations(config_dir: Path | str) -> tuple[dict[int, int], str]:
+def _decode_generation_slot(raw) -> SlotId | None:
+    """严格解析代次表/pending 中的槽标识（旧整型主槽 + 规范 token）。"""
+    if type(raw) is int:
+        if SLOT_MIN <= raw <= SLOT_MAX:
+            return raw
+        return None
+    if not isinstance(raw, str) or _GENERATION_KEY_RE.fullmatch(raw) is None:
+        return None
+    slot = parse_slot_id(raw)
+    if slot is None or slot_token(slot) != raw:
+        return None
+    return slot
+
+
+def _decode_pending_resets(raw) -> list[SlotId] | None:
+    if not isinstance(raw, list):
+        return None
+    result: list[SlotId] = []
+    for item in raw:
+        slot = _decode_generation_slot(item)
+        if slot is None:
+            return None
+        result.append(slot)
+    return result
+
+
+def _read_pending_resets(config_dir: Path | str) -> list[SlotId] | None:
+    data, status = cwl.read_json_dict(generation_path(config_dir))
+    if status == "missing":
+        return []
+    if status != "ok":
+        return None
+    return _decode_pending_resets((data or {}).get("pending_resets", []))
+
+
+def _clear_generation_entries_locked(config_dir: Path | str,
+                                     slots: Iterable) -> bool:
+    """锁内清理若干槽的代次与 pending_resets；侧车损坏时拒改并返回 False。"""
+    remove = set(normalize_slots(slots))
+    path = generation_path(config_dir)
+    data, status = cwl.read_json_dict(path)
+    if status == "missing":
+        return True
+    if status != "ok":
+        return False
+    generations, gen_status = _read_generations(config_dir)
+    if gen_status != "ok":
+        return False
+    pending = _decode_pending_resets((data or {}).get("pending_resets", []))
+    if pending is None:
+        return False
+    remaining = {sid: value for sid, value in generations.items() if sid not in remove}
+    remaining_pending = [sid for sid in pending if sid not in remove]
+    if remaining == generations and remaining_pending == pending:
+        return True
+    document = _generation_document(remaining)
+    if remaining_pending:
+        document["pending_resets"] = [slot_token(sid) for sid in remaining_pending]
+    cwl.atomic_write_json(path, document)
+    return True
+
+
+def _read_generations(config_dir: Path | str) -> tuple[dict[SlotId, int], str]:
     """读代次映射，返回 ``(映射, 状态)``；状态 ``ok`` / ``missing`` / ``corrupt``。
 
     **严格整表口径**（审查 P2）：任何一条非法条目（bool/float/字符串值、非规范或
@@ -1186,20 +1479,20 @@ def _read_generations(config_dir: Path | str) -> tuple[dict[int, int], str]:
         logger.warning("overlay: 代次表版本不匹配 (%r)，整表判为不可信",
                        data.get("version"))
         return {}, "corrupt"
-    pending = data.get("pending_resets", [])
-    if not isinstance(pending, list) or any(type(n) is not int or not 0 <= n <= SLOT_MAX for n in pending):
+    pending = _decode_pending_resets(data.get("pending_resets", []))
+    if pending is None:
         return {}, "corrupt"
     raw = data.get("generations")
     if not isinstance(raw, dict):
         logger.warning("overlay: 代次表 generations 不是对象，整表判为不可信")
         return {}, "corrupt"
-    result: dict[int, int] = {}
+    result: dict[SlotId, int] = {}
     for key, value in raw.items():
-        if not isinstance(key, str) or not _GENERATION_KEY_RE.match(key):
+        if not isinstance(key, str) or _GENERATION_KEY_RE.fullmatch(key) is None:
             logger.warning("overlay: 代次表 slot 键不规范 (%r)，整表判为不可信", key)
             return {}, "corrupt"
-        slot = int(key)
-        if not SLOT_MIN <= slot <= SLOT_MAX:
+        slot = parse_slot_id(key)
+        if slot is None or slot_token(slot) != key:
             logger.warning("overlay: 代次表 slot 键越界 (%r)，整表判为不可信", key)
             return {}, "corrupt"
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -1210,13 +1503,16 @@ def _read_generations(config_dir: Path | str) -> tuple[dict[int, int], str]:
 
 
 def _slot_reset_pending(config_dir, slot):
+    slot_id = parse_slot_id(slot)
+    if slot_id is None:
+        return True
     data, status = cwl.read_json_dict(generation_path(config_dir))
     if status == "missing":
         return False
-    pending = (data or {}).get("pending_resets", [])
-    if not isinstance(pending, list) or any(type(n) is not int or not 0 <= n <= SLOT_MAX for n in pending):
+    pending = _decode_pending_resets((data or {}).get("pending_resets", []))
+    if pending is None:
         return True
-    return slot in pending
+    return slot_id in pending
 
 
 def generation_status(config_dir: Path | str) -> str:
@@ -1262,20 +1558,24 @@ def begin_slot_generation(config_dir: Path | str, slot, *,
             new_value = generations.get(slot_id, 0) + 1
             generations[slot_id] = new_value
             document = _generation_document(generations)
-            previous, _ = cwl.read_json_dict(path)
-            if (previous or {}).get("pending_resets"):
-                document["pending_resets"] = previous["pending_resets"]
+            pending = _read_pending_resets(config_dir) or []
+            if pending:
+                document["pending_resets"] = [
+                    slot_token(n) for n in sorted(set(pending), key=slot_sort_key)]
             cwl.atomic_write_json(path, document)
     except cwl.ConfigWriteError as exc:
         return ProfileResult(status=_failure_status(exc), path=path, reason=str(exc))
     return ProfileResult(status="ok", path=path, generation=new_value)
 
 
-def _generation_document(generations: Mapping[int, int]) -> dict:
+def _generation_document(generations: Mapping[SlotId, int]) -> dict:
     """代次侧车文档（键排序 → 文件 diff 稳定，便于人工核对）。"""
     return {
         "version": GENERATION_FILE_VERSION,
-        "generations": {str(key): int(generations[key]) for key in sorted(generations)},
+        "generations": {
+            slot_token(key): int(generations[key])
+            for key in sorted(generations, key=slot_sort_key)
+        },
     }
 
 

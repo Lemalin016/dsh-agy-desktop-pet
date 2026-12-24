@@ -53,11 +53,11 @@ TAB2_ROWS = (
     "drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled",
     "lock_position", "shift_drag", "edge_probe",
     "spawn_inherit_size", "spawn_scale", "clear_spawned_pets",
-    "collision_enabled", "collision_sound_enabled",
+    "collision_enabled", "collision_sound_enabled", "collision_sound_volume",
 )
 TAB2_ADVANCED_ROWS = (
     "collision_restitution", "collision_friction", "collision_mass_scale",
-    "collision_impulse_cap", "collision_sound_volume",
+    "collision_impulse_cap",
 )
 #: 浏览器媒体会话开关与 foobar 两行同样只在 Windows 建（SMTC / 窗口标题源是
 #: Windows 专属能力，非 Windows 建行也没效果）——平台闸门，不是被整理掉了。
@@ -286,10 +286,10 @@ def test_search_on_tab_one_hits_stay_on_tab_one(dialog):
 
 
 def test_search_expands_the_pre_existing_collision_advanced_group(dialog):
-    """既有高级组（碰撞参数）回归：搜「碰撞音量」→ 切标签 2 + 展开 + 行可见。"""
+    """既有高级组（碰撞参数）回归：搜「撞后弹力」→ 切标签 2 + 展开 + 行可见。"""
     tabs = _pet_tabs(dialog)
-    row = _search(dialog, "碰撞音量")
-    assert _row_key(row) == "collision_sound_volume"
+    row = _search(dialog, "撞后弹力")
+    assert _row_key(row) == "collision_restitution"
     assert tabs.currentKey() == "motion_collision"
     section = _section_of(row)
     assert section.advanced is True

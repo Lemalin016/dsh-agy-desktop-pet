@@ -18,7 +18,7 @@ def test_modern_default_v1_has_compact_root_and_safety_actions():
         "screen_capture",
         "default.separator-interaction",
         "animations_hub",
-        "character",
+        "rename_character",
         "playback_speed",
         "size",
         "music",
@@ -311,7 +311,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "look_screen",
         "screen_capture",
         "animations_hub",
-        "character",
+        "rename_character",
         "playback_speed",
         "size",
         "drag_physics",
@@ -374,7 +374,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "look_screen",
         "screen_capture",
         "animations_hub",
-        "character",
+        "rename_character",
         "playback_speed",
         "size",
         "music",
@@ -541,7 +541,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "看看屏幕",
         "截图提问",
         "播放动画",
-        "切换角色",
+        "重命名当前角色…",
         "播放速率",
         "大小",
         "音乐",
@@ -569,7 +569,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
     expected_rendered = [
         "厉害了我的鲸", "|",
         "AI 对话", "看看屏幕", "截图提问", "|",
-        "播放动画", "切换角色", "播放速率", "大小", "音乐", "|",
+        "播放动画", "重命名当前角色…", "播放速率", "大小", "音乐", "|",
         "桌宠控制", "快捷启动", "|",
         "工具与帮助", "Agent 联动", "|",
         "桌宠设置", "退出",
@@ -1189,13 +1189,17 @@ def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypat
         assert [r.objectName() for r in primary.rows] == [
             "settingRow_collision_enabled",
             "settingRow_collision_sound_enabled",
-        ], "碰撞音效开关必须紧跟在碰撞开关之后"
+            "settingRow_collision_sound_volume",
+        ], "碰撞音效开关与音量必须同属每宠多开碰撞组"
 
-        advanced = _section_of(dialog, settings_mod, "collision_sound_volume")
+        advanced = _section_of(dialog, settings_mod, "collision_restitution")
         assert _section_title(advanced) == "碰撞参数（高级）"
         assert advanced.toggle is not None, "碰撞参数是高级折叠组"
-        assert "settingRow_collision_sound_volume" in [
-            r.objectName() for r in advanced.rows
+        assert [r.objectName() for r in advanced.rows] == [
+            "settingRow_collision_restitution",
+            "settingRow_collision_friction",
+            "settingRow_collision_mass_scale",
+            "settingRow_collision_impulse_cap",
         ]
 
         for setting_id in ("collision_sound_enabled", "collision_sound_volume"):
@@ -2267,6 +2271,70 @@ def test_removed_action_is_ignored_with_migration_diagnostic():
     assert result.source == "normalized"
     assert result.diagnostics == ("unknown-action:retired_action",)
     assert [node["id"] for node in result.nodes] == ["chat", "modern_settings", "quit"]
+
+
+def test_saved_layout_with_retired_character_switch_is_dropped_cleanly(tmp_path):
+    """磁盘旧布局残留 switch_character / character：平滑丢弃，不生成空子菜单。"""
+    from pet.config import Config
+    from pet.context_menus.registry import ACTION_LABELS, MENU_ACTIONS
+
+    config = Config(tmp_path)
+    config.set("context_menu_layout", {
+        "schema_version": 1,
+        "layout_id": "user",
+        "nodes": [
+            {
+                "type": "submenu", "id": "character_menu", "label": "切换角色",
+                "visible": True,
+                "children": [
+                    {"type": "action", "id": "switch_character", "visible": True},
+                    {"type": "action", "id": "character", "visible": True},
+                ],
+            },
+            {"type": "action", "id": "rename_character", "visible": True},
+            {"type": "action", "id": "modern_settings", "visible": True},
+            {"type": "action", "id": "quit", "visible": True},
+        ],
+    })
+    config.save()
+
+    restored = Config(tmp_path)
+    result = resolve_menu_layout(
+        restored.get("context_menu_layout"),
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=MENU_ACTIONS.ids,
+    )
+
+    assert result.source == "normalized"
+    # 直接传入未清洗的原始旧布局同样能产出 unknown-action 诊断并平滑丢弃
+    raw_result = resolve_menu_layout(
+        {
+            "schema_version": 1,
+            "layout_id": "user",
+            "nodes": [
+                {"type": "action", "id": "switch_character", "visible": True},
+                {"type": "action", "id": "character", "visible": True},
+                {"type": "action", "id": "rename_character", "visible": True},
+                {"type": "action", "id": "modern_settings", "visible": True},
+                {"type": "action", "id": "quit", "visible": True},
+            ],
+        },
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=MENU_ACTIONS.ids,
+    )
+    assert "unknown-action:switch_character" in raw_result.diagnostics
+    assert "unknown-action:character" in raw_result.diagnostics
+    ids = [node.get("id") for node in result.nodes]
+    assert "switch_character" not in ids and "character" not in ids
+    assert "character_menu" not in ids, "只剩已下线条目的子菜单必须整段消失"
+    assert all(
+        node.get("type") != "submenu" or node.get("children")
+        for node in result.nodes
+    )
+    assert "rename_character" in ids
+    assert "character" not in MENU_ACTIONS.ids
+    assert "switch_character" not in MENU_ACTIONS.ids
+    assert "切换角色" not in ACTION_LABELS.values()
 
 
 def test_user_layout_gains_future_default_action_without_losing_custom_order(

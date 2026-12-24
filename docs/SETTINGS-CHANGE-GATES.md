@@ -83,6 +83,30 @@ recovery
 
 ## 变更记录
 
+### 2026-12-24 — 设置菜单双入口重构（方案 1：托盘总体设置 vs 右键本宠 3 聚焦页）
+
+本次对设置菜单实施双入口分层，彻底消除「托盘总体设置偷偷绑 `slot-0`」与「关闭单宠碰撞隐藏全局物理 4 参」两处错位：
+
+| 项 | 本刀口径 |
+|---|---|
+| 入口拆分 | 托盘进入（`settings_scope="tray"`）标题「桌宠总体设置」，完整保留 11 域并全量标注作用域徽章（`程序全局` / `全体角色` / `按所选对象`）；桌宠右键进入（`settings_scope="pet"`）标题「正在设置：`<角色显示名>（<slot-N 或 slot-N-M>）`」，仅展示 3 个聚焦页（**外观与物理** / **点击与自言自语** / **扮演与联动**），隐藏全部程序级/全局服务域。 |
+| 统一对象选择器 | 托盘总体设置的双作用域板块（显示、动作与拖拽、多开碰撞开关/音效、点击与音效、自言自语、AI 场景扮演）统一挂载 `TargetSelectorBar`（`pet/settings_scope_bar.py` + 零 Qt `pet/settings_targets.py` + `pet/settings_tray_targets.py`），支持「全体角色默认 / 默认+一键同步全部活跃桌宠 / 具体活宠 `slot-N` 或 `slot-N-M` / 按角色预设」，绝不偷偷写回 `slot-0`；保存后经 `CMD_APPLY_PET_SETTINGS` 精准热重载受影响活跃宠。 |
+| 碰撞页拆分 | `collision_sound_volume` 归入每宠「多开碰撞」（按所选对象），「碰撞参数（高级）」仅保留全体角色共享的物理 4 参（弹力/摩擦/体重/力度）；关闭 `collision_enabled` 仅隐藏碰撞音效与音量，绝不再隐藏全局物理 4 参。 |
+| 本宠新增与跳转 | 「扮演与联动」页暴露单宠 `agent_source`（`auto` / `dsh` / `agy` / `none`，仍存槽档案）；侧栏保留「保存并退出」「重置本宠设置…」并新增「前往总体设置…」（先保存 → 写 `overlay-settings-request.json` → 关窗释放 `settings.lock` → 主进程拉起总体设置）。 |
+| 向后兼容 | 未显式传 `settings_scope` 的旧调用方仍保持 11 域与原保存语义；`ModernSettingsDialog` 行数保持在 2722 预算内（新逻辑外移至 `settings_targets.py` / `settings_scope_bar.py` / `settings_tray_targets.py` / `settings_pet_focus.py`）。 |
+
+### 2026-12-24 — `drop_gravity`（静止放手下落）默认值由 False 调整为 True
+
+本次不新增键、不改归属与界面结构，只把每宠键 `drop_gravity` 的出厂默认从关改为开，并统一各读点缺省回退（旧默认 `False` 为 #219 于 2026-10-07 引入）：
+
+| 项 | 本刀口径 |
+|---|---|
+| 契约 | `drop_gravity` 每宠布尔键（`PER_PET_SETTING_KEYS` → `config-slot-N.json`），设置页「桌宠 · 拖拽与弹射」组，随设置窗保存写回。默认 **True**：`pet/config.py` 出厂默认表与 `_bool_or_default(data.get("drop_gravity"), True)` 归一化同步改为 True；`pet/overlay_shell.py` 逐 sprite 下发与 `pet/settings_pet_controls.py` 读初值的缺省回退均为 True。`pet/pet_profiles.py` 的 `per_pet_defaults()` / `same_source_default()` 由 `Config._initial_data()` 同源派生，无第二份默认值。行为：低速松手（未甩出）零初速受重力落地、贴地松手不弹跳；仅 overlay/sprite 拓扑生效，legacy/捕获模式下设置行仍置灰。`pet/pet_sprite.py` 裸 `PetSprite.drop_gravity` 仍为 False（底层物理单测 `tests/test_sprite_physics.py::test_drop_gravity_off_slow_release_stays_in_the_air` 直接依赖），由集成层按配置显式写入。 |
+| 向后兼容 | 已显式写过 `false`（含手改字符串 `"false"`，经 `_bool_or_default` 归一）的旧配置保留用户值，不迁移、不覆盖；未写该键的旧配置、全新配置与重置后的档案按新默认 True 生效。显式 `true` 保持 True；子宠 slot 缺键回退同源默认 True，已写值仍逐只生效。无 schema 版本升级。 |
+| 恢复路径 | 设置页「拖拽与弹射 → 静止放手下落」取消勾选并保存，即向该宠 slot 档案写入 `"drop_gravity": false`（或手改对应 `config-slot-N.json` 后重启/重载）；单宠「重置本宠设置」或全局恢复默认后回到出厂默认 True。 |
+| 测试与验证 | `tests/test_drop_gravity_toggle.py` 的默认断言由 False 改为 True，新增缺键旧配置取 True / 显式 False 保留用例，保留显式 `drop_gravity=False` 的保存往返、逐宠隔离与设置页写回覆盖；`tests/test_sprite_physics.py` 裸 sprite 默认关用例不改。本刀按分工只改文件、未在沙箱内运行 pytest/ruff，由主控宿主统一验证。 |
+| 不适用 | 无新增能力域/标签/控件，无布局与三端平台分支变更，无新截图需求。 |
+
 ### 2026-12-24 — 角色包合并管理栏、本地导入独立管理栏、卸载清理与托盘/单宠自言自语分流
 
 本次不新增持久设置键，只重组「桌宠 · 角色与素材」页的角色包管理界面，并把卸载清理与自言自语配置保留串起来：

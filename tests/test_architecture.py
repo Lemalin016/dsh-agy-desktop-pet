@@ -330,6 +330,7 @@ def test_pure_logic_modules_do_not_import_qt():
         "festival/quotes_cn.py", "festival/quotes_west.py",
         "festival/quotes_west_movie.py", "festival/quotes_west_game.py",
         "festival/quotes_west_song.py", "overlay_settings_command.py",
+        "slot_id.py", "settings_targets.py",
         # 「回收内存」(#210)：过滤真值表与 ctypes 薄封装必须零 Qt——后台线程里
         # 跑的就是这一层，单测也在无 Qt 的替身上验（ctypes 全 mock）。
         "memory_trim.py",

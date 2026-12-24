@@ -43,6 +43,7 @@ from . import feature_activation as feature_activation_mod
 from . import overlay_instance_gate as overlay_gate_mod
 from .voice import self_talk as self_talk_voice
 from . import slot_manager as slot_manager_mod
+from .slot_id import parse_slot_id, slot_instance_id, slot_sort_key
 from . import updater
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
@@ -488,7 +489,7 @@ class PetInstance:
     """
 
     def __init__(self, shell: "AppShell", config: Config, enable_chat: bool = True,
-                 slot_id: int | None = None,
+                 slot_id: int | str | None = None,
                  spawn_offset: int = 0) -> None:
         self.shell: AppShell = shell
         self.config = config
@@ -574,7 +575,8 @@ class PetInstance:
         """
         if fn is None:
             return None
-        slot = f"slot-{self.slot_id}" if self.slot_id is not None else "slot-0"
+        slot = (slot_instance_id(self.slot_id)
+                if self.slot_id is not None else "slot-0")
 
         def wrapper(*args, **kwargs):
             prev = getattr(_pet_log_slot, "slot", None)
@@ -599,7 +601,6 @@ class PetInstance:
         进程级操作（余额/更新/生小肥鱼/系统通知）经 ``self.shell`` 路由，
         其余均为本窗操作。批5.2 用 ``_slot_wrap`` 给每窗回调加日志槽位。
         """
-        win.on_switch_character = self._slot_wrap(self.switch_character)
         # 构建变体能力（不含 chat 模块闸）：harness 菜单可用性按它判（registry）
         win.chat_build_capable = self.chat_build_capable
         win.on_open_chat = self._slot_wrap(self.open_chat) if self.enable_chat else None
@@ -672,7 +673,7 @@ class PetInstance:
         # 历史格式不变）；运行时动画/物理等 GUI 线程日志不动 window.py。
         _prev_slot = getattr(_pet_log_slot, "slot", None)
         if self.slot_id:
-            _pet_log_slot.slot = f"slot-{self.slot_id}"
+            _pet_log_slot.slot = slot_instance_id(self.slot_id)
         try:
             win = PetWindow(lib, self.config,
                             broker_facade=self.broker_facade,
@@ -1083,11 +1084,12 @@ class PetInstance:
         self.win.set_bubble_suppressed(any_open)
 
     def open_modern_settings(self, initial_page: str | None = None, *,
-                             scope: str | None = None) -> None:
+                             scope: str | None = None,
+                             settings_scope: str | None = None) -> None:
         # 默认路径：设置页拉到独立进程（关窗即进程退出，OS 回收首开留下的
         # 字体/样式/模块高水位）。只有开关关闭或 startDetached 失败时才回退
         # 下面的进程内路径——功能绝不丢。
-        effective_scope = scope or "pet"
+        effective_scope = scope or settings_scope or "pet"
         if self._try_open_settings_process(initial_page, scope=effective_scope):
             return
         from .modern_settings_dialog import ModernSettingsDialog
@@ -1114,17 +1116,22 @@ class PetInstance:
             before_present=self.modern_settings_dialog.move_away_from_pet,
         )
 
+    #: 兼容别名（Wave C 术语：设置入口统一叫 open_settings）。
+    open_settings = open_modern_settings
+
     def _try_open_settings_process(self, initial_page: str | None = None,
-                                   scope: str | None = None) -> bool:
+                                   scope: str | None = None,
+                                   settings_scope: str | None = None) -> bool:
         """尝试走独立设置进程；True = 已交给独立进程（不要再开进程内对话框）。"""
+        effective_scope = scope or settings_scope
         shell = getattr(self, "shell", None)
         opener = getattr(shell, "open_settings_process", None)
         if not callable(opener):
             return False
         try:
-            if scope is not None:
+            if effective_scope is not None:
                 try:
-                    return bool(opener(self, page=initial_page, scope=scope))
+                    return bool(opener(self, page=initial_page, scope=effective_scope))
                 except TypeError:
                     pass
             try:
@@ -1334,7 +1341,7 @@ class AppShell:
     _chat_build_capable: bool = True
 
     def __init__(self, app: QApplication, config: Config, enable_chat: bool = True,
-                 slot_id: int | None = None,
+                 slot_id: int | str | None = None,
                  spawn_offset: int = 0, overlay_gate=None) -> None:
         self.app = app
         self.config = config
@@ -1471,6 +1478,9 @@ class AppShell:
             # 只在**内存**里摘掉 0：持久化活跃集合只由用户显式生成/关闭触发，
             # 启动期不替用户改盘（也不"自动修复"坏档案）。
             active_slots = [n for n in active_slots if n != 0]
+        # 历史同角色多余主槽旧档：保留最小编号主槽，删除其余非活跃重复档。
+        pet_profiles.reconcile_main_slot_profiles(
+            config.dir, active_slots=active_slots)
         self._active_pet_slots = active_slots
         identity = SimpleNamespace(dir=config.dir, path=config.dir / "config-slot-0.json",
                                    instance_id="slot-0", data={})
@@ -2190,13 +2200,25 @@ class AppShell:
             shared.agent_link.apply_config()
 
     def open_settings_process(self, instance=None, page: str | None = None,
-                              scope: str | None = None) -> bool:
+                              scope: str | None = None, *,
+                              settings_scope: str | None = None,
+                              initial_page: str | None = None) -> bool:
         """拉起独立设置进程；True = 已交给独立进程（不得再开进程内对话框）。
 
         False = 开关关闭或 startDetached 失败，由调用方回退进程内设置页。
         """
         if not bool(self.config.get("settings_process_isolation", True)):
             return False
+        effective_scope = scope or settings_scope
+        if page is None:
+            page = initial_page
+        if page is None:
+            page = getattr(instance, "initial_page", None) or None
+        if str(effective_scope or "").strip().lower() == "tray":
+            # 托盘总体设置：不绑定单宠实例（instance_id="" → 主配置路径）；
+            # 具体每宠写盘由选择器目标决定，绝不把 slot-0 当隐藏写入目标。
+            instance = None
+            effective_scope = "tray"
         self._install_config_watcher()
         if self._settings_process_running():
             # 单实例：已有设置进程在跑（可能不是本主进程拉起的）→ 不再拉起，
@@ -2212,8 +2234,9 @@ class AppShell:
             # 刚拉起、子进程还没来得及建锁：连点场景视为已在启动，避免双开。
             self._mark_settings_child(True)
             return True
-        if scope is not None:
-            launched = self._launch_settings_process(instance, page=page, scope=scope)
+        if effective_scope is not None:
+            launched = self._launch_settings_process(
+                instance, page=page, scope=effective_scope)
         else:
             launched = self._launch_settings_process(instance, page=page)
         if not launched:
@@ -2222,6 +2245,22 @@ class AppShell:
         self._settings_owner_instance_id = _instance_config_identity(instance)
         self._mark_settings_child(True)
         return True
+
+    def open_settings_for(self, instance=None, *, scope: str | None = None,
+                          settings_scope: str | None = None,
+                          initial_page: str = "") -> bool:
+        """兼容旧调用面：按 ``tray``/``pet`` 与 ``initial_page`` 拉起设置。"""
+        effective_scope = scope or settings_scope or "pet"
+        return self.open_settings_process(
+            instance, page=initial_page or None, scope=effective_scope)
+
+    def open_settings(self, instance=None, *, scope: str | None = None,
+                      settings_scope: str | None = None,
+                      initial_page: str = "") -> bool:
+        """``open_settings_for`` 的同义别名（Wave C 双入口术语）。"""
+        return self.open_settings_for(
+            instance, scope=scope, settings_scope=settings_scope,
+            initial_page=initial_page)
 
     def _notify_settings_already_open(self, instance) -> None:
         """设置页已开着时的可见反馈（此前是静默 no-op，右击另一只宠像没反应）。
@@ -2331,12 +2370,17 @@ class AppShell:
             logging.warning("sys.executable 为空，无法拉起独立设置进程")
             return False
         instance_id = _instance_config_identity(instance)
+        effective_scope = (scope or getattr(instance, "settings_scope", None)
+                           or ("tray" if not instance_id else "pet"))
+        if str(effective_scope or "").strip().lower() == "tray":
+            effective_scope = "tray"
+            instance_id = ""
+        else:
+            effective_scope = "pet"
         if page:
             arguments += ["--settings-page", str(page)]
         if instance_id:
             arguments += ["--instance", instance_id]
-        effective_scope = (scope or getattr(instance, "settings_scope", None)
-                           or ("tray" if not instance_id else "pet"))
         arguments += ["--settings-scope", str(effective_scope)]
         environment = QProcessEnvironment.systemEnvironment()
         environment.insert("DSH_PET_INSTANCE", "")
@@ -2358,15 +2402,18 @@ class AppShell:
             logging.warning("startDetached 未启动独立设置进程，回退进程内设置页")
         return bool(started)
 
-    def _open_settings_from_tray(self) -> None:
+    def _open_settings_from_tray(self, initial_page: str = "") -> None:
         """托盘入口显式带 tray 作用域；兼容只接受零参的旧测试桩。"""
         opener = getattr(self.instance, "open_modern_settings", None)
         if not callable(opener):
             return
         try:
-            opener(scope="tray")
+            opener(initial_page=initial_page or None, scope="tray")
         except TypeError:
-            opener()
+            try:
+                opener(scope="tray")
+            except TypeError:
+                opener()
 
     def _mark_settings_child(self, active: bool) -> None:
         """记录独立设置进程存活态，并同步各窗气泡抑制与存活轮询。"""
@@ -2394,6 +2441,7 @@ class AppShell:
         """设置进程存活轮询：崩溃/漏事件时兜底解除气泡抑制；顺带消费指令。"""
         # 4.4a：D12 指令消费的轮询兜底（目录 watcher 漏事件/网络盘等场景）。
         self._consume_settings_command()
+        self._consume_settings_handoff()
         self._refresh_legacy_profile_if_changed()
         if not bool(getattr(self, "_settings_child_active", False)):
             return
@@ -2404,6 +2452,63 @@ class AppShell:
         if self._settings_launch_pending():
             return
         self._mark_settings_child(False)
+
+    def _consume_settings_handoff(self) -> None:
+        """消费「前往总体设置…」交接请求（锁释放后才拉起，锁占用超时丢弃）。"""
+        config_dir = getattr(getattr(self, "config", None), "dir", None)
+        if config_dir is None:
+            return
+        from . import settings_targets
+
+        path = settings_targets.settings_handoff_path(config_dir)
+        try:
+            exists = path.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            self._handoff_pending_since = 0.0
+            return
+        now = time.monotonic()
+        if self._settings_process_running():
+            started = float(getattr(self, "_handoff_pending_since", 0.0) or 0.0)
+            if not started:
+                self._handoff_pending_since = now
+                return
+            if now - started < settings_targets.HANDOFF_LOCK_TIMEOUT_S:
+                return
+            logging.warning(
+                "设置交接：等待 settings.lock 释放超时（%.1fs），丢弃请求",
+                now - started)
+            settings_targets.consume_settings_handoff(config_dir)
+            self._handoff_pending_since = 0.0
+            return
+        self._handoff_pending_since = 0.0
+        request = settings_targets.consume_settings_handoff(config_dir)
+        if not request:
+            return
+        scope = str(request.get("scope") or "tray")
+        initial_page = str(request.get("initial_page") or "")
+        logging.info("设置交接：收到请求 → scope=%s page=%r", scope, initial_page)
+        opened = False
+        try:
+            opened = bool(self.open_settings_process(
+                None, page=initial_page or None, scope=scope))
+        except Exception:
+            logging.exception("设置交接：拉起独立设置进程失败")
+        if opened:
+            return
+        inst = getattr(self, "instance", None)
+        opener = getattr(inst, "open_modern_settings", None)
+        if callable(opener):
+            try:
+                opener(initial_page=initial_page or None, scope=scope)
+            except TypeError:
+                try:
+                    opener(scope=scope)
+                except TypeError:
+                    opener()
+            except Exception:
+                logging.exception("设置交接：打开进程内总体设置失败")
 
     def _consume_settings_command(self) -> None:
         """消费独立设置进程写下的指令（D12；4.4a 起 legacy 拓扑也走这条通道）。
@@ -2434,19 +2539,28 @@ class AppShell:
                 self._apply_legacy_profile(0)
             return
         if command.get("command") == overlay_settings_command.CMD_APPLY_SETTINGS_RESET:
-            target = command.get("target")
-            if target is None:
+            raw_target = command.get("target")
+            if raw_target is None:
                 logging.info("收到设置进程指令 → 按默认值对齐主桌宠运行态")
                 self.apply_settings_reset(self.instance)
+                return
+            target = parse_slot_id(raw_target)
+            if target is None:
+                logging.warning(
+                    "收到设置进程指令 → apply_settings_reset target=%r 非法，跳过",
+                    raw_target)
                 return
             for inst in list(self._instances):
                 slot = overlay_settings_command.slot_from_instance_id(
                     str(getattr(inst.config, "instance_id", "") or ""))
-                if slot == int(target):
-                    logging.info("收到设置进程指令 → 按默认值对齐 slot-%s 运行态", target)
+                if slot == target:
+                    logging.info(
+                        "收到设置进程指令 → 按默认值对齐 %s 运行态",
+                        slot_instance_id(target))
                     self.apply_settings_reset(inst)
                     return
-            logging.info("收到设置进程指令 → slot-%s 已不在活跃清单，跳过", target)
+            logging.info("收到设置进程指令 → %s 已不在活跃清单，跳过",
+                         slot_instance_id(target))
             return
         if command.get("command") == overlay_settings_command.CMD_EXIT_CHARACTER:
             character = str(command.get("character") or "").strip()
@@ -2487,16 +2601,23 @@ class AppShell:
             logging.info("收到设置进程指令 → 退出全部子肥鱼")
             self.clear_spawned_pets()
             return
+        parsed_target = parse_slot_id(target)
+        if parsed_target is None:
+            logging.warning(
+                "收到设置进程指令 → exit_spawned_pets target=%r 非法，跳过", target)
+            return
         for inst in list(self._instances):
             if inst is self.instance:
                 continue
             slot = overlay_settings_command.slot_from_instance_id(
                 str(getattr(inst.config, "instance_id", "") or ""))
-            if slot == int(target):
-                logging.info("收到设置进程指令 → 退出子肥鱼 slot-%s", target)
+            if slot == parsed_target:
+                logging.info("收到设置进程指令 → 退出子肥鱼 %s",
+                             slot_instance_id(parsed_target))
                 self._on_window_exit_requested(inst, defer_heavy_teardown=True)
                 return
-        logging.info("收到设置进程指令 → slot-%s 已不在活跃清单，跳过", target)
+        logging.info("收到设置进程指令 → %s 已不在活跃清单，跳过",
+                     slot_instance_id(parsed_target))
 
     def _refresh_legacy_profile_if_changed(self):
         if getattr(self, "_overlay_shell", None) is not None:
@@ -4442,7 +4563,7 @@ class AppShell:
         # 身份 ∪ 本进程活跃窗身份；分配单调增长，永不与保留身份相撞。
         used = {inst.slot_id for inst in self._instances if inst.slot_id is not None}
         slot_id = overlay_spawn_state_mod.allocate_slot(config_dir, active_slots=used)
-        instance_id = slot_manager_mod.slot_to_instance_id(slot_id)
+        instance_id = slot_instance_id(slot_id)
         # 新 slot 落种：走共享落种函数。无存档 slot 按主设置落种；存在但未在该
         # 子肥鱼设置界面自定义过的 slot 按主设置刷新；已自定义（user_customized）
         # 的 slot 一个键都不碰。落种/刷新永不写位置键。
@@ -4734,7 +4855,8 @@ class AppShell:
         logging.warning(
             "legacy: slot0 未活跃，没有捕获窗（活跃集合=%s，配置目录=%s）："
             "托盘/恢复窗的「生成 / 恢复 slot0」可重建",
-            sorted(getattr(self, "_active_pet_slots", None) or ()),
+            sorted(getattr(self, "_active_pet_slots", None) or (),
+                   key=slot_sort_key),
             getattr(self.instance.config, "dir", None))
         tray = self.tray
         if tray is None:
@@ -5124,16 +5246,6 @@ class AppShell:
             add_tray_action(menu, 'AI 设置', self.instance.open_chat_settings)
         add_tray_action(menu, '桌宠设置', self._open_settings_from_tray)
 
-        m_char = track_menu(menu.addMenu('切换角色'))
-        # 勾选态标**当前身份**的角色（换角色后本菜单会重建，见 _refresh_tray_menu）；
-        # 读进程级配置会让勾永远停在出厂默认那只（与岛名同源缺陷）
-        current = str(self._identity_config().get('character', catalog.DEFAULT_CHARACTER))
-        for cid in catalog.list_available_characters():
-            act = add_tray_action(
-                m_char, cid, lambda cid=cid: self.instance.switch_character(cid))
-            act.setCheckable(True)
-            act.setChecked(cid == current)
-
         mouse_through = add_tray_toggle(
             menu, '鼠标穿透', bool(self.config.get('mouse_through', False)),
             win.set_mouse_through)
@@ -5171,7 +5283,7 @@ class AppShell:
             menu.addAction('打开网页版 DeepSeek', open_deepseek_web)
         menu.addAction('检查更新', lambda: self.check_update(win))
 
-        # 批5.2a §③.3：多窗时单托盘 + 每窗一个子菜单（显示/隐藏、切换角色、退出这只），
+        # 批5.2a §③.3：多窗时单托盘 + 每窗一个子菜单（显示/隐藏、退出这只），
         # 替代 spike 的平铺菜单项；图标仍单托盘，逐窗动作经子菜单路由。
         if len(self.instances) > 1:
             menu.addSeparator()
@@ -5179,7 +5291,8 @@ class AppShell:
                 win_i = inst.win
                 if win_i is None:
                     continue
-                slot_label = f"[slot-{inst.slot_id}]" if inst.slot_id is not None else ""
+                slot_label = (f"[{slot_instance_id(inst.slot_id)}]"
+                              if inst.slot_id is not None else "")
                 sub = track_menu(menu.addMenu(f'桌宠 {slot_label}' if slot_label else '桌宠'))
 
                 def _toggle(win=win_i) -> None:
@@ -5190,16 +5303,6 @@ class AppShell:
 
                 sub.addAction('显示 / 隐藏', _toggle)
                 sub.addAction('回到右下角', lambda w=win_i: w.go_default_corner())
-                # 每窗独立的切换角色（读各自 config 的 current character）
-                m_char = track_menu(sub.addMenu('切换角色'))
-                cur = str(inst.config.get('character', catalog.DEFAULT_CHARACTER))
-                for cid in catalog.list_available_characters():
-                    act = m_char.addAction(cid)
-                    act.setCheckable(True)
-                    act.setChecked(cid == cur)
-                    act.triggered.connect(
-                        lambda checked=False, cid=cid, inst=inst: inst.switch_character(cid))
-
                 def _exit(inst=inst) -> None:
                     self._on_window_exit_requested(inst)
 
@@ -5285,13 +5388,11 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
     if "--slot" in argv:
         index = argv.index("--slot")
         if index + 1 < len(argv):
-            try:
-                preferred_slot = int(argv[index + 1])
-                if preferred_slot < 0 or preferred_slot > 128:
-                    logging.error("无效的 --slot 参数 (必须在 0~128 范围内): %s", argv[index + 1])
-                    return 1
-            except ValueError:
-                logging.error("无效的 --slot 参数: %s", argv[index + 1])
+            raw_slot = argv[index + 1]
+            preferred_slot = parse_slot_id(raw_slot)
+            if preferred_slot is None:
+                logging.error(
+                    "无效的 --slot 参数 (主槽 0~128 或子槽 N-M): %s", raw_slot)
                 return 1
         else:
             logging.error("缺少 --slot 参数值")

@@ -272,6 +272,7 @@
 | [`PR-REPORT-ISSUE-186-TRAY-MENU-2026-09-23.md`](PR-REPORT-ISSUE-186-TRAY-MENU-2026-09-23.md) | 发布后补丁报告（三个独立提交）：① issue #186 多显示器跨屏拖拽/抛掷恢复——#137 把落位统一钳进本屏，改成「一次交互一个多屏活动区域快照」（`DesktopArea` + `band_bounds` 防错位空洞）；② 托盘图标消失——首帧不再同步解码后 `icon_pixmap()` 为空，占位图标 + `frame_ready` 换角色头像；③ 右键菜单「鼠标穿透」去重（设置页 + 托盘保留）。 | 改窗口落位/钳制/抛掷边界（`pet/window_placement.py`、`_interaction_area` 快照生命周期）时；改托盘图标/`_build_tray` 时；或再遇「托盘图标不见了」「桌宠拖不到副屏」这类反馈时（含单屏不可复现的探针口径）。 |
 | [`PR-REPORT-VOICE-CHIME-DAILY-QUOTES-2026-09-28.md`](PR-REPORT-VOICE-CHIME-DAILY-QUOTES-2026-09-28.md) | 语音报时台词 v3「每天整套换新」：修 v2「8 小时分批」里 `× 3` 与 `% 3` 对消导致**每天同一时刻永远同一句**（实测旧 1/7 天、单日 40/96）；改为按日期确定性洗牌 + 日内顺序取用，库扩到中文 120 / 英文 96。 | 改台词轮换/库长/`pick_quote` 语义时；或再遇「每天都是同一句」「台词重复」类反馈时（含根因复现命令与跨天/边界实测）。 |
 | [`PR-REPORT-EXTERNALIZED-PACKS-AND-SELF-TALK-2026-12-24.md`](PR-REPORT-EXTERNALIZED-PACKS-AND-SELF-TALK-2026-12-24.md) | 外置素材打包修复、角色包两栏合并/防冒充导入/卸载退出闭环、托盘与单宠自言自语分流、设置首开 55.7s→1.2s 性能优化与角色显示名/精确 ID 匹配修复 PR 报告。 | 改外置素材打包门禁、`character_packs_page` 懒加载与后台盘占、跨进程 `CMD_EXIT_CHARACTER` 卸载退出链、`global_self_talk_by_character` 分流或 `catalog.character_display_name` 回退时。 |
+| [`PR-REPORT-WAVE-ABC-PACKS-SLOTS-SETTINGS-2026-12-24.md`](PR-REPORT-WAVE-ABC-PACKS-SLOTS-SETTINGS-2026-12-24.md) | Wave A/B/C 综合交付报告：`aboutme-pets` 补写 `meta.json` 与 `core_gaps` 收口、`drop_gravity=True`、永久主槽 `slot-N`/临时子槽 `slot-N-M` 生命周期与删「切换角色」、设置双入口重构（方案 1）及新版 `webm-chat`/`setup.exe` 实机验收。 | 改 `aboutme_download`、`slot_id`/`pet_profiles` 主子槽生命周期、移除/恢复菜单角色入口、托盘统一对象选择器、右键单宠 3 聚焦页或 `overlay-settings-request.json` 交接链时。 |
 
 ---
 

@@ -215,6 +215,7 @@ def installed_packs(root: Path | str | None = None) -> list[dict]:
                 "parts": parts,
                 "bytes": light_bytes,
                 "origin": str(index.get("origin") or ""),
+                "source": str(index.get("source") or ""),
                 "disk_bytes": light_bytes,
             })
     # 「当前使用」= active.json 指针指向的那套（不是版本号最高的那套）
@@ -315,6 +316,11 @@ def _friendly_error(text) -> str:
     t = str(text)
     if "磁盘空间不足" in t:
         return t
+    # core 收口缺口必须原样带到卡片上（具体缺哪类动作/哪段 clip 损坏），
+    # 不许被下面的通用「校验失败」文案吞掉。
+    if ("core 缺口" in t or "core 闭包" in t or "角色包安装校验失败" in t
+            or "未写入 active.json" in t or "meta.json" in t):
+        return re.sub(r"https?://\S+", "下载源", t)[:260]
     if "另一个下载" in t or "另一个安装" in t:
         return "另一个下载任务正在进行，请稍候"
     if "未完成的安装事务" in t:
@@ -325,6 +331,48 @@ def _friendly_error(text) -> str:
         return "网络连接多次中断（已保留断点），请重试"
     # 兜底：URL 一律抹成「下载源」，只留短句
     return re.sub(r"https?://\S+", "下载源", t)[:80]
+
+
+#: ``aboutme`` 在线包缺专属 click/turn 时的温和提示（运行时自动回退待机）。
+ABOUTME_ACTION_HINT = "不含专属点击/转向动作，将使用待机替代"
+
+
+def _aboutme_family(*, source="", variant="", folder="") -> bool:
+    """是否属于 ``aboutme`` 在线精灵包家族（source 标记 / variant / 版本目录名）。"""
+    if str(source or "").strip().lower() == "aboutme":
+        return True
+    if str(variant or "").strip().lower() == "aboutme":
+        return True
+    return "aboutme" in str(folder or "").strip().lower().split("-")
+
+
+def _core_categories(target: Path) -> set[str] | None:
+    """读索引里 core 分件已声明的动作类（读不到返回 None）。"""
+    try:
+        doc = json.loads((Path(target) / "character.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    categories: set[str] = set()
+    for clip in doc.get("clips") or []:
+        if not isinstance(clip, dict):
+            continue
+        if str(clip.get("part") or "core") == "core":
+            categories.add(str(clip.get("category") or "").strip().lower())
+    return categories
+
+
+def _aboutme_action_hint(target: Path | None, *, is_aboutme: bool) -> str:
+    """aboutme 包缺 click/turn 时返回温和提示；两者都有或非 aboutme 返回空串。"""
+    if not is_aboutme:
+        return ""
+    categories = None
+    if target is not None and (Path(target) / "character.json").is_file():
+        categories = _core_categories(Path(target))
+    if categories is not None and {"click", "turn"} <= categories:
+        return ""
+    return ABOUTME_ACTION_HINT
 
 
 def _parse_part_filename(path: Path) -> tuple[str, str] | None:
@@ -782,7 +830,9 @@ class _BatchDownloader(QWidget):
                     archive = pd.download_part(
                         part, self._target,
                         progress=lambda got, total: self.progress_value.emit(got, total))
-                    pd.install_part(archive, self._target)
+                    pd.install_part(
+                        archive, self._target,
+                        require_core=(str(part.name) == "core"))
                     try:
                         archive.unlink()
                     except OSError:
@@ -878,7 +928,9 @@ class _Downloader(QWidget):
                             f"下载中 {got // 1048576}/{total // 1048576} MB"
                             f"（{got * 100 // max(1, total)}%）"),
                         self.progress_value.emit(got, total)))
-                pd.install_part(archive, self._target)
+                pd.install_part(
+                    archive, self._target,
+                    require_core=(str(self._part.name) == "core"))
                 try:
                     archive.unlink()
                 except OSError:
@@ -1396,6 +1448,13 @@ class _PacksPage(QObject):
         card = _PackCard(title, badge, info, preview=preview, parent=self._content,
                          disk_prefix=disk_prefix)
         self._register_card(key, card)
+        if _aboutme_family(
+                source=(row.get("source") if row is not None else ""),
+                variant=variant, folder=folder):
+            hint = _aboutme_action_hint(
+                target if row is not None else None, is_aboutme=True)
+            if hint:
+                card.set_status(hint)
         if row is not None:
             self._installed_targets[key] = target
         static_hint = info
@@ -1478,6 +1537,13 @@ class _PacksPage(QObject):
         card = _PackCard(title, badge, info, preview=preview, parent=self._content,
                          disk_prefix=disk_prefix)
         self._register_card(key, card)
+        is_aboutme = _aboutme_family(source=row.get("source") or "", folder=folder)
+        if not is_aboutme and remote_pack is not None:
+            is_aboutme = _aboutme_family(
+                variant=getattr(remote_pack, "variant", ""))
+        hint = _aboutme_action_hint(target, is_aboutme=is_aboutme)
+        if hint:
+            card.set_status(hint)
         self._installed_targets[key] = target
         if not active:
             self._add_use_button(card, target, cid)

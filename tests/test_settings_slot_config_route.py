@@ -724,3 +724,90 @@ def test_form_edit_generation_still_allows_the_normal_save_path(tmp_path, app):
         dialog.deleteLater()
 
     assert pet_profiles.read_slot_profile(main.dir, 1).value("scale") == pytest.approx(0.8)
+
+
+# ------------------------------------------------------------ 13. 子槽 slot-N-M
+def test_child_slot_settings_route_persists_to_child_profile(tmp_path):
+    main = Config(base=tmp_path)
+    main.set("pet_opacity", 65)
+    assert main.save() is True
+
+    cfg = Config(base=tmp_path, instance_id="slot-0-1")
+    assert cfg.path == spawn_state.slot_config_path(main.dir, "0-1")
+    routed = settings_slot_config.route_settings_config(cfg)
+    assert isinstance(routed, settings_slot_config.SlotRoutedConfig)
+    assert routed is not cfg
+    assert routed._slot_id == "0-1"
+    assert routed.path == cfg.path
+    slot0_path = spawn_state.slot_config_path(main.dir, 0)
+    slot0_before = slot0_path.read_bytes() if slot0_path.exists() else None
+
+    routed.set("scale", 0.72)
+    routed.set("self_talk_enabled", False)
+    routed.set("user_customized", True)
+    routed.set("pet_opacity", 44)
+    assert routed.save() is True
+
+    child = _read_json(spawn_state.slot_config_path(main.dir, "0-1"))
+    assert child["scale"] == pytest.approx(0.72)
+    assert child["self_talk_enabled"] is False
+    assert child["user_customized"] is True
+    slot0_after = slot0_path.read_bytes() if slot0_path.exists() else None
+    assert slot0_after == slot0_before, "不得写到主槽档案"
+    on_disk = _read_json(main.path)
+    assert on_disk["pet_opacity"] == 44
+    assert "scale" not in on_disk and "self_talk_enabled" not in on_disk
+
+
+def test_child_slot_route_reset_keeps_position_and_main_untouched(tmp_path):
+    from pet import pet_profiles
+
+    main = Config(base=tmp_path)
+    main.set("pet_opacity", 66)
+    main.set("voice_chime_enabled", True)
+    assert main.save() is True
+    cfg = Config(base=tmp_path, instance_id="slot-1-0")
+    assert pet_profiles.write_profile_settings(
+        main.dir, "1-0",
+        {"scale": 1.4, "character": "cat", "self_talk_enabled": True},
+        user_customized=True).status == "ok"
+    assert pet_profiles.write_profile_geometry(
+        main.dir, "1-0", {"rx": 0.2, "ry": 0.3}).status == "ok"
+    before_main = main.path.read_bytes()
+
+    routed = settings_slot_config.route_settings_config(cfg)
+    assert routed._slot_id == "1-0"
+    slot0_path = spawn_state.slot_config_path(main.dir, 0)
+    slot0_before = slot0_path.read_bytes() if slot0_path.exists() else None
+    assert routed.reset_to_defaults() is True
+
+    child = _read_json(spawn_state.slot_config_path(main.dir, "1-0"))
+    assert child["rx"] == 0.2 and child["ry"] == 0.3
+    for key in ("scale", "character", "self_talk_enabled"):
+        assert key not in child
+    assert child["user_customized"] is True
+    assert main.path.read_bytes() == before_main
+    slot0_after = slot0_path.read_bytes() if slot0_path.exists() else None
+    assert slot0_after == slot0_before, "不得改写主槽档案"
+    assert not spawn_state.slot_config_exists(main.dir, 1)
+
+
+def test_slot_routed_config_accepts_prefixed_child_slot_ids(tmp_path):
+    main = Config(base=tmp_path)
+    assert main.save() is True
+    instance = Config(base=tmp_path, instance_id="slot-2-3")
+    routed = settings_slot_config.SlotRoutedConfig(
+        instance, main, "slot-2-3")
+    assert routed._slot_id == "2-3"
+    routed.set("scale", 1.1)
+    assert routed.save() is True
+    data = _read_json(spawn_state.slot_config_path(main.dir, "2-3"))
+    assert data["scale"] == pytest.approx(1.1)
+
+
+def test_is_main_identity_covers_all_main_slots_and_rejects_children():
+    is_main = settings_slot_config.is_main_identity
+    for identity in (None, "", "slot-0", "slot-2", "slot-128"):
+        assert is_main(identity) is True, identity
+    for identity in ("slot-0-0", "slot-2-3", "slot-128-1", "probe-a"):
+        assert is_main(identity) is False, identity

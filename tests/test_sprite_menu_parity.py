@@ -68,10 +68,6 @@ POOLS = {
 
 # overlay 特有的额外条目（多宠时的「退出这只」；单宠菜单与基准逐项相同）
 ALLOWED_EXTRAS = frozenset({"退出这只"})
-#: 方案 B 的显式拓扑差异：legacy PetWindow 保留「切换角色」子菜单（内含角色勾选项
-#: 与重命名）；overlay 单宠右键不再提供切换子菜单，同一位置只留单条「重命名当前角色…」。
-TOPOLOGY_REPLACEMENTS = {"切换角色": "重命名当前角色…"}
-
 # 用户点名的缺失条目（窗口侧清单 → overlay 菜单必须逐项存在）
 REQUIRED_LABELS = (
     "AI 对话",
@@ -223,7 +219,6 @@ def _reference_window(config, *, chat=True):
     win.on_toggle_voice_chime = lambda: None
     win.on_festival_now = lambda: None
     win.on_toggle_festival = lambda: None
-    win.on_switch_character = lambda character_id: None
     return win
 
 
@@ -246,37 +241,23 @@ def _children(container):
 
 
 def _assert_reference_contained(overlay, reference, path=(), allowed=ALLOWED_EXTRAS):
-    """基准树逐项包含在 overlay 树里（同父路径 + 兄弟顺序保持），额外项受限。
-
-    ``TOPOLOGY_REPLACEMENTS`` 里的条目不是跳过：基准的子菜单必须真实包含
-    重命名动作，overlay 同位置必须是该重命名单条动作，且其余兄弟顺序照旧校验。
-    """
+    """基准树逐项包含在 overlay 树里（同父路径 + 兄弟顺序保持），额外项受限。"""
     ref_items = _children(reference)
     ov_items = _children(overlay)
     ov_texts = [text for text, _ in ov_items]
     cursor = 0
     expected_ov_texts: set[str] = set()
     for text, ref_sub in ref_items:
-        replacement = TOPOLOGY_REPLACEMENTS.get(text, text)
-        expected_ov_texts.add(replacement)
+        expected_ov_texts.add(text)
         found = None
         for index in range(cursor, len(ov_texts)):
-            if ov_texts[index] == replacement:
+            if ov_texts[index] == text:
                 found = index
                 break
         assert found is not None, (
             f"overlay 菜单缺项 {path + (text,)}"
-            + (f"（等价项 {replacement!r}）" if replacement != text else "")
             + f"；同级实际 = {ov_texts[cursor:]}")
-        if replacement != text:
-            assert ref_sub is not None, f"基准 {path + (text,)} 应是子菜单"
-            ref_children = {label for label, _ in _children(ref_sub)}
-            assert replacement in ref_children, (
-                f"基准 {path + (text,)} 缺 {replacement!r}")
-            ov_sub = ov_items[found][1]
-            assert ov_sub is None, (
-                f"{path + (replacement,)} 在 overlay 侧必须是单条动作（方案 B 拓扑差异）")
-        elif ref_sub is not None:
+        if ref_sub is not None:
             ov_sub = ov_items[found][1]
             assert ov_sub is not None, f"{path + (text,)} 在 overlay 侧不是子菜单"
             _assert_reference_contained(
@@ -477,6 +458,23 @@ def test_capabilities_exposed_in_the_overlay_menu(tmp_path):
                       "GitHub 项目页"):
             assert _find(tools, label) is not None
     finally:
+        shell._delete_runtime_marker()
+
+
+def test_character_switch_submenu_is_gone_in_both_topologies(tmp_path):
+    shell, _instance, config = _make_overlay(tmp_path)
+    win = _reference_window(config)
+    try:
+        assert not hasattr(win, "request_switch_character")
+        assert not hasattr(win, "on_switch_character")
+        for menu in (_reference_menu(win), build_sprite_full_menu(shell)):
+            labels = _all_labels(menu)
+            assert "切换角色" not in labels
+            rename = _find_anywhere(menu, "重命名当前角色…")
+            assert rename is not None
+            assert rename.menu() is None, "重命名必须是单条动作，不是子菜单"
+    finally:
+        win.close()
         shell._delete_runtime_marker()
 
 

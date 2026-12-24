@@ -45,7 +45,7 @@ def test_active_list_missing_file_is_first_run(tmp_path):
     "[]",
     '"slots"',
     '{"slots": [1, 2]}',                        # 缺首字段 version
-    '{"version": 3, "slots": [1]}',             # 版本不匹配
+    '{"version": 4, "slots": [1]}',             # 版本不匹配
     '{"version": 1, "slots": {"a": 1}}',        # slots 非列表
 ])
 def test_active_list_corrupt_falls_back_to_main_only(tmp_path, text):
@@ -87,10 +87,14 @@ def test_allocate_slot_without_config_dir_uses_active_only():
 
 def test_scan_slot_configs_matches_frozen_naming(tmp_path):
     _write(tmp_path / "config-slot-7.json", "{}")
+    _write(tmp_path / "config-slot-7-2.json", "{}")
+    _write(tmp_path / "config-slot-129.json", "{}")
+    _write(tmp_path / "config-slot-7-0-0.json", "{}")
     _write(tmp_path / "config-slot-x.json", "{}")       # 非数字后缀不认
     _write(tmp_path / "config.json", "{}")
     _write(tmp_path / "overlay-active-pets.json", "{}")
-    assert ovs.scan_slot_configs(tmp_path) == {7}
+    assert ovs.scan_slot_configs(tmp_path) == {7, "7-2"}
+    assert ovs.scan_slot_profiles(tmp_path) == {7, "7-2"}
     assert ovs.scan_slot_configs(None) == set()
 
 
@@ -251,3 +255,51 @@ def test_atomic_writers_clean_temp_on_persistent_conflict(tmp_path, monkeypatch)
     assert ovs.write_slot_setting(tmp_path, 1, "scale", 1.5) is False
     assert ovs.write_slot_geometry(tmp_path, 1, {"rx": 0.5, "ry": 0.5}) is False
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+# ---------------------------------------------------------------- Wave B1：主/子槽透传
+def test_active_list_v3_roundtrips_mixed_main_and_child(tmp_path):
+    assert ovs.save_active_slots(tmp_path, [0, 1, "0-0", "slot-1-0"]) is True
+    assert ovs.load_active_slots(tmp_path) == [0, 1, "0-0", "1-0"]
+    raw = json.loads(ovs.active_pets_path(tmp_path).read_text(encoding="utf-8"))
+    assert raw == {
+        "version": 3,
+        "slots": [0, 1, "0-0", "1-0"],
+    }
+
+
+def test_active_list_v2_is_read_as_ok_without_rewrite(tmp_path):
+    path = ovs.active_pets_path(tmp_path)
+    raw = json.dumps({"version": 2, "slots": [0, 2]})
+    _write(path, raw)
+    assert ovs.load_active_slots(tmp_path) == [0, 2]
+    assert path.read_text(encoding="utf-8") == raw
+
+
+def test_child_slot_wrappers_allocate_clamp_and_delete(tmp_path):
+    _write(tmp_path / "config-slot-0-1.json", "{}")
+    assert ovs.allocate_child_slot(
+        tmp_path, 0, active_slots=[0, "0-0"]) == "0-2"
+    assert ovs.allocate_child_slot(
+        tmp_path, "0-0", active_slots=["0-0", "0-2"]) == "0-3"
+    assert ovs.write_slot_setting(tmp_path, "0-1", "scale", 1.2) is True
+    assert ovs.read_slot_config(tmp_path, "0-1")["scale"] == 1.2
+    assert ovs.delete_slot_profile(tmp_path, "0-1") is True
+    assert ovs.slot_config_exists(tmp_path, "0-1") is False
+    assert ovs.child_slots_of("0-9", [0, "0-10", "0-2", "1-0", "0-0"]) == [
+        "0-0", "0-2", "0-10"]
+
+
+def test_allocate_main_slot_and_reconcile_wrappers(tmp_path):
+    _write(tmp_path / "config-slot-0.json",
+           json.dumps({"version": 4, "character": "cat"}))
+    _write(tmp_path / "config-slot-2.json",
+           json.dumps({"version": 4, "character": "cat"}))
+    _write(tmp_path / "config-slot-0-0.json",
+           json.dumps({"version": 4, "character": "cat"}))
+    assert ovs.allocate_main_slot_for_character(
+        tmp_path, "cat", active_slots=[0, "0-0"]) == 0
+    assert ovs.allocate_slot_for_character(
+        tmp_path, "cat", active_slots=[0, "0-0"]) == 0
+    assert ovs.reconcile_main_slot_profiles(tmp_path, [0]) == [2]
+    assert ovs.scan_slot_configs(tmp_path) == {0, "0-0"}

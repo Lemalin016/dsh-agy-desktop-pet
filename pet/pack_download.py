@@ -1007,6 +1007,9 @@ def _merge_index(target_dir: Path, part_doc: dict, *,
         current = {k: part_doc.get(k) for k in
                    ("schema", "id", "name", "canvas", "fps", "pipeline", "format")}
         current["clips"] = []
+    raw_source = part_doc.get("source")
+    if isinstance(raw_source, str) and raw_source.strip():
+        current["source"] = raw_source.strip().lower()
     by_name = {c["name"]: c for c in current.get("clips", [])}
     for clip in part_doc.get("clips", []):
         by_name[clip["name"]] = clip
@@ -1024,7 +1027,8 @@ def _merge_index(target_dir: Path, part_doc: dict, *,
 
 
 def install_part(archive: str | os.PathLike, target_dir: str | os.PathLike, *,
-                 verify: bool = True, origin: str | None = None) -> dict:
+                 verify: bool = True, origin: str | None = None,
+                 require_core: bool = False) -> dict:
     """解压一个分件到角色目录并合并索引。
 
     流程：解到临时目录 → 逐 clip 重算 ``content_sha`` 校验 → 逐个 rename 落地 →
@@ -1033,21 +1037,49 @@ def install_part(archive: str | os.PathLike, target_dir: str | os.PathLike, *,
     """
     archive = Path(archive)
     target_dir = Path(target_dir)
+    target_existed = target_dir.is_dir()
+    parent_existed = target_dir.parent.is_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    with _TargetLock(target_dir):
-        recover_target(target_dir)
-        # 上一次事务前滚失败（日志保留待重试）时**不许开新安装**（终审第六轮）：
-        # 继续装会把原 journal 覆盖掉，那笔事务的重试依据就没了。
-        if (target_dir / JOURNAL_NAME).is_file():
-            raise DownloadError(
-                "存在未完成的安装事务（索引合并失败待重试）。"
-                "请重启应用让它自动收口，或手动删除 .install-journal.json 后重试")
-        return _install_locked(archive, target_dir, verify=verify, origin=origin)
+    cleanup_new_target = False
+    try:
+        with _TargetLock(target_dir):
+            recover_target(target_dir)
+            # 上一次事务前滚失败（日志保留待重试）时**不许开新安装**（终审第六轮）：
+            # 继续装会把原 journal 覆盖掉，那笔事务的重试依据就没了。
+            if (target_dir / JOURNAL_NAME).is_file():
+                raise DownloadError(
+                    "存在未完成的安装事务（索引合并失败待重试）。"
+                    "请重启应用让它自动收口，或手动删除 .install-journal.json 后重试")
+            return _install_locked(archive, target_dir, verify=verify, origin=origin,
+                                   require_core=require_core,
+                                   target_existed=target_existed,
+                                   parent_existed=parent_existed)
+    except DownloadError:
+        if (not target_existed
+                and not (target_dir / JOURNAL_NAME).is_file()
+                and not (target_dir / "character.json").is_file()):
+            cleanup_new_target = True
+        raise
+    finally:
+        if cleanup_new_target:
+            shutil.rmtree(target_dir, ignore_errors=True)
+            if not parent_existed:
+                try:
+                    target_dir.parent.rmdir()
+                except OSError:
+                    pass
 
 
 def _install_locked(archive: Path, target_dir: Path, *, verify: bool,
-                    origin: str | None = None) -> dict:
+                    origin: str | None = None, require_core: bool = False,
+                    target_existed: bool = True,
+                    parent_existed: bool = True) -> dict:
     """已持锁的安装主体（见 :func:`install_part`）。"""
+    index_path = target_dir / "character.json"
+    try:
+        old_index_bytes = index_path.read_bytes() if index_path.is_file() else None
+    except OSError:
+        old_index_bytes = None
     staging = target_dir / f"{STAGE_PREFIX}{os.getpid()}-{archive.stem}"
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
@@ -1172,6 +1204,78 @@ def _install_locked(archive: Path, target_dir: Path, *, verify: bool,
         journal["phase"] = "merge"
         _write_journal(target_dir, journal)
         _merge_index(target_dir, part_doc, origin=origin)
+
+        def _rollback_closure() -> None:
+            """收口校验失败：撤销本次落地的 clip/sidecar 与索引合并。"""
+            if not target_existed:
+                shutil.rmtree(target_dir, ignore_errors=True)
+                if not parent_existed:
+                    try:
+                        target_dir.parent.rmdir()
+                    except OSError:
+                        pass
+                return
+            for _clip, rel in zip(part_doc.get("clips", []), safe_dirs):
+                dst = target_dir / rel
+                old = dst.with_name(dst.name + OLD_SUFFIX)
+                try:
+                    if dst.is_dir():
+                        shutil.rmtree(dst, ignore_errors=True)
+                    elif dst.exists():
+                        dst.unlink(missing_ok=True)
+                    if old.exists():
+                        old.rename(dst)
+                except OSError:
+                    pass
+            sidecars = journal.get("sidecars") or {}
+            for name in ("manifest.json", "text_clips.json", "move_strides.json"):
+                dst = target_dir / name
+                old = dst.with_name(dst.name + OLD_SUFFIX)
+                try:
+                    if old.exists():
+                        if dst.is_dir():
+                            shutil.rmtree(dst, ignore_errors=True)
+                        else:
+                            dst.unlink(missing_ok=True)
+                        old.rename(dst)
+                    elif (name in sidecars and sidecars.get(name) == "new"
+                          and dst.is_file()):
+                        dst.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            try:
+                if old_index_bytes is not None:
+                    index_path.write_bytes(old_index_bytes)
+                else:
+                    index_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            try:
+                (target_dir / JOURNAL_NAME).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        enforce_core = (bool(require_core)
+                        or str(part_doc.get("source") or "").strip().lower() == "aboutme")
+        if enforce_core:
+            from . import character_pack as _cp
+            gap_text = ""
+            try:
+                installed_index = _cp.load_index(target_dir)
+            except _cp.IndexError_ as exc:
+                installed_index = None
+                gap_text = f"character.json 无法解析: {exc}"
+            if installed_index is None:
+                gap_text = gap_text or "character.json 缺失"
+            else:
+                gaps = _cp.core_gaps(target_dir, installed_index)
+                if gaps:
+                    gap_text = "、".join(str(g) for g in gaps)
+            if gap_text:
+                _rollback_closure()
+                raise DownloadError(
+                    "角色包安装校验失败（core 缺口，未激活/未写入 active.json）："
+                    + gap_text)
         # 提交完成：此刻才允许清旧目录/旧 sidecar（它们是回滚依据）
         for old in old_dirs:
             if old.is_dir():

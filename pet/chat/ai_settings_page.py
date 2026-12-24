@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -26,7 +28,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import ROLEPLAY_CAST_MAX_CHARS, ROLEPLAY_SCENE_MAX_CHARS
+from ..config import (
+    ROLEPLAY_CAST_MAX_CHARS,
+    ROLEPLAY_SCENE_MAX_CHARS,
+    _bool_or_default,
+    _clean_roleplay_text,
+)
 from ..settings_widgets import (
     ModernSelect,
     _line_edit,
@@ -162,6 +169,44 @@ class _AiSettingsPage(QWidget):
         self._roleplay_cast = str(config.get("roleplay_cast") or "")
         self.roleplay_scene_btn = QPushButton("场景卡…", self)
         self.roleplay_scene_btn.clicked.connect(self._edit_roleplay_scene)
+        self._loading_roleplay = False
+        self.roleplay_scene_summary = QLabel(self)
+        self.roleplay_scene_summary.setObjectName("roleplaySceneSummary")
+        self.roleplay_scene_summary.setWordWrap(True)
+        self.roleplay_scene_summary.setMinimumWidth(0)
+        self.roleplay_scene_summary.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+        )
+        self.roleplay_scene_summary.setStyleSheet(
+            "color: rgba(128,128,128,0.95); font-size: 11px;"
+        )
+        self._roleplay_scene_control = QWidget(self)
+        scene_control_layout = QVBoxLayout(self._roleplay_scene_control)
+        scene_control_layout.setContentsMargins(0, 0, 0, 0)
+        scene_control_layout.setSpacing(4)
+        scene_btn_row = QHBoxLayout()
+        scene_btn_row.setContentsMargins(0, 0, 0, 0)
+        scene_btn_row.addStretch(1)
+        scene_btn_row.addWidget(self.roleplay_scene_btn)
+        scene_control_layout.addLayout(scene_btn_row)
+        scene_control_layout.addWidget(self.roleplay_scene_summary)
+        self._roleplay_rows: tuple[SettingRow, SettingRow] = (
+            SettingRow(
+                "roleplay_enabled", "场景扮演",
+                "开启后 AI 会演这个场景：动作 + 台词，并且自己带出环境细节、在场其他人的动静和"
+                "场景推进，不再只是你一句我一句。场景卡约定在哪演、现场有谁；人设决定它是谁，"
+                "两组互不影响。",
+                self.roleplay_enabled,
+                parent=self,
+            ),
+            SettingRow(
+                "roleplay_scene", "场景卡",
+                "留空则只开启扮演格式，不约束设定。",
+                self._roleplay_scene_control,
+                parent=self,
+            ),
+        )
+        self._refresh_roleplay_summary()
 
         self._background_themes = list(theme_names())
         self._background_values = {
@@ -247,20 +292,7 @@ class _AiSettingsPage(QWidget):
             SettingRow("system_prompt", "System Prompt", "定义桌宠对话时的身份、语气和行为。", self.prompt, stacked=True),
             SettingRow("connection_test", "连接测试", self.test_result.text(), self.test_button),
         ], self))
-        root.addWidget(SettingsSection("场景扮演", [
-            SettingRow(
-                "roleplay_enabled", "场景扮演",
-                "开启后 AI 会演这个场景：动作 + 台词，并且自己带出环境细节、在场其他人的动静和"
-                "场景推进，不再只是你一句我一句。场景卡约定在哪演、现场有谁；人设决定它是谁，"
-                "两组互不影响。",
-                self.roleplay_enabled,
-            ),
-            SettingRow(
-                "roleplay_scene", "场景卡",
-                "留空则只开启扮演格式，不约束设定。",
-                self.roleplay_scene_btn,
-            ),
-        ], self))
+        root.addWidget(SettingsSection("场景扮演", list(self._roleplay_rows), self))
         thinking_web_rows = [
             SettingRow(
                 "thinking_mode", "深度思考",
@@ -776,7 +808,76 @@ class _AiSettingsPage(QWidget):
         accepted = dialog.exec()
         if accepted == QDialog.DialogCode.Accepted:
             self._roleplay_scene, self._roleplay_cast = dialog.values()
+            self._refresh_roleplay_summary()
         dialog.deleteLater()
+
+    # ------------------------------------------------------------ 场景扮演接口
+    @staticmethod
+    def _roleplay_summary_text(scene: str, cast: str) -> str:
+        scene_text = " ".join(str(scene or "").split())
+        cast_count = sum(1 for line in str(cast or "").splitlines() if line.strip())
+        if not scene_text and not cast_count:
+            return "场景卡：未设置（仅开启扮演格式）"
+        if scene_text:
+            if len(scene_text) > 24:
+                scene_text = scene_text[:23].rstrip() + "…"
+            head = f"场景：{scene_text}"
+        else:
+            head = "场景：未填写"
+        tail = f"在场 {cast_count} 人" if cast_count else "未列出在场人物"
+        return f"场景卡：{head} · {tail}"
+
+    def _refresh_roleplay_summary(self) -> None:
+        """只刷新摘要标签，不写配置、不发信号。"""
+        label = getattr(self, "roleplay_scene_summary", None)
+        if label is None:
+            return
+        label.setText(
+            self._roleplay_summary_text(self._roleplay_scene, self._roleplay_cast)
+        )
+
+    def load_roleplay_values(self, data: Mapping[str, Any]) -> None:
+        """把场景扮演三键安全灌入现有控件，并刷新场景卡摘要。
+
+        只覆盖 ``data`` 中实际出现的键：未出现的键保持当前控件/场景卡状态不动，
+        不会误清其它键；出现的键若为 ``None`` 或类型不对则回退默认值
+        （``False`` / ``""``）。灌入期间屏蔽开关信号并置 ``_loading_roleplay``，
+        不触发保存或脏写；本方法只改控件与内部状态，不读写 ``config``。
+        """
+        values: Mapping[str, Any] = data if isinstance(data, Mapping) else {}
+        previous_loading = self._loading_roleplay
+        self._loading_roleplay = True
+        try:
+            if "roleplay_enabled" in values:
+                enabled = _bool_or_default(values.get("roleplay_enabled"), False)
+                blocked = self.roleplay_enabled.blockSignals(True)
+                try:
+                    self.roleplay_enabled.setChecked(bool(enabled))
+                finally:
+                    self.roleplay_enabled.blockSignals(blocked)
+            if "roleplay_scene" in values:
+                self._roleplay_scene = _clean_roleplay_text(
+                    values.get("roleplay_scene"), ROLEPLAY_SCENE_MAX_CHARS
+                )
+            if "roleplay_cast" in values:
+                self._roleplay_cast = _clean_roleplay_text(
+                    values.get("roleplay_cast"), ROLEPLAY_CAST_MAX_CHARS
+                )
+        finally:
+            self._loading_roleplay = previous_loading
+        self._refresh_roleplay_summary()
+
+    def collect_roleplay_values(self) -> dict[str, Any]:
+        """从当前开关、场景卡状态与摘要刷新后的真实控件收集扮演三键。"""
+        return {
+            "roleplay_enabled": bool(self.roleplay_enabled.isChecked()),
+            "roleplay_scene": str(self._roleplay_scene or ""),
+            "roleplay_cast": str(self._roleplay_cast or ""),
+        }
+
+    def roleplay_rows(self) -> tuple[SettingRow, SettingRow]:
+        """返回已构造的场景扮演两行（场景扮演开关 / 场景卡），供聚焦页直接挂载复用。"""
+        return self._roleplay_rows
 
     def save(self) -> None:
         # 保存前基于磁盘最新配置重取快照：另一个设置窗口（AI 设置/桌宠设置 AI 页）

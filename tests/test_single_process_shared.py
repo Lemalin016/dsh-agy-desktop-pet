@@ -3,7 +3,7 @@
 
 覆盖 DISPATCH_batch52a 验收 ①：
 - agent_link 上移：单 manager 扇出——两窗各收到呈现事件（全体跳舞）；
-- 托盘聚合：单托盘 + 每窗子菜单存在，动作路由正确（显示/隐藏、切换角色、退出这只）；
+- 托盘聚合：单托盘 + 每窗子菜单存在，动作路由正确（显示/隐藏、退出这只）；
 - 灵动岛单击 toggle **全部**窗（按聚合可见态同步 set_pet_visible）。
 
 4.4b：多窗常开化——共享子系统恒建（`experimental_single_process_spawn`
@@ -213,13 +213,12 @@ def test_shared_tray_per_window_submenu_exists_and_routes(tmp_path, app, monkeyp
         assert any("slot-0" in t for t in submenus), f"主窗子菜单缺失: {list(submenus)}"
         assert any("slot-1" in t for t in submenus), f"第二窗子菜单缺失: {list(submenus)}"
 
-        # 每窗子菜单含 显示/隐藏、切换角色、退出这只
+        # 每窗子菜单含 显示/隐藏、退出这只；「切换角色」入口已下线
         for text, sub in submenus.items():
             labels = [a.text() for a in sub.actions()]
             assert "显示 / 隐藏" in labels, f"{text} 缺显示/隐藏: {labels}"
             assert "退出这只" in labels, f"{text} 缺退出这只: {labels}"
-            char_menu = next((a.menu() for a in sub.actions() if a.text() == "切换角色"), None)
-            assert char_menu is not None, f"{text} 缺切换角色子菜单"
+            assert "切换角色" not in labels, f"{text} 仍暴露切换角色子菜单: {labels}"
 
         # 动作路由：点第二窗子菜单的「显示 / 隐藏」→ 切换第二窗可见性
         target_sub = submenus[next(t for t in submenus if "slot-1" in t)]

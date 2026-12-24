@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import catalog
 from .config import _bool_or_default, atomic_replace_with_retry
+from .slot_id import SlotId, normalize_slot_id, slot_token
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -54,15 +55,19 @@ def _atomic_write_text(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def slot_to_instance_id(slot_id: int) -> str:
-    """slot-0 映射为空 instance_id（主实例），slot-N 映射为 'slot-N'。"""
-    return "" if slot_id == 0 else f"slot-{slot_id}"
+def slot_to_instance_id(slot_id: SlotId) -> str:
+    """主槽 0 映射为空 instance_id（主实例），其它映射为 ``slot-{token}``。"""
+    sid = normalize_slot_id(slot_id)
+    return "" if sid == 0 else f"slot-{slot_token(sid)}"
 
 
-def get_config_path_for_slot(config_dir: Path | str, slot_id: int) -> Path:
+def get_config_path_for_slot(config_dir: Path | str, slot_id: SlotId) -> Path:
     """获取槽位对应的配置文件路径。"""
     config_path = Path(config_dir)
-    return config_path / "config.json" if slot_id == 0 else config_path / f"config-slot-{slot_id}.json"
+    sid = normalize_slot_id(slot_id)
+    if sid == 0:
+        return config_path / "config.json"
+    return config_path / f"config-slot-{slot_token(sid)}.json"
 
 
 # 新 slot 落种/刷新时剔除的每窗状态键（位置/朝向不继承，其余设置跟随主配置）。
@@ -70,7 +75,7 @@ def get_config_path_for_slot(config_dir: Path | str, slot_id: int) -> Path:
 _SEED_EXCLUDE_KEYS = ("rx", "ry", "screen_name", "facing")
 
 
-def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
+def seed_slot_config_from_main(config_dir: Path | str, slot_id: SlotId) -> bool:
     """新 slot 的初始配置跟随主设置；对目标 slot 三分支（批 C）：
 
     - slot 配置文件不存在 → 按当前主设置落种（含 spawn_inherit_size /
@@ -85,10 +90,11 @@ def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     用户反馈：多开出的新桌宠从零默认设置起步不合理，应跟随主设置。
     返回 True 表示落种/刷新成功；False 表示跳过（slot 0 / 已自定义 / 读取失败）。
     """
-    if not slot_id:
+    sid = normalize_slot_id(slot_id)
+    if sid == 0:
         return False
     config_dir = Path(config_dir)
-    slot_path = get_config_path_for_slot(config_dir, slot_id)
+    slot_path = get_config_path_for_slot(config_dir, sid)
     main_path = config_dir / "config.json"
     # 已自定义的 slot 不碰；刷新时先保留其自存位置键（旧存档无 user_customized
     # 一律按假处理 -> 刷新跟随主设置）。
@@ -155,10 +161,13 @@ def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     return True
 
 
-def get_sessions_dir_for_slot(config_dir: Path | str, slot_id: int) -> Path:
+def get_sessions_dir_for_slot(config_dir: Path | str, slot_id: SlotId) -> Path:
     """获取槽位对应的会话目录。"""
     config_path = Path(config_dir)
-    return config_path / "sessions" if slot_id == 0 else config_path / f"sessions-slot-{slot_id}"
+    sid = normalize_slot_id(slot_id)
+    if sid == 0:
+        return config_path / "sessions"
+    return config_path / f"sessions-slot-{slot_token(sid)}"
 
 
 def backup_corrupt_config(config_file: Path) -> Path | None:

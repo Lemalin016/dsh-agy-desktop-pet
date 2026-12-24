@@ -327,6 +327,10 @@ def character_pack_active(character_id: str) -> Path | None:
     安装即激活 —— 装个 720p 或冬装就会顶掉当前在用的那套（评审与作者协议都指出
     这是错的）。现在只有指针明确指向、且该目录仍通过 core 闭包复核的版本才算活动；
     指针坏了/目标没了就返回 None，由调用方回退，绝不"按版本号猜一个"。
+
+    复核统一走 ``character_pack.core_gaps``：标记 ``source="aboutme"`` 的在线
+    精灵包允许缺专属 click/turn/move（运行时回退 idle），但 idle/drag 与
+    meta/帧完整性仍严格校验；标准离线包继续要求全部 5 类动作。
     """
     for root in external_character_dirs():
         base = root / character_id

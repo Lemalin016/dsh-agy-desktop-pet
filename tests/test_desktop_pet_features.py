@@ -897,7 +897,7 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
         "看看屏幕",
         "截图提问",
         "播放动画",
-        "切换角色",
+        "重命名当前角色…",
         "播放速率",
         "大小",
         "音乐",
@@ -1748,16 +1748,21 @@ def test_modern_settings_toggle_dependencies_hide_complete_setting_groups(tmp_pa
     dialog.egg_enabled_check.setChecked(True)
     assert all(not child.isHidden() for child in egg_children)
 
-    collision_children = [
+    collision_sound_children = [
+        row(key) for key in ("collision_sound_enabled", "collision_sound_volume")
+    ]
+    collision_physics_rows = [
         row(key) for key in (
-            "collision_sound_enabled", "collision_restitution", "collision_friction",
-            "collision_mass_scale", "collision_impulse_cap", "collision_sound_volume",
+            "collision_restitution", "collision_friction",
+            "collision_mass_scale", "collision_impulse_cap",
         )
     ]
     collision_advanced_section = row("collision_restitution").parentWidget().parentWidget()
     dialog.collision_enabled_check.setChecked(False)
-    assert all(child.isHidden() for child in collision_children)
-    assert collision_advanced_section.isHidden()
+    assert all(child.isHidden() for child in collision_sound_children)
+    # Wave C：全局碰撞物理 4 参属于全体角色，关闭某只宠的碰撞开关不得隐藏全局物理 4 参
+    assert not collision_advanced_section.isHidden()
+    assert all(not r.isHidden() for r in collision_physics_rows)
     dialog.collision_sound_check.setChecked(False)
     dialog.collision_enabled_check.setChecked(True)
     assert not row("collision_sound_enabled").isHidden()

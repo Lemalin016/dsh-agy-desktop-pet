@@ -33,7 +33,7 @@
 黄金回旋/隐藏/看屏幕）一律取 ``self.sprite``，不再混用 ``self._shell.sprite``。
 批 B7b：逐只设置的持久化与读取都按该 sprite 自己的配置走——``cfg`` 是它的
 配置视图（子宠 = ``config-slot-N.json``，缺键取同源默认），``_persist_sprite_setting``
-写它自己的那份（主宠仍写主配置），「切换角色」也只切被点的那一只。
+写它自己的那份（主宠仍写主配置）。
 """
 from __future__ import annotations
 
@@ -80,8 +80,6 @@ class SpriteMenuFacade:
     ``sprite`` = 本次菜单的作用对象（4.2c D13）：右键命中的是哪一只，菜单里的
     设置入口与「退出这只」就作用在哪一只。不给 = 主 sprite（兼容既有调用面）。
     """
-
-    can_switch_character = False
 
     def __init__(self, shell, sprite=None) -> None:
         self._shell = shell
@@ -131,9 +129,8 @@ class SpriteMenuFacade:
     def cfg(self):
         """本次菜单作用对象那份配置（主宠 = 主配置；子宠 = 它自己的 slot 视图）。
 
-        旧架构一窗一宠，菜单读的 ``pet.cfg`` 就是本窗那份配置——"切换角色"的勾选态
-        也因此读的是被点那只的角色（B7b）。窗口级/进程级键在视图里原样转发主配置，
-        全局条目（模板/联动/识屏）的读写口径不变。
+        旧架构一窗一宠，菜单读的 ``pet.cfg`` 就是本窗那份配置。窗口级/进程级键在
+        视图里原样转发主配置，全局条目（模板/联动/识屏）的读写口径不变。
         """
         provider = getattr(self._shell, "_sprite_config", None)
         if callable(provider):
@@ -575,14 +572,6 @@ class SpriteMenuFacade:
         self._save()
 
     # ---------------------------------------------------------------- 角色/设置/退出
-    def request_switch_character(self, character_id: str) -> None:
-        """「切换角色」：作用 = **被点的那一只**（旧版一窗一宠只切本窗）。
-
-        子宠换它自己的库并写它自己的 ``config-slot-N.json['character']``；此前
-        无论点哪只都打在主宠身上（审计 F1）。
-        """
-        self._shell.switch_character(str(character_id), self.sprite)
-
     def rename_character(self) -> None:
         """「重命名当前角色…」：window.py ``rename_character`` 的 sprite 等价物。
 

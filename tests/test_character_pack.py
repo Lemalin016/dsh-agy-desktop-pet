@@ -230,3 +230,118 @@ def test_core_gaps_rejects_nan_fps(tmp_path):
         "parts": ["core"], "clips": clips})
     gaps = cp.core_gaps(root, index)
     assert "待机" in gaps, f"NaN fps 必须判缺口: {gaps}"
+
+
+# ------------------------------------------------------------------ aboutme 源标记与可选动作类
+def _build_pack_tree(root, categories=("idle", "move", "turn", "click", "drag"),
+                     *, source=None, fps=24.0):
+    """造一套真实帧/meta 的索引树，返回解析后的 CharacterIndex。"""
+    from pathlib import Path
+
+    from pet import frameseq_provision as fp
+
+    root = Path(root)
+    clips = []
+    for index, category in enumerate(categories):
+        name = f"clip-{category}"
+        clip_dir = root / "anim" / category / name
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        (clip_dir / "f_0001.webp").write_bytes(f"frame-{index}".encode("utf-8"))
+        sha = f"{index + 1:064x}"
+        (clip_dir / "meta.json").write_text(json.dumps({
+            "fps": fps,
+            "frames": 1,
+            "content_sha": sha,
+            "encoder": fp.ENCODER_DESC,
+        }), encoding="utf-8")
+        clips.append({
+            "name": name,
+            "category": category,
+            "dir": f"anim/{category}/{name}",
+            "frames": 1,
+            "key_every": 12,
+            "part": "core",
+            "content_sha": sha,
+            "bytes": 10,
+        })
+    data = {
+        "schema": 1,
+        "id": "dsh1",
+        "name": "大肥鱼",
+        "canvas": [640, 360],
+        "fps": fps,
+        "pipeline": "unblend-white-v6",
+        "format": "lossless-frame-v1",
+        "parts": ["core"],
+        "clips": clips,
+    }
+    if source is not None:
+        data["source"] = source
+    (root / "character.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return cp.parse_index(data)
+
+
+def test_parse_index_source_is_optional_and_backward_compatible():
+    assert cp.parse_index(_index()).source == ""
+    assert cp.parse_index(_index(source="aboutme")).source == "aboutme"
+    assert cp.parse_index(_index(source=" AboutMe ")).source == "aboutme"
+    with pytest.raises(cp.IndexError_):
+        cp.parse_index(_index(source=123))
+
+
+def test_core_gaps_standard_pack_still_requires_all_five_categories(tmp_path):
+    root = tmp_path / "standard"
+    index = _build_pack_tree(root, categories=("idle",))
+    gaps = cp.core_gaps(root, index)
+    for category in ("move", "turn", "click", "drag"):
+        assert any(category in gap for gap in gaps)
+
+
+def test_core_gaps_aboutme_allows_only_idle(tmp_path):
+    root = tmp_path / "aboutme"
+    index = _build_pack_tree(root, categories=("idle",), source="aboutme")
+    assert index.source == "aboutme"
+    assert cp.core_gaps(root, index) == []
+
+
+def test_core_gaps_aboutme_still_requires_idle(tmp_path):
+    no_idle = tmp_path / "no-idle"
+    index = _build_pack_tree(no_idle, categories=("drag",), source="aboutme")
+    gaps = cp.core_gaps(no_idle, index)
+    assert any("idle" in gap for gap in gaps)
+
+
+def test_core_gaps_aboutme_rejects_broken_meta_or_frames(tmp_path):
+    root = tmp_path / "broken-meta"
+    index = _build_pack_tree(root, categories=("idle", "drag"), source="aboutme")
+    meta_path = root / index.clips[0].dir / "meta.json"
+    good_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    for field in ("content_sha", "encoder", "fps", "frames"):
+        broken = dict(good_meta)
+        broken.pop(field, None)
+        meta_path.write_text(json.dumps(broken), encoding="utf-8")
+        gaps = cp.core_gaps(root, index)
+        assert index.clips[0].name in gaps, f"缺 meta.{field} 必须判缺口: {gaps}"
+
+    meta_path.write_text(json.dumps(good_meta), encoding="utf-8")
+    (root / index.clips[0].dir / "f_0001.webp").unlink()
+    gaps = cp.core_gaps(root, index)
+    assert index.clips[0].name in gaps, "帧缺失必须判缺口"
+
+
+def test_aboutme_pack_passes_active_pointer_and_standard_still_rejected(
+        tmp_path, monkeypatch):
+    from pet import catalog
+
+    root = tmp_path / "characters"
+    aboutme_dir = root / "dsh1" / "2.0.0-aboutme-640x360"
+    _build_pack_tree(aboutme_dir, categories=("idle", "drag"), source="aboutme")
+    monkeypatch.setattr(catalog, "external_character_dirs", lambda: [root])
+    assert cp.set_active(aboutme_dir) is True
+    assert catalog.character_pack_active("dsh1") == aboutme_dir
+
+    standard_dir = root / "dsh1" / "3.0.0-base-640x360"
+    _build_pack_tree(standard_dir, categories=("idle", "drag"))
+    assert cp.set_active(standard_dir) is False
+    assert catalog.character_pack_active("dsh1") == aboutme_dir

@@ -695,34 +695,14 @@ def _pet_character_display_name(pet) -> str:
         return catalog.character_display_name(catalog.DEFAULT_CHARACTER)
 
 
-def build_character_menu(menu: QMenu, pet, *, icons: bool = True):
-    if not getattr(pet, "can_switch_character", True):
-        rename = getattr(pet, "rename_character", None)
-        if callable(rename):
-            return add_action(
-                menu, "重命名当前角色…", "character" if icons else None,
-                rename, close_on_trigger=True)
-        return None
-    submenu = add_submenu(menu, "切换角色", "character" if icons else None)
-    group = QActionGroup(submenu)
-    group.setExclusive(True)
-    current = str(pet.cfg.get("character", catalog.DEFAULT_CHARACTER))
-    for character_id in catalog.list_available_characters():
-        alias_fn = getattr(pet.cfg, 'character_alias', None)
-        alias = alias_fn(character_id) if callable(alias_fn) else ''
-        label = alias or catalog.character_display_name(character_id)
-        action = submenu.addAction(label)
-        action.setCheckable(True)
-        action.setChecked(character_id == current)
-        group.addAction(action)
-        action.setProperty("closeOnTrigger", True)
-        connect_action(action, lambda character_id=character_id: pet.request_switch_character(character_id))
-    # 角色显示名别名（空名恢复默认）
+def add_rename_character(menu: QMenu, pet, *, icons: bool = True):
+    """「重命名当前角色…」单条动作（「切换角色」子菜单已下线）。"""
     rename = getattr(pet, "rename_character", None)
-    if callable(rename):
-        submenu.addSeparator()
-        add_action(submenu, "重命名当前角色…", None, rename, close_on_trigger=True)
-    return submenu
+    if not callable(rename):
+        return None
+    return add_action(
+        menu, "重命名当前角色…", "character" if icons else None,
+        rename, close_on_trigger=True)
 
 
 def add_proactive_menu(menu: QMenu, pet) -> None:

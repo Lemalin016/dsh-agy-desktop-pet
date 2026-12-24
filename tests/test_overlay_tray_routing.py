@@ -353,23 +353,21 @@ def test_tray_aggregate_entries_and_quit(tmp_path):
     quit_calls: list = []
     try:
         shell.overlay.show()
-        spawn_menu = next(a.menu() for a in _tray_menu(shell).actions()
-                          if a.text() == SPAWN_MENU_LABEL)
-        assert "dsh1" in _labels(spawn_menu), _labels(spawn_menu)
-        assert shell._spawned == [], "前提：尚无子宠"
-        _action(spawn_menu, "dsh1").trigger()
-        assert shell._spawned == [], "菜单还开着，召唤桌宠不许内联执行"
-        assert _wait_until(lambda: len(shell._spawned) == 1), \
-            "菜单关闭后必须召唤一只桌宠"
-
-        assert shell.sprite is not None and shell._spawned != []
+        # Wave B 唯一主槽：先退出全部桌宠，再由托盘召唤复活 dsh1 主槽
         exit_all = _action(_tray_menu(shell), "退出全部桌宠")
         assert exit_all.isEnabled() is True
         exit_all.trigger()
-        assert shell._spawned != [] and shell.sprite is not None, \
-            "菜单还开着，退出全部桌宠不许内联执行"
+        assert shell.sprite is not None, "菜单还开着，退出全部桌宠不许内联执行"
         assert _wait_until(lambda: shell._spawned == [] and shell.sprite is None), \
             "菜单关闭后必须退出全部桌宠"
+
+        spawn_menu = next(a.menu() for a in _tray_menu(shell).actions()
+                          if a.text() == SPAWN_MENU_LABEL)
+        assert "dsh1" in _labels(spawn_menu), _labels(spawn_menu)
+        _action(spawn_menu, "dsh1").trigger()
+        assert shell.sprite is None, "菜单还开着，召唤桌宠不许内联执行"
+        assert _wait_until(lambda: shell.sprite is not None), \
+            "菜单关闭后必须召唤复活主宠"
 
         toggle = _action(_tray_menu(shell), "显示 / 隐藏")
         toggle.trigger()
@@ -689,7 +687,9 @@ def test_tray_settings_entry_uses_main_identity(tmp_path):
         while not opened and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.01)
-        assert [inst.config.instance_id for inst in opened] == ["slot-0"]
+        # Wave C：托盘总体设置不再偷偷绑 slot-0，打开全局身份（instance_id=""）且 scope="tray"
+        assert [inst.config.instance_id for inst in opened] == [""]
+        assert [getattr(inst, "settings_scope", None) for inst in opened] == ["tray"]
     finally:
         _teardown(shell)
 

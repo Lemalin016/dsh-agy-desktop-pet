@@ -67,7 +67,7 @@ from .shared import (
     add_network_info,
     network_info_menu_enabled,
     build_animation_categories,
-    build_character_menu,
+    add_rename_character,
     build_size_menu,
     build_speed_menu,
 )
@@ -76,7 +76,8 @@ from .shared import (
 ACTION_LABELS = {
     "ojingjing": "厉害了我的鲸", "chat": "AI 对话", "look_screen": "看看屏幕",
     "screen_capture": "截图提问",
-    "animations_hub": "播放动画", "character": "切换角色", "playback_speed": "播放速率",
+    "animations_hub": "播放动画", "rename_character": "重命名当前角色…",
+    "playback_speed": "播放速率",
     "size": "大小", "drag_physics": "拖动物理", "no_move": "不移动",
     "on_top": "窗口置顶", "autostart": "开机自启",
     "return_corner": "回到右下角", "hide_pet": "隐藏桌宠",
@@ -111,7 +112,7 @@ Enablement = Callable[[object], bool]
 ACTION_ICONS = {
     "ojingjing": "pet", "chat": "chat", "look_screen": "screen",
     "screen_capture": "size",
-    "animations_hub": "play", "character": "character", "playback_speed": "speed",
+    "animations_hub": "play", "rename_character": "character", "playback_speed": "speed",
     "size": "size", "drag_physics": "physics", "no_move": "pause",
     "on_top": "pin", "autostart": "autostart",
     "return_corner": "corner", "hide_pet": "hide",
@@ -337,7 +338,9 @@ class MenuActionRegistry:
                 add_screen_capture_menu, _callback_available("on_screen_capture")
             ),
             "animations_hub": MenuActionSpec(_build_animations),
-            "character": MenuActionSpec(lambda menu, pet: build_character_menu(menu, pet)),
+            "rename_character": MenuActionSpec(
+                add_rename_character, _callback_available("rename_character")
+            ),
             "playback_speed": MenuActionSpec(lambda menu, pet: build_speed_menu(menu, pet)),
             "size": MenuActionSpec(lambda menu, pet: build_size_menu(menu, pet)),
             "drag_physics": MenuActionSpec(add_drag_physics),

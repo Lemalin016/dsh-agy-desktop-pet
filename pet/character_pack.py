@@ -67,6 +67,9 @@ class CharacterIndex:
     format: str
     parts: tuple[str, ...]
     clips: tuple[ClipEntry, ...]
+    #: 安装源标记（可选；旧包/标准离线包为空串）。在线 ``aboutme-pets``
+    #: 切片产物标 ``"aboutme"``，用于放宽其天然缺失的专属动作类。
+    source: str = ""
 
     def by_name(self) -> dict[str, ClipEntry]:
         return {c.name: c for c in self.clips}
@@ -131,6 +134,13 @@ def parse_index(data) -> CharacterIndex:
     if not isinstance(parts_raw, (list, tuple)) or not parts_raw:
         raise IndexError_("parts 必须是非空数组")
     parts = tuple(_as_str(p, "parts[]") for p in parts_raw)
+    raw_source = data.get("source", "")
+    if raw_source is None:
+        source = ""
+    elif not isinstance(raw_source, str):
+        raise IndexError_(f"source 必须是字符串: {raw_source!r}")
+    else:
+        source = raw_source.strip().lower()
 
     clips_raw = data.get("clips")
     if not isinstance(clips_raw, (list, tuple)) or not clips_raw:
@@ -173,6 +183,7 @@ def parse_index(data) -> CharacterIndex:
         format=_as_str(data.get("format"), "format"),
         parts=parts,
         clips=tuple(clips),
+        source=source,
     )
 
 
@@ -197,6 +208,16 @@ def load_index(asset_dir: Path | str) -> CharacterIndex | None:
 #: core 分件必须覆盖的交互闭包（缺任何一类，桌宠的日常交互就缺一角——
 #: 「只有一个 idle、没有点击拖拽走路」的包不许通过准入，终审点名）。
 CORE_REQUIRED_CATEGORIES: tuple[str, ...] = ("idle", "move", "turn", "click", "drag")
+#: 在线 ``aboutme-pets`` 精灵图包天然不含专属 click/turn/move（运行时自动
+#: 回退 idle），也不强制 drag（兼容无「拖拽」关键词的包）；至少要有可播 idle，
+#: 其余完整性要求与标准包同尺。
+ABOUTME_SOURCE = "aboutme"
+ABOUTME_REQUIRED_CATEGORIES: tuple[str, ...] = ("idle",)
+
+
+def is_aboutme_index(index: CharacterIndex) -> bool:
+    """索引是否标记为在线 ``aboutme`` 精灵包源。"""
+    return str(getattr(index, "source", "") or "").strip().lower() == ABOUTME_SOURCE
 
 
 def core_gaps(root, index: CharacterIndex) -> list[str]:
@@ -221,7 +242,9 @@ def core_gaps(root, index: CharacterIndex) -> list[str]:
         # 空集合不能当"闭包成立"，否则 extra-only 版本会顶掉完整包（B11）。
         return ['（无 core 段）']
     present_categories = {c.category for c in core_clips}
-    for category in CORE_REQUIRED_CATEGORIES:
+    required = (ABOUTME_REQUIRED_CATEGORIES if is_aboutme_index(index)
+                else CORE_REQUIRED_CATEGORIES)
+    for category in required:
         if category not in present_categories:
             gaps.append(f'（缺 {category} 类动作）')
     for clip in core_clips:

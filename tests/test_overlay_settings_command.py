@@ -222,10 +222,15 @@ def test_runtime_topology_env_value_reports_the_running_verdict(tmp_path, monkey
 def test_slot_from_instance_id():
     assert cmd.slot_from_instance_id("slot-3") == 3
     assert cmd.slot_from_instance_id("slot-0") == 0
+    assert cmd.slot_from_instance_id("slot-0-0") == "0-0"
+    assert cmd.slot_from_instance_id("slot-3-12") == "3-12"
     assert cmd.slot_from_instance_id("") is None
     assert cmd.slot_from_instance_id(None) is None
     assert cmd.slot_from_instance_id("slot-x") is None
     assert cmd.slot_from_instance_id("3") is None
+    assert cmd.slot_from_instance_id("slot-0-0-0") is None
+    assert cmd.slot_from_instance_id("slot-129") is None
+    assert cmd.slot_from_instance_id("slot-0-129") is None
 
 
 # ---------------------------------------------------------------- target 规范（G1b）
@@ -243,7 +248,10 @@ def test_target_zero_is_a_valid_slot_identity(tmp_path):
     assert not cmd.command_path(tmp_path).exists()
 
 
-@pytest.mark.parametrize("bad", [-1, True, False, "0", 1.5, "slot-2"])
+@pytest.mark.parametrize("bad", [
+    -1, 129, True, False, "0", "2", 1.5, "0-0-0", "0-129",
+    "slot-x", "slot-129", "slot-0-129",
+])
 def test_invalid_targets_are_still_rejected(tmp_path, bad, caplog):
     """放开下界不等于放宽类型：负数/bool/字符串/浮点照旧拒写、拒解析。"""
     assert cmd.write_command(
@@ -265,6 +273,29 @@ def test_profile_reset_command_is_known_and_round_trips(tmp_path):
 
     assert got is not None and got["command"] == cmd.CMD_PROFILE_RESET
     assert got["target"] == 2
+
+
+def test_main_and_child_slot_targets_round_trip(tmp_path):
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_PROFILE_RESET, target="0-1", now=_now()) is True
+    assert cmd.read_command(tmp_path, now=_now())["target"] == "0-1"
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["target"] == "0-1"
+
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, target="slot-0-2", now=_now()) is True
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["target"] == "0-2"
+
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_PROFILE_RESET, target="slot-2", now=_now()) is True
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["target"] == 2
+
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_PROFILE_RESET, target=128, now=_now()) is True
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["target"] == 128
 
 
 # ---------------------------------------------------------------- 写：原子
@@ -399,7 +430,7 @@ def test_invalid_issued_at_is_skipped(tmp_path, caplog):
 def test_invalid_target_is_skipped(tmp_path, caplog):
     cmd.command_path(tmp_path).write_text(json.dumps(
         {"version": 1, "command": cmd.CMD_EXIT_SPAWNED_PETS,
-         "issued_at": _now(), "target": "slot-2"}), encoding="utf-8")
+         "issued_at": _now(), "target": "0-0-0"}), encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         assert cmd.consume_command(tmp_path, now=_now()) is None
     assert not cmd.command_path(tmp_path).exists()
@@ -443,3 +474,69 @@ def test_corrupt_encoding_or_command_type_does_not_block_next_write(tmp_path, ra
     cmd.command_path(tmp_path).write_bytes(raw)
     assert cmd.write_command(tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, target=2, now=_now())
     assert cmd.consume_command(tmp_path, now=_now())["target"] == 2
+
+
+# ---------------------------------------------------------------- apply_pet_settings
+def test_apply_pet_settings_command_round_trips_multi_targets(tmp_path):
+    """``apply_pet_settings`` 携带多目标（主槽 int + 子槽 "N-M"）往返。"""
+    assert cmd.CMD_APPLY_PET_SETTINGS in cmd.KNOWN_COMMANDS
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_APPLY_PET_SETTINGS,
+        targets=[0, "0-0", "slot-1", 1], now=_now()) is True
+    raw = json.loads(cmd.command_path(tmp_path).read_text(encoding="utf-8"))
+    assert raw["targets"] == ["0", "0-0", "1"]  # 序列化为 slot_token 去重
+
+    pending = cmd.read_pending_command(tmp_path, now=_now())
+    assert pending is not None
+    assert pending["command"] == cmd.CMD_APPLY_PET_SETTINGS
+    assert pending["targets"] == [0, "0-0", 1]
+    assert cmd.command_path(tmp_path).is_file(), "诊断读不消费"
+
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None
+    assert got["command"] == cmd.CMD_APPLY_PET_SETTINGS
+    assert got["targets"] == [0, "0-0", 1]
+    assert not cmd.command_path(tmp_path).exists()
+
+
+def test_apply_pet_settings_empty_or_missing_targets_mean_all_active(tmp_path):
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_APPLY_PET_SETTINGS, now=_now()) is True
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["targets"] == []
+
+    assert cmd.write_command(
+        tmp_path, cmd.CMD_APPLY_PET_SETTINGS, targets=[], now=_now()) is True
+    raw = json.loads(cmd.command_path(tmp_path).read_text(encoding="utf-8"))
+    assert raw["targets"] == []
+    got = cmd.consume_command(tmp_path, now=_now())
+    assert got is not None and got["targets"] == []
+
+    # 旧版指令文件没有 targets 字段：解析为 []（兼容全部活跃槽）
+    cmd.command_path(tmp_path).write_text(json.dumps({
+        "version": 1, "command": cmd.CMD_APPLY_PET_SETTINGS,
+        "target": None, "issued_at": _now(),
+    }), encoding="utf-8")
+    legacy = cmd.consume_command(tmp_path, now=_now())
+    assert legacy is not None and legacy["targets"] == []
+
+
+@pytest.mark.parametrize("bad", [
+    [-1], ["0-0-0"], [True], ["slot-129"], "0-0", ["bad"],
+])
+def test_apply_pet_settings_invalid_targets_are_rejected(tmp_path, bad, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert cmd.write_command(
+            tmp_path, cmd.CMD_APPLY_PET_SETTINGS,
+            targets=bad, now=_now()) is False
+    assert not cmd.command_path(tmp_path).exists()
+
+
+def test_apply_pet_settings_invalid_raw_targets_are_skipped(tmp_path, caplog):
+    cmd.command_path(tmp_path).write_text(json.dumps({
+        "version": 1, "command": cmd.CMD_APPLY_PET_SETTINGS,
+        "issued_at": _now(), "targets": ["0", "bad"],
+    }), encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert cmd.consume_command(tmp_path, now=_now()) is None
+    assert not cmd.command_path(tmp_path).exists()

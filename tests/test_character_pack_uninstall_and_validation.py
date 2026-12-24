@@ -608,7 +608,7 @@ def test_overlay_consume_exit_character_exits_main_and_same_child_only(
     shell, _cfg, toggle = _make_overlay_shell(tmp_path)
     try:
         assert shell._sprite_character_id(shell.sprite) == "dsh1"
-        shell.spawn_pet(character_id="dsh1")
+        shell.spawn_pet(character_id="dsh1", source_sprite=shell.sprite)
         shell.spawn_pet(character_id="aboutme")
         assert len(shell._spawned) == 2
         same_child = shell._spawned[0]
@@ -622,13 +622,14 @@ def test_overlay_consume_exit_character_exits_main_and_same_child_only(
         shell._consume_settings_command()
 
         assert shell.sprite is None, "slot0 主宠必须一起退出"
-        assert shell._spawned == [other_child], "同角色子宠退出，非同角色子宠保留"
-        assert shell._sprite_for_slot(1) is None
+        assert shell._spawned == [other_child], "同角色子宠退出，非同角色主宠保留"
+        assert shell._sprite_for_slot("0-0") is None
         assert shell._sprite_character_id(other_child) == "aboutme"
-        assert shell._active_slots() == [2]
+        assert shell._active_slots() == [1]
         assert not cmd.command_path(directory).exists()
         assert pet_profiles.read_slot_profile(directory, 0).status == "ok"
-        assert pet_profiles.read_slot_profile(directory, 2).status == "ok"
+        assert not pet_profiles.slot_profile_path(directory, "0-0").exists()
+        assert pet_profiles.read_slot_profile(directory, 1).status == "ok"
     finally:
         toggle._teardown(shell)
 

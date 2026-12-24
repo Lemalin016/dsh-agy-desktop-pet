@@ -111,7 +111,9 @@ DEFAULT_QUICK_LAUNCH_APPS = [
 # 用户旧布局里残留的该节点在此一次性剔除——否则菜单编辑器会把它一直回存成「此平台
 # 不可用」，旧入口就没有干净去向（docs/SETTINGS-CHANGE-GATES.md「旧 key/旧入口有去向」）。
 # 同名 action id 若将来重新引入，删掉这里即可。
-_MENU_LAYOUT_DROPPED_ACTIONS = frozenset({"mouse_through"})
+#: 「切换角色」入口已下线（主角色由托盘按唯一永久主槽召唤、子角色由右键「再来一只」
+#: 分配临时子槽），旧布局里残留的这两个动作 id 一并平滑剔除，不再被菜单编辑器回写。
+_MENU_LAYOUT_DROPPED_ACTIONS = frozenset({"mouse_through", "character", "switch_character"})
 
 
 def _drop_removed_menu_actions(nodes):
@@ -1085,7 +1087,7 @@ def _normalize_pet_profile_values(data: dict, global_by_character=None) -> None:
     data["roleplay_cast"] = _clean_roleplay_text(
         data.get("roleplay_cast"), ROLEPLAY_CAST_MAX_CHARS)
     data["throw_strength"] = physics_mod.normalize_throw_strength(str(data.get("throw_strength") or "standard"))
-    data["drop_gravity"] = _bool_or_default(data.get("drop_gravity"), False)
+    data["drop_gravity"] = _bool_or_default(data.get("drop_gravity"), True)
     collision = _clean_collision_data(data)
     for key in ("collision_enabled", "collision_sound_enabled", "collision_sound_volume"):
         data[key] = collision[key]
@@ -1180,6 +1182,7 @@ class Config:
             "self_talk_texts": list(DEFAULT_SELF_TALK_TEXTS),
             "self_talk_by_character": {},
             "global_self_talk_by_character": {},
+            "default_pet_settings": {},
             "self_talk_image_dir": self_talk_mod.default_image_dir_for(catalog.DEFAULT_CHARACTER),
             "self_talk_bubble_style": DEFAULT_SELF_TALK_BUBBLE_STYLE,
             # Existing event wording: legacy is deliberately the default.
@@ -1194,7 +1197,7 @@ class Config:
             "cursor_hidden_passthrough": True,
             "cursor_chase_enabled": True,
             "drag_physics": False,
-            "drop_gravity": False,  # 静止放手下落：低速松手零初速受重力落地（#219，默认关=旧行为）
+            "drop_gravity": True,  # 静止放手下落：低速松手零初速受重力落地（#219；2026-12-24 起默认开）
             "lock_position": False,  # 锁定位置：桌宠不可拖动（点击仍有效）
             "shift_drag": False,  # 按住 SHIFT+左键才能拖动
             "pet_opacity": 100,  # 桌宠窗口不透明度 10-100
@@ -1627,6 +1630,7 @@ class Config:
             "self_talk_texts",
             "self_talk_by_character",
             "global_self_talk_by_character",
+            "default_pet_settings",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -2455,6 +2459,7 @@ class Config:
             "self_talk_texts",
             "self_talk_by_character",
             "global_self_talk_by_character",
+            "default_pet_settings",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",

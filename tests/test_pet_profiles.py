@@ -229,10 +229,15 @@ def test_profile_paths_are_stable_and_include_slot_zero(tmp_path):
     assert pp.slot_profile_path(tmp_path, 0) == tmp_path / "config-slot-0.json"
     assert pp.slot_profile_path(tmp_path, 1) == tmp_path / "config-slot-1.json"
     assert pp.slot_profile_path(tmp_path, 128) == tmp_path / "config-slot-128.json"
+    assert pp.slot_profile_path(tmp_path, "0-1") == tmp_path / "config-slot-0-1.json"
+    assert pp.slot_profile_path(tmp_path, "slot-2-3") == tmp_path / "config-slot-2-3.json"
     assert pp.global_config_path(tmp_path) == tmp_path / "config.json"
     assert pp.slot_profile_exists(tmp_path, 0) is False
+    assert pp.slot_profile_exists(tmp_path, "0-1") is False
     _dump(pp.slot_profile_path(tmp_path, 0), {"version": 4})
+    _dump(pp.slot_profile_path(tmp_path, "0-1"), {"version": 4})
     assert pp.slot_profile_exists(tmp_path, 0) is True
+    assert pp.slot_profile_exists(tmp_path, "0-1") is True
 
 
 def test_identity_space_is_zero_to_128(tmp_path):
@@ -246,6 +251,9 @@ def test_identity_space_is_zero_to_128(tmp_path):
             pp.slot_profile_path(tmp_path, bad)
     with pytest.raises(pp.SlotRangeError):
         pp.slot_profile_path(tmp_path, "x")  # type: ignore[arg-type]
+    for bad in (True, "0-0-0", "0-129", "slot-x"):
+        with pytest.raises(pp.SlotRangeError):
+            pp.slot_profile_path(tmp_path, bad)
 
 
 def test_sidecar_names_do_not_collide_with_existing_globs():
@@ -261,6 +269,9 @@ def test_normalize_slots_keeps_zero_and_drops_out_of_range():
     assert pp.normalize_slots([0]) == [0]
     assert pp.normalize_slots(None) == []
     assert pp.normalize_slots([128, 129]) == [128]
+    assert pp.normalize_slots([
+        0, 1, "0-0", "0-1", "slot-0-2", "0-0", "0-0-0", "0-129", 129, True,
+    ]) == [0, 1, "0-0", "0-1", "0-2"]
 
 
 # ---------------------------------------------------------------- 最小非活跃分配
@@ -346,7 +357,7 @@ def test_active_set_v1_any_list_gets_zero(tmp_path, legacy, expected):
     ('"slots"', "corrupt"),
     ('{"version": 2}', "corrupt"),
     ('{"version": 2, "slots": {"a": 1}}', "corrupt"),
-    ('{"version": 3, "slots": [0]}', "unsupported-version"),
+    ('{"version": 4, "slots": [0]}', "unsupported-version"),
     ("{}", "corrupt"),
 ])
 def test_active_set_broken_is_not_treated_as_fresh_install(tmp_path, text, status):
@@ -364,7 +375,7 @@ def test_save_active_set_roundtrip_and_normalization(tmp_path):
     result = pp.save_active_set(tmp_path, [0, 2])
     assert result.status == "ok"
     assert json.loads(pp.active_set_path(tmp_path).read_text(encoding="utf-8")) == {
-        "version": 2, "slots": [0, 2]}
+        "version": 3, "slots": [0, 2]}
     assert pp.load_active_set(tmp_path).slots == (0, 2)
 
     assert pp.save_active_set(tmp_path, []).status == "ok"
@@ -372,6 +383,12 @@ def test_save_active_set_roundtrip_and_normalization(tmp_path):
 
     assert pp.save_active_set(tmp_path, [2, 0, 0, "x", 999]).status == "ok"
     assert pp.load_active_set(tmp_path).slots == (2, 0)
+
+    assert pp.save_active_set(
+        tmp_path, [0, "slot-0-0", "0-1", "0-0", 1]).status == "ok"
+    assert json.loads(pp.active_set_path(tmp_path).read_text(encoding="utf-8")) == {
+        "version": 3, "slots": [0, "0-0", "0-1", 1]}
+    assert pp.load_active_set(tmp_path).slots == (0, "0-0", "0-1", 1)
 
 
 def test_save_active_set_refuses_to_overwrite_broken_file(tmp_path):
@@ -395,13 +412,13 @@ def test_migrate_active_set_v1_backs_up_and_is_idempotent(tmp_path):
     _write(path, legacy_bytes)
     result = pp.migrate_active_set(tmp_path)
     assert result.status == "migrated"
-    assert json.loads(path.read_text(encoding="utf-8")) == {"version": 2, "slots": [0, 1, 2]}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"version": 3, "slots": [0, 1, 2]}
     backup = path.with_name(f"{path.name}.v1.bak")
     assert backup.read_text(encoding="utf-8") == legacy_bytes
 
     after_first = path.read_bytes()
     backup_bytes = backup.read_bytes()
-    assert pp.migrate_active_set(tmp_path).status == "already-v2"
+    assert pp.migrate_active_set(tmp_path).status == "already-v3"
     assert path.read_bytes() == after_first, "重跑必须字节不变（幂等）"
     assert backup.read_bytes() == backup_bytes, "备份不得被重跑覆盖"
 
@@ -425,10 +442,10 @@ def test_migrate_active_set_never_touches_broken_or_missing_file(tmp_path):
     assert list(tmp_path.glob(f"{pp.ACTIVE_SET_FILENAME}.*.bak")) == []
     assert list(tmp_path.glob(f"{pp.ACTIVE_SET_FILENAME}.corrupt-*")) == []
 
-    _dump(path, {"version": 3, "slots": [0]})
+    _dump(path, {"version": 4, "slots": [0]})
     result = pp.migrate_active_set(tmp_path)
     assert result.status == "unsupported-version"
-    assert json.loads(path.read_text(encoding="utf-8")) == {"version": 3, "slots": [0]}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"version": 4, "slots": [0]}
 
 
 # ---------------------------------------------------------------- slot0 档案迁移
@@ -1109,7 +1126,7 @@ def test_generation_is_monotonic_persistent_and_per_slot(tmp_path):
     assert pp.slot_generation(tmp_path, 5) == 2, "别的槽的代次不得被覆盖"
     assert pp.generation_status(tmp_path) == "ok"
     assert json.loads((tmp_path / pp.GENERATION_FILENAME).read_text(
-        encoding="utf-8")) == {"version": 1, "generations": {"5": 2, "1": 1}}
+        encoding="utf-8")) == {"version": 1, "generations": {"1": 1, "5": 2}}
     assert list(tmp_path.glob("*.tmp")) == []
 
 
@@ -1357,3 +1374,257 @@ def test_single_key_default_does_not_build_the_whole_table(tmp_path, monkeypatch
                              status="missing", data={})
     assert profile.value("character") == config_defaults["character"]
     assert profile.value("pet_opacity", 33) == 33
+
+
+# ---------------------------------------------------------------- Wave B1：主/子槽
+def test_active_set_v2_is_read_losslessly_without_rewrite(tmp_path):
+    path = pp.active_set_path(tmp_path)
+    raw = '{\n  "version": 2,\n  "slots": [0, 2, "0-0"]\n}\n'
+    _write(path, raw)
+
+    state = pp.load_active_set(tmp_path)
+    assert state.status == "ok"
+    assert state.raw_version == 2
+    assert state.slots == (0, 2)
+    assert state.dropped == ("0-0",)
+    assert path.read_text(encoding="utf-8") == raw, "读取 v2 不得改写文件"
+
+    assert pp.migrate_active_set(tmp_path).status == "already-v2"
+    assert path.read_text(encoding="utf-8") == raw, "迁移入口也不得自动改写合法 v2"
+
+
+def test_active_set_v3_mixes_main_and_child_slots(tmp_path):
+    path = pp.active_set_path(tmp_path)
+    raw = json.dumps({
+        "version": 3,
+        "slots": [0, 1, "0-0", "slot-1-2", "0-0"],
+    }, ensure_ascii=False)
+    _write(path, raw)
+
+    state = pp.load_active_set(tmp_path)
+    assert state.status == "ok"
+    assert state.raw_version == 3
+    assert state.slots == (0, 1, "0-0", "1-2")
+    assert path.read_text(encoding="utf-8") == raw
+
+
+def test_child_slot_profile_persists_and_resets_with_its_own_generation(tmp_path):
+    path = pp.slot_profile_path(tmp_path, "0-1")
+    _dump(path, {
+        "version": 4, "character": "cat", "rx": 0.1, "ry": 0.2,
+        "facing": "right", "scale": 1.5, "user_customized": True,
+    })
+    profile = pp.read_slot_profile(tmp_path, "slot-0-1")
+    assert profile.status == "ok"
+    assert profile.value("scale") == 1.5
+    assert pp.write_profile_settings(
+        tmp_path, "0-1", {"playback_speed": 1.5}).status == "ok"
+
+    begun = pp.begin_slot_generation(tmp_path, "0-1")
+    assert begun.status == "ok" and begun.generation == 1
+    snapshot = pp.read_slot_snapshot(tmp_path, "slot-0-1")
+    assert snapshot.status == "ok" and snapshot.generation == 1
+    assert snapshot.slot == "0-1"
+    assert pp.write_profile_geometry(
+        tmp_path, "0-1", {"rx": 0.4}, generation=1).status == "ok"
+    assert pp.write_profile_geometry(
+        tmp_path, "0-1", {"rx": 0.5}, generation=0).status == "stale-generation"
+
+    reset = pp.reset_slot_profile(tmp_path, "slot-0-1", generation=1)
+    assert reset.status == "ok" and reset.generation == 2
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["rx"] == 0.4 and data["ry"] == 0.2
+    assert data["user_customized"] is True
+    assert "character" not in data and "scale" not in data
+    assert "playback_speed" not in data
+    assert pp.slot_generation(tmp_path, "0-1") == 2
+    assert json.loads((tmp_path / pp.GENERATION_FILENAME).read_text(
+        encoding="utf-8"))["generations"] == {"0-1": 2}
+
+
+def test_generation_sidecar_accepts_child_keys_and_pending_tokens(tmp_path):
+    _dump(pp.slot_profile_path(tmp_path, "0-1"), {"version": 4, "scale": 1.2})
+    _dump(tmp_path / pp.GENERATION_FILENAME, {
+        "version": 1,
+        "generations": {"0": 2, "0-1": 1, "128-128": 3},
+        "pending_resets": [0, "0-1"],
+    })
+    assert pp.generation_status(tmp_path) == "ok"
+    assert pp.slot_generation(tmp_path, 0) == 2
+    assert pp.slot_generation(tmp_path, "slot-0-1") == 1
+    assert pp.slot_generation(tmp_path, "128-128") == 3
+    assert pp.begin_slot_generation(tmp_path, "0-1").status == "reset-pending"
+    assert pp.begin_slot_generation(tmp_path, 0).status == "reset-pending"
+    assert pp.write_profile_geometry(
+        tmp_path, "0-1", {"rx": 0.2}).status == "reset-pending"
+    assert pp.write_profile_settings(
+        tmp_path, "0-1", {"scale": 1.3}).status == "reset-pending"
+
+
+@pytest.mark.parametrize("text", [
+    '{"version": 1, "generations": {"0-0-0": 1}}',
+    '{"version": 1, "generations": {"0-00": 1}}',
+    '{"version": 1, "generations": {"129-0": 1}}',
+    '{"version": 1, "generations": {"0-129": 1}}',
+    '{"version": 1, "generations": {}, "pending_resets": ["0-0-0"]}',
+    '{"version": 1, "generations": {}, "pending_resets": [true]}',
+])
+def test_generation_sidecar_rejects_bad_child_keys_and_pending(tmp_path, text):
+    path = tmp_path / pp.GENERATION_FILENAME
+    _write(path, text)
+    assert pp.generation_status(tmp_path) == "corrupt"
+    with pytest.raises(pp.ProfileStateError):
+        pp.slot_generation(tmp_path, "0-0")
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_scan_slot_profiles_finds_main_and_child_files_only(tmp_path):
+    for name in (
+        "config-slot-0.json", "config-slot-2.json",
+        "config-slot-0-0.json", "config-slot-2-10.json",
+        "config-slot-x.json", "config-slot-0-0-0.json",
+        "config-slot-129.json", "config-slot-0-129.json",
+        "config.json", "overlay-active-pets.json",
+    ):
+        _dump(tmp_path / name, {})
+    (tmp_path / "config-slot-5.json").mkdir()
+    assert pp.scan_slot_profiles(tmp_path) == {0, 2, "0-0", "2-10"}
+    assert pp.scan_slot_profiles(None) == set()
+    assert pp.scan_slot_profiles(tmp_path / "missing") == set()
+
+
+def test_reconcile_main_slot_profiles_keeps_minimum_and_respects_active(tmp_path):
+    for slot, character in (
+        (0, "dsh1"), (2, "dsh1"), (3, "  dsh1  "), (4, "dsh1"),
+        (1, "cat"), (5, "cat"),
+    ):
+        _dump(pp.slot_profile_path(tmp_path, slot),
+              {"version": 4, "character": character})
+    _dump(pp.slot_profile_path(tmp_path, "0-0"),
+          {"version": 4, "character": "dsh1"})
+    _dump(pp.slot_profile_path(tmp_path, "0-1"),
+          {"version": 4, "character": "dsh1"})
+    _dump(tmp_path / pp.GENERATION_FILENAME, {
+        "version": 1,
+        "generations": {
+            "0": 1, "1": 2, "2": 1, "3": 1, "4": 1, "5": 2, "0-0": 1,
+        },
+        "pending_resets": [2, "0-0", 5],
+    })
+
+    deleted = pp.reconcile_main_slot_profiles(
+        tmp_path, active_slots=[5, "0-1"])
+    assert deleted == [2, 3, 4]
+    assert pp.scan_slot_profiles(tmp_path) == {
+        0, 1, 5, "0-0", "0-1"}
+    assert pp.slot_profile_exists(tmp_path, 2) is False
+    assert pp.slot_profile_exists(tmp_path, 3) is False
+    assert pp.slot_profile_exists(tmp_path, 4) is False
+    assert pp.slot_profile_exists(tmp_path, 5) is True, "活跃重复档暂留"
+    assert pp.slot_profile_exists(tmp_path, "0-0") is True, "子槽绝不参与主槽去重"
+    assert pp.slot_profile_exists(tmp_path, "0-1") is True
+
+    sidecar = json.loads((tmp_path / pp.GENERATION_FILENAME).read_text(
+        encoding="utf-8"))
+    assert sidecar == {
+        "version": 1,
+        "generations": {"0": 1, "0-0": 1, "1": 2, "5": 2},
+        "pending_resets": ["0-0", "5"],
+    }
+    assert pp.reconcile_main_slot_profiles(
+        tmp_path, active_slots=[5, "0-1"]) == []
+
+
+def test_allocate_main_slot_keeps_one_main_slot_per_character(tmp_path):
+    _dump(pp.slot_profile_path(tmp_path, 0),
+          {"version": 4, "character": "cat"})
+    _dump(pp.slot_profile_path(tmp_path, 1),
+          {"version": 4, "character": "dog"})
+    _dump(pp.slot_profile_path(tmp_path, 3),
+          {"version": 4, "character": "cat"})
+    _dump(pp.slot_profile_path(tmp_path, "0-0"),
+          {"version": 4, "character": "cat"})
+
+    assert pp.allocate_main_slot_for_character(
+        tmp_path, "cat", active_slots=[0, "0-1"]) == 0
+    assert pp.allocate_slot_for_character(
+        tmp_path, "cat", active_slots=[0, "0-1"]) == 0
+    assert not pp.slot_profile_exists(tmp_path, 2)
+    assert pp.slot_profile_exists(tmp_path, 3), "分配不隐式删除旧档"
+
+
+def test_allocate_main_slot_resurrects_else_finds_smallest_free(tmp_path):
+    _dump(pp.slot_profile_path(tmp_path, 0),
+          {"version": 4, "character": "cat"})
+    _write(pp.slot_profile_path(tmp_path, 1), "{ broken")
+    _dump(pp.slot_profile_path(tmp_path, 2),
+          {"version": 4, "character": "fish"})
+    _dump(pp.slot_profile_path(tmp_path, 4),
+          {"version": 4, "character": "bird"})
+    _dump(pp.slot_profile_path(tmp_path, "3-0"),
+          {"version": 4, "character": "cat"})
+
+    assert pp.allocate_main_slot_for_character(
+        tmp_path, "bird", active_slots=[0]) == 4, "非活跃同角色旧档优先复活"
+    assert pp.allocate_main_slot_for_character(
+        tmp_path, "new", active_slots=[0, 2, "3-0"]) == 3, "忽略子槽活跃"
+    with pytest.raises(pp.CapacityFullError):
+        pp.allocate_main_slot_for_character(
+            tmp_path, "new", active_slots=[0, 2, 3], max_slot=3)
+
+
+def test_allocate_child_slot_clamps_parent_and_skips_active_or_on_disk(tmp_path):
+    _dump(pp.slot_profile_path(tmp_path, "0-1"), {"version": 4})
+    _dump(pp.slot_profile_path(tmp_path, "1-0"), {"version": 4})
+    assert pp.allocate_child_slot(
+        tmp_path, 0, active_slots=[0, "0-0"]) == "0-2"
+    assert pp.allocate_child_slot(
+        tmp_path, "0-0",
+        active_slots=[0, "0-0", "0-1", "0-2"]) == "0-3"
+    assert pp.allocate_child_slot(tmp_path, "slot-1-5") == "1-1"
+    with pytest.raises(pp.CapacityFullError):
+        pp.allocate_child_slot(
+            tmp_path, 0, active_slots=["0-0"], max_child=0)
+    with pytest.raises(ValueError):
+        pp.allocate_child_slot(tmp_path, "0-0-0")
+
+
+def test_delete_slot_profile_removes_tmp_and_sidecar_entries(tmp_path):
+    _dump(pp.slot_profile_path(tmp_path, 0), {"version": 4})
+    _dump(pp.slot_profile_path(tmp_path, "0-0"), {"version": 4})
+    _dump(pp.slot_profile_path(tmp_path, "0-1"), {"version": 4})
+    residual = tmp_path / "config-slot-0-0.json.1234.abcd.tmp"
+    _write(residual, "partial")
+    _dump(tmp_path / pp.GENERATION_FILENAME, {
+        "version": 1,
+        "generations": {"0": 2, "0-0": 1, "0-1": 1},
+        "pending_resets": ["0-0", "0-1"],
+    })
+
+    assert pp.delete_slot_profile(tmp_path, "slot-0-0") is True
+    assert not pp.slot_profile_exists(tmp_path, "0-0")
+    assert not residual.exists()
+    assert pp.slot_profile_exists(tmp_path, 0)
+    assert pp.slot_profile_exists(tmp_path, "0-1")
+    sidecar = json.loads((tmp_path / pp.GENERATION_FILENAME).read_text(
+        encoding="utf-8"))
+    assert sidecar == {
+        "version": 1,
+        "generations": {"0": 2, "0-1": 1},
+        "pending_resets": ["0-1"],
+    }
+    before = (tmp_path / pp.GENERATION_FILENAME).read_bytes()
+    assert pp.delete_slot_profile(tmp_path, "0-0") is True
+    assert (tmp_path / pp.GENERATION_FILENAME).read_bytes() == before
+    with pytest.raises(pp.SlotRangeError):
+        pp.delete_slot_profile(tmp_path, "0-0-0")
+
+
+def test_child_slots_of_filters_parent_and_sorts_numerically():
+    slots = [
+        0, "0-10", "1-0", "0-2", "slot-0-1", "0-0", "0-2",
+        "0-0-0", "bad", None,
+    ]
+    assert pp.child_slots_of("0-9", slots) == [
+        "0-0", "0-1", "0-2", "0-10"]
+    assert pp.child_slots_of(1, slots) == ["1-0"]
