@@ -48,9 +48,9 @@ def _make_clip(base: Path, name: str, category: str = "idle") -> dict:
 
 
 def _build_zip(tmp_path: Path, clips: list[dict]) -> Path:
-    zpath = tmp_path / "shenshen-2.0.0-base-32x24.core.zip"
+    zpath = tmp_path / "dsh1-2.0.0-base-32x24.core.zip"
     doc = {
-        "schema": cp.SCHEMA, "id": "shenshen", "name": "深深",
+        "schema": cp.SCHEMA, "id": "dsh1", "name": "大肥鱼",
         # 画布必须声明**真实帧尺寸**（安装校验会解码比对——拿 32×24 冒充
         # 640×360 是终审点名不许再犯的口径）
         "canvas": [32, 24], "fps": 24.0,
@@ -121,12 +121,12 @@ def test_end_to_end_download_install_and_library_loads(served, tmp_path):
     archive = pd.download_part(part, dl_dir)
     assert archive.read_bytes() == data
 
-    char_dir = tmp_path / "characters" / "shenshen"
+    char_dir = tmp_path / "characters" / "dsh1"
     info = pd.install_part(archive, char_dir)
     assert info["clips"] == 5
 
     # 库必须能把无源包认成「可播放」（B1 的端到端版）
-    lib = MovieLibrary(character_id="shenshen", asset_dir=char_dir / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=char_dir / "videos",
                        prewarm_enabled=False)
     try:
         assert set(lib.names()) == {"待机", "点击", "走路", "转身", "拖拽"}
@@ -140,10 +140,10 @@ def test_end_to_end_download_install_and_library_loads(served, tmp_path):
 def test_installed_pack_passes_admission_gate(served, tmp_path):
     """装好的包要真的过采纳闸门（帧数/档位/连续帧/内容摘要全对）。"""
     zpath, _url = served
-    char_dir = tmp_path / "characters" / "shenshen"
+    char_dir = tmp_path / "characters" / "dsh1"
     pd.install_part(zpath, char_dir)
     idx = cp.load_index(char_dir)
-    assert idx is not None and idx.id == "shenshen"
+    assert idx is not None and idx.id == "dsh1"
     entry = idx.by_name()["待机"]
     clip_dir = char_dir / entry.dir
     names = sorted(p.name for p in clip_dir.glob("f_*.webp"))
@@ -166,19 +166,19 @@ def test_installed_pack_is_discovered_by_product_chain(served, tmp_path, monkeyp
     root = tmp_path / "characters"
     monkeypatch.setattr(catalog, "external_character_dirs", lambda: [root])
 
-    char_dir = root / "shenshen" / "2.0.0-base-32x24"
+    char_dir = root / "dsh1" / "2.0.0-base-32x24"
     pd.install_part(zpath, char_dir)
 
     # 1) 装完**不自动激活**（新语义）：没有活动指针时解析链不认任何包
-    assert catalog.resolve_character_video_dir("shenshen") != char_dir,         "装了什么不等于用哪个：没有 active.json 时不许自动激活"
+    assert catalog.resolve_character_video_dir("dsh1") != char_dir,         "装了什么不等于用哪个：没有 active.json 时不许自动激活"
 
     # 2) 显式"使用这套"之后才生效
     from pet import character_pack as cp
     assert cp.set_active(char_dir) is True
-    assert catalog.resolve_character_video_dir("shenshen") == char_dir
+    assert catalog.resolve_character_video_dir("dsh1") == char_dir
 
     # 3) 不传 asset_dir 的库要能起来并用上包里的动画
-    lib = MovieLibrary(character_id="shenshen", prewarm_enabled=False)
+    lib = MovieLibrary(character_id="dsh1", prewarm_enabled=False)
     try:
         assert lib._asset_dir == char_dir
         assert set(lib.names()) == {"待机", "点击", "走路", "转身", "拖拽"}

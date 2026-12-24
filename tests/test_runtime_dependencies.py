@@ -100,6 +100,30 @@ def _distributions_for(module: str) -> list[str]:
     return hits
 
 
+def _declared_via_metapackage(
+    module: str, dists: list[str], declared: set[str]
+) -> bool:
+    """元包兜底（如 PySide6 >= 6.12）：元包不含顶层文件，由其直接子包提供。
+
+    仅当 requirements.txt 显式声明了与顶层模块同名的发行包，且该已安装元包的
+    非 extra 直接依赖包含提供该模块的发行包时放行，不放宽普通传递依赖。
+    """
+    if _canonical(module) not in declared:
+        return False
+    try:
+        meta = md.distribution(module)
+    except md.PackageNotFoundError:
+        return False
+    dist_keys = {_canonical(dist) for dist in dists}
+    for req in meta.requires or ():
+        if ";" in req and "extra ==" in req.split(";", 1)[1]:
+            continue
+        req_name = re.split(r"[<>=!;\[\s]", req.strip(), maxsplit=1)[0]
+        if req_name and _canonical(req_name) in dist_keys:
+            return True
+    return False
+
+
 def test_pet_third_party_imports_are_declared():
     """pet/ 里 import 的第三方包，必须能在 requirements.txt 里找到（或列入白名单）。"""
     declared = _declared_requirement_names()
@@ -114,7 +138,9 @@ def test_pet_third_party_imports_are_declared():
         dists = _distributions_for(module)
         if not dists:
             continue  # 解析不出归属（例如仓库内相对路径注入的模块）
-        if not any(_canonical(dist) in declared for dist in dists):
+        if not any(_canonical(dist) in declared for dist in dists) and not _declared_via_metapackage(
+            module, dists, declared
+        ):
             undeclared.append(
                 f"{module} (发行包: {', '.join(sorted(dists))}) <- {', '.join(sorted(users))}"
             )

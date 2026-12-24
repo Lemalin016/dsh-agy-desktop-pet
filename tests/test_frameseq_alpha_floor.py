@@ -35,9 +35,9 @@ from pet.webm_clip import set_session_ending
 ROOT = Path(__file__).resolve().parents[1]
 # 每个动作一帧的真实素材（源 webm 入库；帧序列产物刻意不入库）
 REAL_CLIPS = {
-    "idle": ROOT / "assets" / "characters" / "shenshen" / "videos" / "idle" / "待机呼吸休闲.webm",
-    "drag": ROOT / "assets" / "characters" / "shenshen" / "videos" / "drag" / "被鼠标拖拽悬空反馈.webm",
-    "move": ROOT / "assets" / "characters" / "shenshen" / "videos" / "move" / "左转奔跑.webm",
+    "idle": ROOT / "assets" / "characters" / "dsh1" / "videos" / "idle" / "待机呼吸休闲.webm",
+    "drag": ROOT / "assets" / "characters" / "dsh1" / "videos" / "drag" / "被鼠标拖拽悬空反馈.webm",
+    "move": ROOT / "assets" / "characters" / "dsh1" / "videos" / "move" / "左转奔跑.webm",
 }
 
 

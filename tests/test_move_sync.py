@@ -226,28 +226,86 @@ def test_move_curves_missing_file_returns_empty(tmp_path):
     assert _lib_on_dir(tmp_path)._load_move_curves() == {}
 
 
-def test_shenshen_move_curves_cover_move_clips():
-    """shenshen 角色包：每个移动动画都必须带逐帧位移曲线（动帧才动）。"""
+_MOVE_SIDECAR = {
+    '_comment': '备注字段必须被忽略',
+    '左转奔跑': {'stride': 220, 'curve': [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]},
+    '漂浮踏步': {'stride': 180, 'curve': [0.0, 0.0, 0.4, 0.6, 1.0, 1.0]},
+    '螃蟹走路': {'stride': 160, 'curve': [0.0, 0.25, 0.5, 0.75, 0.9, 1.0]},
+}
+
+
+def _declared_move_clips(pack_dir):
+    index = json.loads((pack_dir / 'character.json').read_text(encoding='utf-8'))
+    return [c['name'] for c in index['clips'] if c.get('category') == 'move']
+
+
+def test_dsh1_move_curves_cover_move_clips(tmp_path):
+    """dsh1 合成帧序列包：每个 move clip 都有逐帧位移曲线并对齐真实帧数。"""
+    from pet.frameseq_clip import FrameSeqClip
     from pet.library import MovieLibrary
+    from tests._media_fixtures import build_frameseq_character_pack
 
-    lib = MovieLibrary(character_id='shenshen')
-    for name in catalog.MOVES:
-        lib.movie(name).warm_meta()  # 显式预热（生产由后台预热链完成；
-        # GUI 隐式探测已禁止——见 tests/test_meta_no_gui_probe.py）
-    for name in catalog.MOVES:
-        curve = lib.move_curves.get(name)
-        assert curve, f'{name} 缺位移曲线'
-        assert curve[0] == 0.0 and curve[-1] == 1.0
-        assert len(curve) == lib.frames(name), '曲线必须逐帧对齐素材'
+    QApplication.instance() or QApplication([])
+    pack_dir = build_frameseq_character_pack(
+        tmp_path, frames=6, move_strides=_MOVE_SIDECAR
+    )
+    move_names = _declared_move_clips(pack_dir)
+    assert set(move_names) == set(catalog.MOVES)
+    lib = MovieLibrary(
+        character_id='dsh1', asset_dir=pack_dir, prewarm_enabled=False
+    )
+    try:
+        for name in move_names:
+            assert isinstance(lib.movie(name), FrameSeqClip)
+            curve = lib.move_curves.get(name)
+            assert curve, f'{name} 缺位移曲线'
+            assert curve[0] == 0.0 and curve[-1] == 1.0
+            assert all(b >= a for a, b in zip(curve, curve[1:]))
+            assert len(curve) == lib.frames(name) == 6, '曲线必须逐帧对齐素材'
+    finally:
+        lib.shutdown()
 
 
-def test_shenshen_move_strides_sidecar_covers_move_clips():
+def test_dsh1_move_strides_sidecar_covers_move_clips(tmp_path):
     from pet.library import MovieLibrary
+    from tests._media_fixtures import build_frameseq_character_pack
 
-    lib = MovieLibrary(character_id='shenshen')
-    for name in catalog.MOVES:
-        assert lib.move_strides.get(name, 0) > 0, f'{name} 缺步幅数据'
-    assert '_comment' not in lib.move_strides
+    QApplication.instance() or QApplication([])
+    pack_dir = build_frameseq_character_pack(
+        tmp_path, frames=6, move_strides=_MOVE_SIDECAR
+    )
+    move_names = _declared_move_clips(pack_dir)
+    assert set(move_names) == set(catalog.MOVES)
+    lib = MovieLibrary(
+        character_id='dsh1', asset_dir=pack_dir, prewarm_enabled=False
+    )
+    try:
+        for name in move_names:
+            assert lib.move_strides.get(name, 0) > 0, f'{name} 缺步幅数据'
+            assert name in lib.move_curves
+        assert '_comment' not in lib.move_strides
+    finally:
+        lib.shutdown()
+
+
+def test_dsh1_pack_without_move_strides_sidecar_falls_back(tmp_path):
+    """缺 move_strides.json 时建库不崩，步幅/曲线为空且 move clip 仍可播。"""
+    from pet.library import MovieLibrary
+    from tests._media_fixtures import build_frameseq_character_pack
+
+    QApplication.instance() or QApplication([])
+    pack_dir = build_frameseq_character_pack(tmp_path / 'no_sidecar', frames=6)
+    lib = MovieLibrary(
+        character_id='dsh1', asset_dir=pack_dir, prewarm_enabled=False
+    )
+    try:
+        assert lib.move_strides == {}
+        assert lib.move_curves == {}
+        assert set(catalog.MOVES) <= set(lib.names())
+        for name in catalog.MOVES:
+            assert lib.frames(name) == 6
+    finally:
+        lib.shutdown()
 
 
 # ============================================================================

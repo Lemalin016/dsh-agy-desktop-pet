@@ -138,7 +138,7 @@ def _resolve_self_talk_image_dir(raw: str) -> str:
 
 
 # 直播捕获兼容模式下窗口标题（普通顶层窗口需要可见标题，供直播姬/OBS 选择）
-STREAM_CAPTURE_TITLE = 'dsh-pet 桌宠'
+STREAM_CAPTURE_TITLE = 'DSH-AGY 桌宠'
 
 IDLE = "IDLE"
 DRAGGING = "DRAGGING"
@@ -465,7 +465,10 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self._last_look_ts = 0.0
         self.look_done.connect(self._on_look_done)
         self._self_talk_enabled = bool(config.get('self_talk_enabled', False))
-        self._self_talk_texts = self._read_self_talk_texts(config.get('self_talk_texts'))
+        self._self_talk_texts = self._read_self_talk_texts(
+            config.get('self_talk_texts'),
+            character_id=getattr(self, 'character_id', None),
+        )
         self._self_talk_duration_seconds = max(
             1.0,
             min(300.0, float(config.get(
@@ -3940,7 +3943,10 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             bubble.set_style(
                 str(self.cfg.get('self_talk_bubble_style', DEFAULT_SELF_TALK_BUBBLE_STYLE))
             )
-        self._self_talk_texts = self._read_self_talk_texts(self.cfg.get('self_talk_texts'))
+        self._self_talk_texts = self._read_self_talk_texts(
+            self.cfg.get('self_talk_texts'),
+            character_id=getattr(self, 'character_id', None),
+        )
         self._self_talk_duration_seconds = max(
             1.0,
             min(300.0, float(self.cfg.get(

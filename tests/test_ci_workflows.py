@@ -564,11 +564,13 @@ class TestWindowsInstaller:
         webm_args = _block(text, "$webm = @(")
         # 与 docs/ONEDIR_PACKAGING.md 记载的 webm 唯一标识一致：两个安装包
         # 共用 AppId 会互装覆盖对方卸载登记
-        assert "{{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}" in webm_args
+        assert "{{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17}" in webm_args
+        assert "ED2590E4-A968-4E8D-B7C4-75DFE012D0E9" not in webm_args
         assert "{{3424d6cc-af3c-4383-8797-ab520b923aa6}" not in webm_args
         # 文档是这条唯一标识的出处，两边必须一致（改一处即红）
         doc = (ROOT / "docs" / "ONEDIR_PACKAGING.md").read_text(encoding="utf-8")
-        assert "ED2590E4-A968-4E8D-B7C4-75DFE012D0E9" in doc
+        assert "{{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17}}" in doc
+        assert "ED2590E4-A968-4E8D-B7C4-75DFE012D0E9" not in doc
 
     def test_chat_installer_gets_version_from_single_source(self):
         text = _text(BUILDS["windows"])

@@ -184,8 +184,10 @@ def test_menu_has_spawn_entries(tmp_path):
     try:
         menu = build_sprite_full_menu(shell)
         labels = _recursive_labels(menu)
-        assert "生小肥鱼" in labels
-        assert "退出子肥鱼" in labels
+        assert "再来一只dsh1" in labels
+        assert "退出其他dsh1" in labels
+        assert "生小肥鱼" not in labels
+        assert "退出子肥鱼" not in labels
     finally:
         shell._delete_runtime_marker()
 
@@ -537,4 +539,3 @@ def test_revived_pets_resume_playback_pace_when_shell_starts(tmp_path):
         shell.stop()
         shell.overlay.close()
         shell._delete_runtime_marker()
-

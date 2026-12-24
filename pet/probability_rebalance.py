@@ -46,7 +46,7 @@ def _coerce_finite(value: Any) -> Optional[float]:
         return 1.0 if value else 0.0
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(number):
         return None

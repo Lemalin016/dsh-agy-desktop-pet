@@ -1,4 +1,4 @@
-# dsh-pet-indesktop
+# dsh-agy-desktop-pet
 
 > **本仓库说明（自维护分支）**
 >
@@ -12,12 +12,12 @@
 > - **零 Token 双宠桌面互动**：本地静态台词驱动双宠碰撞互怼与跨 Agent 状态联动气泡，不调用模型、不消耗 Token。
 
 <p align="center">
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop/releases"><img alt="版本" src="https://img.shields.io/github/v/release/MerZlin/dsh-pet-indesktop?label=%E7%89%88%E6%9C%AC&color=blue"></a>
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop/releases"><img alt="总下载" src="https://img.shields.io/github/downloads/MerZlin/dsh-pet-indesktop/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD&color=brightgreen"></a>
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop"><img alt="Stars" src="https://img.shields.io/github/stars/MerZlin/dsh-pet-indesktop?style=social"></a>
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/MerZlin/dsh-pet-indesktop?color=orange"></a>
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop"><img alt="Repo size" src="https://img.shields.io/github/repo-size/MerZlin/dsh-pet-indesktop"></a>
-  <a href="https://github.com/MerZlin/dsh-pet-indesktop/issues"><img alt="Issues" src="https://img.shields.io/github/issues/MerZlin/dsh-pet-indesktop"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet/releases"><img alt="版本" src="https://img.shields.io/github/v/release/Lemalin016/dsh-agy-desktop-pet?label=%E7%89%88%E6%9C%AC&color=blue"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet/releases"><img alt="总下载" src="https://img.shields.io/github/downloads/Lemalin016/dsh-agy-desktop-pet/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD&color=brightgreen"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet"><img alt="Stars" src="https://img.shields.io/github/stars/Lemalin016/dsh-agy-desktop-pet?style=social"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/Lemalin016/dsh-agy-desktop-pet?color=orange"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet"><img alt="Repo size" src="https://img.shields.io/github/repo-size/Lemalin016/dsh-agy-desktop-pet"></a>
+  <a href="https://github.com/Lemalin016/dsh-agy-desktop-pet/issues"><img alt="Issues" src="https://img.shields.io/github/issues/Lemalin016/dsh-agy-desktop-pet"></a>
   <img alt="平台" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20macOS%20%7C%20Linux-8A2BE2">
   <img alt="动画素材" src="https://img.shields.io/badge/%E5%8A%A8%E7%94%BB-dynamic%20animations-ff69b4">
 </p>
@@ -26,7 +26,7 @@
 
 > **发布状态**
 >
-> - **最近正式发布：v4.3.4（2026-10-19）**。Release 永久地址：[`releases/tag/v4.3.4`](https://github.com/MerZlin/dsh-pet-indesktop/releases/tag/v4.3.4)，产物清单与校验值以该页面为准；说明文档见 [`docs/RELEASE-v4.3.4.md`](docs/RELEASE-v4.3.4.md)。
+> - **最近正式发布：v4.3.4（2026-10-19）**。Release 永久地址：[`releases/tag/v4.3.4`](https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/tag/v4.3.4)，产物清单与校验值以该页面为准；说明文档见 [`docs/RELEASE-v4.3.4.md`](docs/RELEASE-v4.3.4.md)。
 > - **v4.3.4 换回了「每块屏一张合成窗」**：条件是多块屏**且任一块屏的缩放不是 100%**（并且开着「允许桌宠跨屏」）。原因是 v4.3.3 那张铺满整个虚拟桌面的合成窗只能有一个 DPR：混合缩放下 Windows 按「窗口大部分落在哪块屏」定倍率，必有一侧被按错倍率画到可见区外（#307）；两块屏缩放相同但不是 100% 时，Qt 又对**负原点屏**报「原生原点 + 逻辑宽高」的混合坐标，单窗把这份错位当真，屏与屏之间凭空多出空洞（#310）。每张窗只落在自己那块屏上，这两个坐标问题都不再参与运算。**多块屏缩放全是 100% 时仍是单窗**，行为与 v4.3.3 一致。
 > - **v4.3.4 同时修的同类缺陷**（按模式收口，不是单点补丁）：点击台词不朗读（三个读配置的地方都读了主配置，每宠键取不到）、换音色/语速后旧句子永不重合成（缓存键不是实际合成输入的指纹）、待办与报时提醒「气泡没送出却已盖戳」（之后不再补）、帧率采集攒满自己的 ETW 会话（`error 1450`）、跨屏拖过去的位置不落盘（v4.3.3 回归）、每日待办跨午夜漏提醒、副屏右键菜单写主窗控制器等。**新增**：三个动作的**全局快捷键**（设置 → 互动 → 快捷键，默认不绑）与设置页 **Ctrl+F** 直接搜。
 > - **跨屏能力已在真双屏上验证**：本机主屏 2560×1440@170Hz + 左侧副屏 1920×1080@60Hz（负坐标）实测跨屏拖拽、边缘探头、设置说明均正常；**混合缩放本机验到 125%**（副屏改 125% 时窗口数翻转、坐标探针对得上），**100% + 150% 这类组合仍未实机验证**——本版按每屏一窗处理，但那条路上的另一个未结案项见下一条。
@@ -55,12 +55,12 @@
 
 ## 下载与版本选择
 
-正式发布时请以 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面实际上传的文件为准。当前推荐下载的 Windows 产物如下：
+正式发布时请以 [Releases](https://github.com/Lemalin016/dsh-agy-desktop-pet/releases) 页面实际上传的文件为准。当前推荐下载的 Windows 产物如下：
 
 | 版本 | 安装包（setup.exe） | 绿色版（zip） | 适合场景 |
 |---|---|---|---|
-| Chat WebM | `dsh-pet-standalone-webm-chat-setup.exe` | `dsh-pet-standalone-webm-chat-portable.zip` | WebM 高清播放 + AI 对话，功能完整 |
-| 无 Chat WebM | `dsh-pet-standalone-webm-setup.exe` | `dsh-pet-standalone-webm-portable.zip` | 只想要桌宠本体，不接入 AI |
+| Chat WebM | `dsh-agy-desktop-pet-webm-chat-setup.exe` | `dsh-agy-desktop-pet-webm-chat-portable.zip` | WebM 高清播放 + AI 对话，功能完整 |
+| 无 Chat WebM | `dsh-agy-desktop-pet-webm-setup.exe` | `dsh-agy-desktop-pet-webm-portable.zip` | 只想要桌宠本体，不接入 AI |
 
 选择建议：
 
@@ -70,9 +70,9 @@
 
 > 两个版本使用同一套高清 WebM 素材（106 段动画），只是入口不同：Chat 版会加载聊天子系统，无 Chat 版完全不携带 AI 对话依赖。
 >
-> **macOS（Apple Silicon）**：产物为 `dsh-pet-standalone-<webm-chat|webm>-macos-arm64.zip`（onedir .app），随 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 一同发布，从该页面下载即可；首次打开步骤见下文「macOS（Apple Silicon）」。
+> **macOS（Apple Silicon）**：产物为 `dsh-agy-desktop-pet-<webm-chat|webm>-macos-arm64.zip`（onedir .app），随 [Releases](https://github.com/Lemalin016/dsh-agy-desktop-pet/releases) 一同发布，从该页面下载即可；首次打开步骤见下文「macOS（Apple Silicon）」。
 >
-> **Linux（x86_64）**：产物为 `dsh-pet-standalone-*-linux-x86_64.zip`（onedir 目录，解压即用），同样随 Releases 发布，见下文「Linux（x86_64）」。
+> **Linux（x86_64）**：产物为 `dsh-agy-desktop-pet-*-linux-x86_64.zip`（onedir 目录，解压即用），同样随 Releases 发布，见下文「Linux（x86_64）」。
 >
 > **GIF 变体**（旧版那个约 800 MB 的超大单文件，运行时会在 C 盘临时目录解压并可能残留缓存）自 v4.0.0 起不再默认发布；确有需要可按 [`docs/ONEDIR_PACKAGING.md`](docs/ONEDIR_PACKAGING.md) 的说明自行构建。
 
@@ -84,14 +84,14 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### Windows：安装包（setup.exe）
 
-1. **下载**：选择 `dsh-pet-standalone-webm-chat-setup.exe`（或无 Chat 版）放到任意位置。
+1. **下载**：选择 `dsh-agy-desktop-pet-webm-chat-setup.exe`（或无 Chat 版）放到任意位置。
 2. **双击运行**：如果出现 Windows SmartScreen 提示，点「更多信息 → 仍要运行」（软件尚未购买代码签名证书）。
 3. **选择语言**：向导默认简体中文，也可切换 English，点「下一步」。
 4. **选择安装目录**：
-   - 默认目录为 `%LOCALAPPDATA%\Programs\dsh-pet-standalone-webm-chat`（当前用户目录，**不需要管理员权限**）；
+   - 默认目录为 `%LOCALAPPDATA%\Programs\dsh-agy-desktop-pet-webm-chat`（当前用户目录，**不需要管理员权限**）；
    - 想装到其他盘符（如 `D:\`、`E:\`），点「浏览」自己选一个目录即可。
 5. **附加任务**：可勾选「创建桌面快捷方式」（默认不勾选）。
-6. **完成**：勾选「运行 dsh-pet-standalone-webm-chat」会立即启动桌宠。
+6. **完成**：勾选「运行 dsh-agy-desktop-pet-webm-chat」会立即启动桌宠。
 7. **首次启动**：桌宠出现在屏幕右下角；系统托盘出现常驻图标（右键托盘可打开菜单）。
 
 **常见问题**
@@ -102,22 +102,22 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### Windows：绿色版（zip 免安装）
 
-1. 下载 `dsh-pet-standalone-webm-chat-portable.zip`。
-2. 解压到任意可写目录（例如 `E:\dsh-pet\`），**保持文件夹内结构完整**。
-3. 双击文件夹里的 `dsh-pet-standalone-webm-chat.exe` 即可运行。
+1. 下载 `dsh-agy-desktop-pet-webm-chat-portable.zip`。
+2. 解压到任意可写目录（例如 `E:\dsh-agy-desktop-pet\`），**保持文件夹内结构完整**。
+3. 双击文件夹里的 `dsh-agy-desktop-pet-webm-chat.exe` 即可运行。
 4. 删除整个文件夹即完成卸载，不残留任何运行缓存。
 
 > 绿色版与安装版是同一套 onedir 产物，运行行为完全一致；区别只是安装版多了快捷方式与卸载器。
 
 ### macOS（Apple Silicon）
 
-1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-macos-arm64.zip`（或无 Chat 版 `dsh-pet-standalone-webm-macos-arm64.zip`）。若你手上的版本没有附 macOS 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
-2. **解压**：得到 `dsh-pet-standalone-webm-chat.app`，可拖入「应用程序」文件夹。
+1. **获取**：到 [Releases](https://github.com/Lemalin016/dsh-agy-desktop-pet/releases) 页面，在对应版本的 Assets 里下载 `dsh-agy-desktop-pet-webm-chat-macos-arm64.zip`（或无 Chat 版 `dsh-agy-desktop-pet-webm-macos-arm64.zip`）。若你手上的版本没有附 macOS 产物，请到 [Issues](https://github.com/Lemalin016/dsh-agy-desktop-pet/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
+2. **解压**：得到 `dsh-agy-desktop-pet-webm-chat.app`，可拖入「应用程序」文件夹。
 3. **首次打开**：应用未签名（ad-hoc codesign），Gatekeeper 会拦截——**右键 .app → 打开**，或终端执行：
    ```bash
-   xattr -dr com.apple.quarantine dsh-pet-standalone-webm-chat.app
+   xattr -dr com.apple.quarantine dsh-agy-desktop-pet-webm-chat.app
    ```
-4. **数据目录**：`~/Library/Application Support/dsh-pet-standalone-<变体>/`（各变体相互独立，与 Windows 行为一致）。
+4. **数据目录**：`~/Library/Application Support/dsh-agy-desktop-pet-<变体>/`（各变体相互独立，与 Windows 行为一致）。
 5. **开机自启**：托盘/右键菜单勾选「开机自启」（按变体生成独立 LaunchAgent）。
 6. **启动 DeepSeek Harness**：右键菜单的 **DeepSeek Harness** 子菜单与托盘菜单的两个启动项都提供「启动 dsh web 界面 / 启动桌面端界面」（**桌面端当前仅 Windows 支持**，macOS 上点它只会如实提示不支持，不会静默改开网页）。需安装 Node.js（`brew install node`）；启动器会自动探测 Homebrew/nvm 等路径并回退 `npx @deepseek-ai/dsh`。
 7. **关闭 Dock 图标**：在「桌宠设置 → 常规 → 显示 Dock 图标」取消勾选后，Dock 隐藏会彻底生效——隐藏桌宠也不会把 Dock 图标临时唤回；恢复入口是菜单栏托盘图标（显示 / 隐藏、鼠标穿透、桌宠设置）。开启鼠标穿透或关闭 Dock 图标时，桌宠会气泡提示恢复位置。
@@ -126,13 +126,13 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### Linux（x86_64）
 
-1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-linux-x86_64.zip`（或无 Chat 版 `dsh-pet-standalone-webm-linux-x86_64.zip`）。若你手上的版本没有附 Linux 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
-2. **解压**：得到 `dsh-pet-standalone-webm-chat/` 目录，运行其中的同名二进制：
+1. **获取**：到 [Releases](https://github.com/Lemalin016/dsh-agy-desktop-pet/releases) 页面，在对应版本的 Assets 里下载 `dsh-agy-desktop-pet-webm-chat-linux-x86_64.zip`（或无 Chat 版 `dsh-agy-desktop-pet-webm-linux-x86_64.zip`）。若你手上的版本没有附 Linux 产物，请到 [Issues](https://github.com/Lemalin016/dsh-agy-desktop-pet/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
+2. **解压**：得到 `dsh-agy-desktop-pet-webm-chat/` 目录，运行其中的同名二进制：
    ```bash
-   unzip dsh-pet-standalone-webm-chat-linux-x86_64.zip
-   cd dsh-pet-standalone-webm-chat
-   chmod +x dsh-pet-standalone-webm-chat   # 一般无需，zip 已保留可执行权限
-   ./dsh-pet-standalone-webm-chat
+   unzip dsh-agy-desktop-pet-webm-chat-linux-x86_64.zip
+   cd dsh-agy-desktop-pet-webm-chat
+   chmod +x dsh-agy-desktop-pet-webm-chat   # 一般无需，zip 已保留可执行权限
+   ./dsh-agy-desktop-pet-webm-chat
    ```
 3. **首次运行缺库**（PySide6 需要少量系统库，常见发行版需安装）：
    ```bash
@@ -141,8 +141,8 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
                     libfontconfig1 libdbus-1-3 fonts-noto-cjk
    ```
    - `fonts-noto-cjk` 用于中文显示（缺失时气泡/聊天中文会显示为方块）。
-   - 默认按 X11 运行；Wayland 会话下若透明/置顶异常，可试 `QT_QPA_PLATFORM=xcb ./dsh-pet-standalone-webm-chat`。
-4. **数据目录**：`~/.config/dsh-pet-standalone-<变体>/`（各变体相互独立，与 Windows/macOS 行为一致）。
+   - 默认按 X11 运行；Wayland 会话下若透明/置顶异常，可试 `QT_QPA_PLATFORM=xcb ./dsh-agy-desktop-pet-webm-chat`。
+4. **数据目录**：`~/.config/dsh-agy-desktop-pet-<变体>/`（各变体相互独立，与 Windows/macOS 行为一致）。
 5. **开机自启**：托盘/右键菜单勾选「开机自启」（写入 `~/.config/autostart/` 的 .desktop 文件）。
 6. **点击音效**：自动使用系统 `paplay`（PulseAudio）或 `aplay`（ALSA）；两者都没有时静默跳过。
 7. **启动 DeepSeek Harness**：右键菜单的 **DeepSeek Harness** 子菜单与托盘菜单的两个启动项都提供「启动 dsh web 界面 / 启动桌面端界面」（**桌面端当前仅 Windows 支持**，Linux 上点它只会如实提示不支持）。需安装 Node.js；启动器会自动探测 PATH 并回退 `npx @deepseek-ai/dsh`。
@@ -173,7 +173,7 @@ python -m pet        # Windows 也可直接双击 run.bat（实际执行 pythonw
 
 ### 卸载
 
-- **安装版**：`设置 → 应用 → 已安装的应用`（或「控制面板 → 程序和功能」）→ 找到 `dsh-pet-standalone (WebM Chat)` → 卸载。
+- **安装版**：`设置 → 应用 → 已安装的应用`（或「控制面板 → 程序和功能」）→ 找到 `DSH-AGY Desktop Pet (WebM Chat)` → 卸载。
 - 卸载程序会删除安装目录与快捷方式；各变体的数据目录（见下方「数据目录」）中的配置与会话默认保留，如需彻底清除可手动删除对应目录。
 
 ### 数据目录
@@ -182,11 +182,11 @@ python -m pet        # Windows 也可直接双击 run.bat（实际执行 pythonw
 
 | 系统 | 数据目录 |
 |---|---|
-| Windows | `%APPDATA%/dsh-pet-standalone-<变体>/` |
-| macOS | `~/Library/Application Support/dsh-pet-standalone-<变体>/` |
-| Linux | `~/.config/dsh-pet-standalone-<变体>/` |
+| Windows | `%APPDATA%/dsh-agy-desktop-pet-<变体>/` |
+| macOS | `~/Library/Application Support/dsh-agy-desktop-pet-<变体>/` |
+| Linux | `~/.config/dsh-agy-desktop-pet-<变体>/` |
 
-目录名按变体分：Chat 版 `dsh-pet-standalone-webm-chat`、无 Chat 版 `dsh-pet-standalone-webm`、源码运行为 `dsh-pet-standalone`。目录中主要包含：
+目录名按变体分：Chat 版 `dsh-agy-desktop-pet-webm-chat`、无 Chat 版 `dsh-agy-desktop-pet-webm`、源码运行为 `dsh-agy-desktop-pet`。目录中主要包含：
 
 ```text
 config.json                      # 全局设置；v4.3.0 起主宠的每宠键迁到 config-slot-0.json
@@ -454,10 +454,10 @@ python scripts/cleanup_mei_cache.py --delete
 
 解决办法：打开「桌宠设置 → **常规** → **直播捕获（高级）**」（折叠组，默认收起，点开即见），勾选其中的**「直播捕获兼容」**（Windows），**保存后重启桌宠生效**：
 
-- 重启后桌宠走单窗口渲染路径，变为普通顶层窗口并显示标题「dsh-pet 桌宠」，直播姬/OBS 的窗口捕获列表即可看到并选中它
+- 重启后桌宠走单窗口渲染路径，变为普通顶层窗口并显示标题「DSH-AGY 桌宠」，直播姬/OBS 的窗口捕获列表即可看到并选中它
 - 重启时多只桌宠会先**收拢为主宠物**（小肥鱼暂不出现；清单保留，取消勾选再重启即回来）；该模式下「生小肥鱼」不可用（单窗口径），点击会提示「直播捕获兼容模式仅主宠物」
 - 该开关按**重启**生效：撤销勾选也要重启才恢复原样（不让正在被捕获的窗口当场变回工具窗口）。它是**全局**项（写在主配置里），**任意一只桌宠的设置页都能改**，行内写明「影响所有桌宠」
-- 自言自语与快速对话气泡也会临时变成桌宠主窗的**子内容**：捕获「dsh-pet 桌宠」这一个源即可同时看到桌宠和气泡，不需要为气泡另加窗口源
+- 自言自语与快速对话气泡也会临时变成桌宠主窗的**子内容**：捕获「DSH-AGY 桌宠」这一个源即可同时看到桌宠和气泡，不需要为气泡另加窗口源
 - 气泡在捕获模式下会在桌宠窗口范围内自动选位（上方空间不足时放侧面/下方），避免被主窗边界裁掉；关闭捕获模式后恢复原本的独立浮出定位
 - 代价：任务栏会出现桌宠图标（不开直播时取消勾选即可恢复原样）
 - 开启后窗口置顶、鼠标穿透等其余行为不受影响
@@ -503,9 +503,9 @@ characters/                          ← 外部角色根目录（见下方两个
 
 | 平台 | exe 同目录 | 用户数据目录 |
 |---|---|---|
-| Windows | `<安装目录>\characters\` | `%APPDATA%\dsh-pet-standalone\characters\` |
-| macOS | `.app/Contents/MacOS/characters/` | `~/Library/Application Support/dsh-pet-standalone/characters/` |
-| Linux | 源码运行目录 `characters/` | `~/.config/dsh-pet-standalone/characters/` |
+| Windows | `<安装目录>\characters\` | `%APPDATA%\dsh-agy-desktop-pet\characters\` |
+| macOS | `.app/Contents/MacOS/characters/` | `~/Library/Application Support/dsh-agy-desktop-pet/characters/` |
+| Linux | 源码运行目录 `characters/` | `~/.config/dsh-agy-desktop-pet/characters/` |
 
 把新角色的 `videos` 放进去后，**右键桌宠重新打开菜单即可看到新角色**，选中即热加载——不需要重新打包或重启程序。透明 WebM 素材的制作方法见 [`docs/ASSET-PIPELINE.md`](docs/ASSET-PIPELINE.md)。
 
@@ -626,7 +626,7 @@ assets/characters/<character_id>/manifest.json
 
 ## 动画素材与自定义角色
 
-- 动画源是 `assets/characters/<角色ID>/videos/`（内置角色 `shenshen`，106 段 WebM，按 `idle` / `turn` / `move` / `click` / `drag` / `random` 分类）；`assets/characters_gif` 只在构建 GIF 变体时生成，不随仓库维护。
+- 动画源是 `assets/characters/<角色ID>/videos/`（内置角色 `dsh1`，106 段 WebM，按 `idle` / `turn` / `move` / `click` / `drag` / `random` 分类）；`assets/characters_gif` 只在构建 GIF 变体时生成，不随仓库维护。
 - 角色的名称、prompt、主题色与动作映射写在同目录的 `manifest.json`；没有稳定静态头像时不强制从 WebM/GIF 截首帧，避免启动变慢与打包兼容性问题。
 - **只想换角色、不重新打包**：按 [热加载新角色：文件怎么放](#热加载新角色文件怎么放) 把素材放进外部角色目录即可，重新打开右键菜单选中即生效。
 - **想从零做一套自己的动画素材**（AI 生成绿幕源视频 → 抠像 → 归一化 → 640×360 透明 WebM，含 GIF 变体生成与新增角色入库的完整流程）：见 [`docs/ASSET-PIPELINE.md`](docs/ASSET-PIPELINE.md)。
@@ -663,7 +663,7 @@ assets/characters/<character_id>/manifest.json
 
 ## 反馈与求助
 
-- **报告问题 / 提建议**：[GitHub Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues)。请附上版本号（「设置」侧栏底部与「设置 → 更新」都会显示当前版本）、系统与桌面环境、复现步骤；能附日志更好——日志是数据目录下的 `pet.log`（位置见 [数据目录](#数据目录)），提交前请扫一眼其中不含 API Key 等隐私内容（程序本身不会把 Key 写进日志）。
+- **报告问题 / 提建议**：[GitHub Issues](https://github.com/Lemalin016/dsh-agy-desktop-pet/issues)。请附上版本号（「设置」侧栏底部与「设置 → 更新」都会显示当前版本）、系统与桌面环境、复现步骤；能附日志更好——日志是数据目录下的 `pet.log`（位置见 [数据目录](#数据目录)），提交前请扫一眼其中不含 API Key 等隐私内容（程序本身不会把 Key 写进日志）。
 - **备用下载渠道**：右键菜单 / 托盘菜单的「更新 / 帮助」下有「检查更新」「GitHub 项目页」「夸克网盘下载」（Windows 备用渠道）。
 - **先自查这三处**：[已知限制](#已知限制)、[AI 对话的常见错误码](#常见错误码说明)、[安装常见问题](#windows安装包setupexe)（找不到桌宠、自启不生效）。
 - **联网功能异常**（歌词取不到、语音不出声、更新检查失败）先看 [`docs/NETWORK-PROXY-AND-VPN-2026-09-22.md`](docs/NETWORK-PROXY-AND-VPN-2026-09-22.md)：系统代理 / VPN 对不同功能的影响不一样，文档里有 30 秒排查法。

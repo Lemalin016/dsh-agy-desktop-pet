@@ -122,8 +122,8 @@ jobs:
       - name: Slim bundled assets to core closure
         shell: bash
         run: |
-          rm -rf assets/characters/shenshen/frameseq/events assets/characters/shenshen/frameseq/random
-          rm -rf assets/characters/shenshen/videos/events assets/characters/shenshen/videos/random
+          rm -rf assets/characters/dsh1/frameseq/events assets/characters/dsh1/frameseq/random
+          rm -rf assets/characters/dsh1/videos/events assets/characters/dsh1/videos/random
 
       - name: Compute frameseq cache key
         id: frameseq-cache
@@ -140,7 +140,7 @@ jobs:
       # 命令的真实退出码原样冒泡。两个变体共用这一次素材准备，不重复转。
       - name: Prepare frameseq material
         shell: bash
-        run: python scripts/prepare_frameseq_bundle.py --character shenshen --include ""
+        run: python scripts/prepare_frameseq_bundle.py --character dsh1 --include ""
 
       # 构建入口与本地完全一致：scripts/build_linux.sh（PyInstaller 打包 +
       # 中文编码自检都在脚本内完成），CI 不内联任何构建命令，
@@ -158,7 +158,7 @@ jobs:
       - name: Verify pet module collected
         run: |
           for VARIANT in webm-chat webm; do
-            APP="dsh-pet-standalone-$VARIANT"
+            APP="dsh-agy-desktop-pet-$VARIANT"
             WARN="$(find build -name "warn-$APP.txt" | head -1)"
             if [ -n "$WARN" ] && grep -q "missing module named pet" "$WARN"; then
               echo "::error::$APP pet 模块未被 PyInstaller 收集"; cat "$WARN"; exit 1
@@ -180,12 +180,12 @@ jobs:
         run: |
           cd dist
           for VARIANT in webm-chat webm; do
-            zip -r "dsh-pet-standalone-$VARIANT-linux-x86_64.zip" "dsh-pet-standalone-$VARIANT"
+            zip -r "dsh-agy-desktop-pet-$VARIANT-linux-x86_64.zip" "dsh-agy-desktop-pet-$VARIANT"
           done
 
       - name: Verify zip preserves executable permission
         run: |
-          for ZIP in dist/dsh-pet-standalone-*-linux-x86_64.zip; do
+          for ZIP in dist/dsh-agy-desktop-pet-*-linux-x86_64.zip; do
             rm -rf /tmp/verify && mkdir -p /tmp/verify
             cd /tmp/verify
             unzip -q "$GITHUB_WORKSPACE/$ZIP"
@@ -208,7 +208,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-pet-standalone-linux-x86_64
+          name: dsh-agy-desktop-pet-linux-x86_64
           path: dist/*.zip
           retention-days: 30
 

@@ -160,7 +160,10 @@ def _is_placeholder_backend(backend) -> bool:
 
 
 class SecretStore:
-    def __init__(self,service_name='dsh-pet-standalone'):
+    DEFAULT_SERVICE_NAME = 'dsh-agy-desktop-pet'
+    LEGACY_SERVICE_NAME = 'dsh-pet-standalone'
+
+    def __init__(self,service_name=DEFAULT_SERVICE_NAME):
         self.service_name=service_name
         try: import keyring
         except Exception: keyring=None
@@ -199,7 +202,11 @@ class SecretStore:
 
     def get(self,ref):
         if not self.available or not ref: return ''
-        try: return str(self._keyring.get_password(self.service_name,ref) or '')
+        try:
+            value = self._keyring.get_password(self.service_name,ref)
+            if not value and self.service_name == self.DEFAULT_SERVICE_NAME:
+                value = self._keyring.get_password(self.LEGACY_SERVICE_NAME,ref)
+            return str(value or '')
         except Exception as exc:
             logging.getLogger("dsh-pet-standalone").warning(
                 "读取凭据失败（%s）：%s", ref, type(exc).__name__)

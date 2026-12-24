@@ -31,8 +31,8 @@ def _events_path() -> Path:
         return Path(override).expanduser()
     appdata = os.environ.get("APPDATA", "").strip()
     if appdata:
-        return Path(appdata) / "dsh-pet-standalone-webm-chat" / "agent-events" / "hermes.jsonl"
-    return Path.home() / ".config" / "dsh-pet-standalone-webm-chat" / "agent-events" / "hermes.jsonl"
+        return Path(appdata) / "dsh-agy-desktop-pet-webm-chat" / "agent-events" / "hermes.jsonl"
+    return Path.home() / ".config" / "dsh-agy-desktop-pet-webm-chat" / "agent-events" / "hermes.jsonl"
 
 
 def _aggregate_state() -> str:

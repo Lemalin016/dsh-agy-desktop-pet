@@ -24,7 +24,7 @@ def store(tmp_path):
 
 
 def _make_session(store, sid="s1", text="你好"):
-    session = store.create("shenshen", "p1", "sys")
+    session = store.create("dsh1", "p1", "sys")
     session.session_id = sid
     session.messages.append(ChatMessage("user", text))
     return session
@@ -35,9 +35,9 @@ def test_save_flush_load_roundtrip(store):
     session = _make_session(st)
     assert st.save(session) is True
     assert st.flush() is True
-    path = tmp / "sessions" / "shenshen" / "s1.json"
+    path = tmp / "sessions" / "dsh1" / "s1.json"
     assert path.is_file()
-    loaded = st.load("s1", "shenshen")
+    loaded = st.load("s1", "dsh1")
     assert loaded is not None and loaded.session_id == "s1"
 
 
@@ -46,7 +46,7 @@ def test_read_through_pending_without_flush(store):
     st, _ = store
     session = _make_session(st)
     assert st.save(session) is True
-    loaded = st.load("s1", "shenshen")
+    loaded = st.load("s1", "dsh1")
     assert loaded is not None and loaded.session_id == "s1"
 
 
@@ -60,14 +60,14 @@ def test_coalescing_keeps_latest_snapshot(store):
     session.messages.append(ChatMessage("assistant", "新"))
     st.save(session)
     assert st.flush() is True
-    raw = json.loads((tmp / "sessions" / "shenshen" / "s1.json").read_text("utf-8"))
+    raw = json.loads((tmp / "sessions" / "dsh1" / "s1.json").read_text("utf-8"))
     texts = [m.get("content") for m in raw.get("messages", [])]
     assert "新" in texts
 
 
 def test_delete_then_save_and_save_then_delete(store):
     st, tmp = store
-    path = tmp / "sessions" / "shenshen" / "s1.json"
+    path = tmp / "sessions" / "dsh1" / "s1.json"
     session = _make_session(st)
     st.save(session)
     assert st.flush() is True
@@ -75,7 +75,7 @@ def test_delete_then_save_and_save_then_delete(store):
     assert st.delete(session) is True
     assert st.flush() is True
     assert not path.exists()
-    assert st.load("s1", "shenshen") is None
+    assert st.load("s1", "dsh1") is None
     # 删除后同 key 再保存：最终状态是存在
     st.save(session)
     assert st.flush() is True
@@ -89,22 +89,22 @@ def test_pending_delete_hides_from_load_and_list(store):
     assert st.flush() is True
     st.delete(session)
     # 未 flush：读穿 pending，删除已生效
-    assert st.load("s1", "shenshen") is None
-    assert all(x.session_id != "s1" for x in st.list("shenshen"))
+    assert st.load("s1", "dsh1") is None
+    assert all(x.session_id != "s1" for x in st.list("dsh1"))
 
 
 def test_pending_save_shows_in_list(store):
     st, _ = store
     session = _make_session(st)
     st.save(session)
-    ids = [x.session_id for x in st.list("shenshen")]
+    ids = [x.session_id for x in st.list("dsh1")]
     assert "s1" in ids
 
 
 def test_flush_reports_write_failure_once(store):
     """写失败必须让 flush 返回 False，且失败被上报一次后清零。"""
     st, tmp = store
-    blocker = tmp / "sessions" / "shenshen" / "s1.json"
+    blocker = tmp / "sessions" / "dsh1" / "s1.json"
     blocker.mkdir(parents=True)  # 目标路径是目录 → os.replace 必失败
     session = _make_session(st)
     assert st.save(session) is True
@@ -119,7 +119,7 @@ def test_transient_replace_lock_is_retried(store, monkeypatch):
     重试骑过瞬时锁。否则 writer 把失败计入 flush，close 路径误报 False。"""
     st, tmp = store
     session = _make_session(st)
-    target = tmp / "sessions" / "shenshen" / "s1.json"
+    target = tmp / "sessions" / "dsh1" / "s1.json"
     real_replace = os.replace
     injected = {"n": 0}
 
@@ -139,7 +139,7 @@ def test_transient_replace_lock_is_retried(store, monkeypatch):
 
 def test_close_sticky_and_rejects_late_save(store):
     st, tmp = store
-    blocker = tmp / "sessions" / "shenshen" / "s1.json"
+    blocker = tmp / "sessions" / "dsh1" / "s1.json"
     blocker.mkdir(parents=True)
     session = _make_session(st)
     st.save(session)
@@ -165,16 +165,16 @@ def test_close_all_then_fresh_writer_works(store):
     session2 = _make_session(st2, sid="s2")
     assert st2.save(session2) is True
     assert st2.flush() is True
-    assert (tmp / "sessions" / "shenshen" / "s2.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s2.json").is_file()
 
 
 def test_corrupt_file_still_quarantined(store):
     """既有的损坏文件隔离行为不回归。"""
     st, tmp = store
-    bad = tmp / "sessions" / "shenshen"
+    bad = tmp / "sessions" / "dsh1"
     bad.mkdir(parents=True)
     (bad / "bad.json").write_text("{oops", encoding="utf-8")
-    assert st.load("bad", "shenshen") is None
+    assert st.load("bad", "dsh1") is None
     assert list(bad.glob("*.corrupt-*.json"))
 
 
@@ -184,7 +184,7 @@ def test_close_drains_accepted_ops_before_shutdown(store):
     session = _make_session(st)
     assert st.save(session) is True
     assert ss.close_all_writers() is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()
 
 
 def test_close_total_blocking_time_bounded_by_timeout(tmp_path, monkeypatch):
@@ -291,7 +291,7 @@ def test_close_all_rejects_new_writers_during_close_window(store):
     # CI 高负载下 writer 收尾可能超过默认 10s（跨测试残留 writer 一并
     # 参与全局关闭）——本断言验证「能干净关闭」而非「10s 内关闭」
     assert ss.close_all_writers(timeout=30.0) is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()
 
 
 def test_concurrent_save_during_close_all_is_rejected(store, monkeypatch):
@@ -333,7 +333,7 @@ def test_concurrent_save_during_close_all_is_rejected(store, monkeypatch):
     # 关闭完成后（标志复位）：重建新 writer 正常工作
     assert st.save(session) is True
     assert st.flush() is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()
 
 
 def test_overlapping_close_all_keeps_barrier_until_last_closer_finishes(store, monkeypatch):
@@ -383,7 +383,7 @@ def test_overlapping_close_all_keeps_barrier_until_last_closer_finishes(store, m
     # 全部关闭完成后屏障复位：同 root 可正常重建新 writer
     assert st.save(session) is True
     assert st.flush() is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()
 
 
 def test_permanent_close_concurrent_with_reset_keeps_barrier(store, monkeypatch):
@@ -434,7 +434,7 @@ def test_permanent_close_concurrent_with_reset_keeps_barrier(store, monkeypatch)
     assert ss._registry._shutdown is False
     assert st.save(session) is True
     assert st.flush() is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()
 
 
 def test_permanent_close_started_during_reset_keeps_barrier(store, monkeypatch):
@@ -477,4 +477,4 @@ def test_permanent_close_started_during_reset_keeps_barrier(store, monkeypatch):
     assert ss._registry._shutdown is False
     assert st.save(session) is True
     assert st.flush() is True
-    assert (tmp / "sessions" / "shenshen" / "s1.json").is_file()
+    assert (tmp / "sessions" / "dsh1" / "s1.json").is_file()

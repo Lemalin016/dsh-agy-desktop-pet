@@ -13,15 +13,12 @@ import os
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
 import pet.webm_clip as webm_clip_mod
 from pet.webm_clip import WebMClip
-
-SAMPLE_WEBM = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
 
 
 @pytest.fixture
@@ -69,10 +66,10 @@ class _StuckReaderClip(WebMClip):
     os.environ.get("CI") == "true",
     reason="CI 高负载下时序敏感（登记册 flake 家族，三个 CI 平台各踩中不同断言点）；本地与实机保留全量覆盖",
 )
-def test_rapid_start_stop_leaks_no_threads_or_processes(app):
+def test_rapid_start_stop_leaks_no_threads_or_processes(app, synthetic_sample_webm):
     """Q 弹连点：连续 start/stop 不产生线程/子进程泄漏，退役池不超上限。"""
-    assert SAMPLE_WEBM.exists(), f"WebM test file not found: {SAMPLE_WEBM}"
-    clip = _TrackingClip(SAMPLE_WEBM)
+    assert synthetic_sample_webm.exists(), f"WebM test file not found: {synthetic_sample_webm}"
+    clip = _TrackingClip(synthetic_sample_webm)
     baseline = _alive_threads()
 
     # 阶段 A：不等待就立刻 stop（覆盖 stop 先于 ffmpeg 进程拉起的竞态路径）
@@ -118,10 +115,10 @@ def test_rapid_start_stop_leaks_no_threads_or_processes(app):
     assert len(new_alive) == 0, f"残留线程: {new_alive}"
 
 
-def test_stop_terminates_ffmpeg_process(app):
+def test_stop_terminates_ffmpeg_process(app, synthetic_sample_webm):
     """stop() 必须主动 terminate 底层 ffmpeg：进程句柄确实退出、reader 线程退出。"""
-    assert SAMPLE_WEBM.exists()
-    clip = _TrackingClip(SAMPLE_WEBM)
+    assert synthetic_sample_webm.exists()
+    clip = _TrackingClip(synthetic_sample_webm)
     baseline = _alive_threads()
 
     clip.start()
@@ -156,13 +153,13 @@ def test_stop_terminates_ffmpeg_process(app):
     clip.cleanup()
 
 
-def test_start_never_blocks_gui_when_retired_reader_stuck(app):
+def test_start_never_blocks_gui_when_retired_reader_stuck(app, synthetic_sample_webm):
     """退役池有存活卡死 reader 时 start() 也不得阻塞 GUI（零等待回收）。
 
     原设计：池未清空就拒绝启动新 reader（B7 一审）。实测回归：join 等待在
     GUI 线程造成连点/快速切换卡顿。现契约：start 永远零等待推进，卡死的
     退役 reader 由模块级管理器追踪回收，累积只记日志不阻塞。"""
-    clip = _StuckReaderClip(SAMPLE_WEBM)
+    clip = _StuckReaderClip(synthetic_sample_webm)
     clip.start()
     assert clip.reader_entered.wait(5.0), "卡死 reader 必须已进入"
 
@@ -184,9 +181,9 @@ def test_start_never_blocks_gui_when_retired_reader_stuck(app):
     clip.cleanup()
     app.processEvents()
 
-def test_cleanup_keeps_tracking_alive_reader(app):
+def test_cleanup_keeps_tracking_alive_reader(app, synthetic_sample_webm):
     """cleanup() 在 reader 仍存活时不得丢失追踪（保持记录，等待后续回收）。"""
-    clip = _StuckReaderClip(SAMPLE_WEBM)
+    clip = _StuckReaderClip(synthetic_sample_webm)
     clip.start()
     assert clip.reader_entered.wait(5.0), "卡死 reader 必须已进入"
 
@@ -394,10 +391,10 @@ def test_reader_finally_gen_close_kills_when_proc_capture_failed(app, monkeypatc
     app.processEvents()
 
 
-def test_cleanup_keeps_tracking_via_module_lifecycle_manager(app):
+def test_cleanup_keeps_tracking_via_module_lifecycle_manager(app, synthetic_sample_webm):
     """P2：cleanup 后 clip 自身不再调度 sweep；存活 reader 的追踪由模块级
     生命周期管理器持有（不随 clip GC 丢弃，也与 reader 收尾不竞态）。"""
-    clip = _StuckReaderClip(SAMPLE_WEBM)
+    clip = _StuckReaderClip(synthetic_sample_webm)
     clip.start()
     assert clip.reader_entered.wait(5.0), "卡死 reader 必须已进入"
 
@@ -422,9 +419,9 @@ def test_cleanup_keeps_tracking_via_module_lifecycle_manager(app):
     app.processEvents()
 
 
-def test_start_after_cleanup_is_rejected(app):
+def test_start_after_cleanup_is_rejected(app, synthetic_sample_webm):
     """cleanup 后 clip 已终结：start() 必须返回失败，不得复活。"""
-    clip = _StuckReaderClip(SAMPLE_WEBM)
+    clip = _StuckReaderClip(synthetic_sample_webm)
     clip.start()
     assert clip.reader_entered.wait(5.0)
     clip.cleanup()

@@ -281,6 +281,7 @@ def test_tray_return_to_corner_waits_for_menu_close(tmp_path):
         _close_tray(tray, menu)
 
 
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_tray_switch_character_waits_for_menu_close(tmp_path):
     """托盘「切换角色」要重建角色窗面，与开窗入口同族：菜单先关再换。"""
     shell, _win, tray, menu = _tray_shell(tmp_path)
@@ -441,26 +442,54 @@ def test_overlay_tray_return_to_corner_waits_for_menu_close(tmp_path):
         _close_overlay_tray(shell)
 
 
-@pytest.mark.parametrize("label,delta", [
-    ("生小肥鱼", +1),
-    ("退出子肥鱼", -1),
-])
-def test_overlay_tray_pet_lifecycle_waits_for_menu_close(tmp_path, label, delta):
-    """overlay 托盘「生小肥鱼 / 退出子肥鱼」：生灭 sprite 与各自库，同样延迟派发。"""
+@pytest.mark.usefixtures("synthetic_dsh1_env")
+def test_overlay_tray_spawn_menu_entry_waits_for_menu_close(tmp_path):
+    """overlay 托盘「召唤桌宠 → dsh1」：新建 sprite 与各自库，同样延迟派发。"""
     shell, menu = _overlay_tray(tmp_path)
     try:
-        if delta < 0:
-            shell.spawn_pet()                # 前置：先有一只子肥鱼可退
-            menu = shell.tray.contextMenu()  # 生灭会重建菜单，重取
+        spawn = _submenu(menu, "召唤桌宠")
+        target = _entry(spawn, "dsh1")
         before = len(shell._spawned)
         _open_menu(menu)
+        spawn.show()
+        app.processEvents()
+        assert spawn.isVisible(), "前提：子菜单在显示态"
 
-        _entry(menu, label).trigger()
-        assert len(shell._spawned) == before, f"{label}：菜单还开着不许内联执行"
+        target.trigger()
+        assert len(shell._spawned) == before, "召唤桌宠：菜单还开着不许内联执行"
+        assert not menu.isVisible() and not spawn.isVisible(), \
+            "点击后菜单树必须先关"
+
+        assert _wait_until(lambda: len(shell._spawned) == before + 1), \
+            "菜单关闭后必须召唤一只桌宠"
+    finally:
+        _close_overlay_tray(shell)
+
+
+def test_overlay_tray_exit_all_pets_waits_for_menu_close(tmp_path):
+    """overlay 托盘「退出全部桌宠」：清空全部 sprite 与各自库，同样延迟派发。"""
+    shell, menu = _overlay_tray(tmp_path)
+    try:
+        shell.spawn_pet()
+        shell.spawn_pet()
+        menu = shell.tray.contextMenu()      # 生灭会重建菜单，重取
+        before_spawned = list(shell._spawned)
+        before_sprite = shell.sprite
+        assert len(before_spawned) == 2 and before_sprite is not None
+        action = _entry(menu, "退出全部桌宠")
+        assert action.isEnabled() is True
+        _open_menu(menu)
+
+        action.trigger()
+        assert shell._spawned == before_spawned and shell.sprite is before_sprite, \
+            "退出全部桌宠：菜单还开着不许内联执行"
         assert not menu.isVisible(), "点击后菜单必须先关"
 
-        assert _wait_until(lambda: len(shell._spawned) == before + delta), \
-            f"菜单关闭后必须生灭一次（{label}）"
+        assert _wait_until(lambda: shell._spawned == [] and shell.sprite is None), \
+            "菜单关闭后必须退出全部桌宠"
+        assert shell.overlay.sprites == []
+        assert _entry(shell.tray.contextMenu(), "退出全部桌宠").isEnabled() is False, \
+            "0 只时入口必须禁用"
     finally:
         _close_overlay_tray(shell)
 
@@ -477,7 +506,7 @@ def test_overlay_tray_per_pet_submenu_waits_for_menu_close(tmp_path):
         shell.spawn_pet()
         first, second = shell._spawned[0], shell._spawned[1]
         menu = shell.tray.contextMenu()
-        sub = _submenu(menu, f"小肥鱼 [slot-{shell._spawned_slots[first]}]")
+        sub = _submenu(menu, f"dsh1 [slot-{shell._spawned_slots[first]}]")
         corner = _entry(sub, "回到右下角")
         show_this = _entry(sub, "显示这只")
         exit_this = _entry(sub, "退出这只")
@@ -531,7 +560,7 @@ def test_overlay_tray_submenu_entry_waits_for_the_whole_menu_tree(tmp_path):
         shell.spawn_pet()
         menu = shell.tray.contextMenu()          # 生灭会重建菜单，重取
         first = shell._spawned[0]
-        sub = _submenu(menu, f"小肥鱼 [slot-{shell._spawned_slots[first]}]")
+        sub = _submenu(menu, f"dsh1 [slot-{shell._spawned_slots[first]}]")
         corner = _entry(sub, "回到右下角")
         expected = shell._default_corner_pos(shell._bounds, first.rect())
         first.set_pos(QPointF(0, 0))

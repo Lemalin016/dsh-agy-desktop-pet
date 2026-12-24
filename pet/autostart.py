@@ -26,10 +26,10 @@ from pathlib import Path
 from .config import APP_DIR_NAME
 
 # macOS LaunchAgent 按变体隔离（plist 文件名/Label），避免多版本互覆盖
-_APP_BASE_ID = "com.merzlin.dsh-pet-standalone"
+_APP_BASE_ID = "io.github.lemalin016.dsh-agy-desktop-pet"
 PLIST_LABEL = (
     _APP_BASE_ID
-    if APP_DIR_NAME == "dsh-pet-standalone"
+    if APP_DIR_NAME == "dsh-agy-desktop-pet"
     else f"{_APP_BASE_ID}.{APP_DIR_NAME}"
 )
 # Windows 自启注册表值名按变体隔离（如 dsh-pet-standalone-webm-chat）。
@@ -39,6 +39,11 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # 历史/各变体可能写入过的值名；仅用于启动时清理“指向已不存在路径”的失效项，
 # 不影响其他仍有效的变体自启。
 KNOWN_VALUE_NAMES = (
+    "dsh-agy-desktop-pet",
+    "dsh-agy-desktop-pet-webm",
+    "dsh-agy-desktop-pet-webm-chat",
+    "dsh-agy-desktop-pet-gif",
+    "dsh-agy-desktop-pet-gif-chat",
     "dsh-pet-standalone",
     "dsh-pet-standalone-webm",
     "dsh-pet-standalone-webm-chat",
@@ -83,7 +88,7 @@ def _linux_desktop_content() -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        f"Name=dsh-pet ({APP_DIR_NAME})\n"
+        f"Name=DSH-AGY Desktop Pet ({APP_DIR_NAME})\n"
         f"Exec={command}\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"

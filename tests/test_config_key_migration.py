@@ -15,6 +15,8 @@ import pytest
 import pet.chat.models as chat_models
 from pet.config import APP_DIR_NAME, Config
 
+_REAL_SECRET_STORE = chat_models.SecretStore
+
 
 class FakeStore:
     """模拟 SecretStore：实例共享一个 dict；set 可控成败。"""
@@ -22,7 +24,7 @@ class FakeStore:
     shared: dict = {}
     set_ok: bool = True
 
-    def __init__(self, service_name="dsh-pet-standalone"):
+    def __init__(self, service_name="dsh-agy-desktop-pet"):
         self.service_name = service_name
 
     @property
@@ -120,3 +122,28 @@ def test_vision_api_key_migrated_with_default_ref(tmp_path):
     provider = config.data["chat"]["providers"]["openai-main"]
     assert not provider.get("vision_api_key")
     assert provider["vision_api_key_ref"] == "provider/openai-main/vision"
+
+
+def test_secret_store_falls_back_to_legacy_service_name(monkeypatch):
+    """默认服务名改用新名后，旧钥匙串条目仍能读到。"""
+    class FakeKeyring:
+        def __init__(self):
+            self.calls = []
+            self.store = {("dsh-pet-standalone", "provider/openai-main"): "sk-legacy"}
+
+        def get_password(self, service, ref):
+            self.calls.append((service, ref))
+            return self.store.get((service, ref))
+
+        def set_password(self, service, ref, value):
+            self.store[(service, ref)] = value
+
+    fake = FakeKeyring()
+    store = _REAL_SECRET_STORE()
+    assert store.service_name == "dsh-agy-desktop-pet"
+    monkeypatch.setattr(store, "_keyring", fake)
+    monkeypatch.setattr(store, "_usable", True)
+
+    assert store.get("provider/openai-main") == "sk-legacy"
+    assert ("dsh-agy-desktop-pet", "provider/openai-main") in fake.calls
+    assert ("dsh-pet-standalone", "provider/openai-main") in fake.calls

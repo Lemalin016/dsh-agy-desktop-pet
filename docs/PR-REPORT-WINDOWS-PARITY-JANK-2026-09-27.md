@@ -573,7 +573,7 @@ O5 逐条改动：① `AppShell._dsh_tracker_wanted` / `_sync_dsh_state_tracker`
 **分两类口径**：① **离线 bench**（offscreen 真事件循环 / 真素材，**不启动桌宠**）；② **真机 A/B**
 （runner，见「实机运行记录（优化）」）。**两类不混用**，也不把离线数字当成真机结论。
 
-#### ① O1 帧路径（真素材 `assets/characters/shenshen/frameseq/idle/待机呼吸休闲`，241 帧 640×360@24fps，每档 240 帧，耗时列为 3 次重复的中位数；原件 `fix-20260927-O1/BENCH-frame-path.txt`）
+#### ① O1 帧路径（真素材 `assets/characters/dsh1/frameseq/idle/待机呼吸休闲`，241 帧 640×360@24fps，每档 240 帧，耗时列为 3 次重复的中位数；原件 `fix-20260927-O1/BENCH-frame-path.txt`）
 
 | 档位（240 帧） | 变体 | `fromImage` 次数 | 帧解码 | 帧 0 解码 | 上屏 `_apply` p50 | 重建 p50 / p95 |
 |---|---|---|---|---|---|---|

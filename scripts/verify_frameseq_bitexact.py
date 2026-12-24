@@ -124,7 +124,7 @@ def _report_one(r: dict, done: int, total: int) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="帧序列位精确验证")
-    ap.add_argument("--character", default="shenshen")
+    ap.add_argument("--character", default="dsh1")
     ap.add_argument("--limit", type=int, default=0, help="只验前 N 段（0=全部）")
     ap.add_argument("--clip", default="", help="只验名字含该子串的 clip")
     ap.add_argument("--jobs", type=int, default=1, help="并行验证的 clip 数（默认 1）")

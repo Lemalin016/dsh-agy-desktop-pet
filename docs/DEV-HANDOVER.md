@@ -22,7 +22,7 @@ AIGC:
 
 ### 1.1 项目定位
 
-- **形态**：Windows 桌面宠物（桌宠），角色「深深」——蓝色大肥鱼；PySide6 编写的无边框透明窗口，播放 WebM/GIF 动画，支持拖动、碰撞、边缘探头、彩蛋、气泡说话、AI 对话（Chat 版）、待办提醒、**语音报时（本次定制重点）**。
+- **形态**：Windows 桌面宠物（桌宠），角色「大肥鱼」——蓝色大肥鱼；PySide6 编写的无边框透明窗口，播放 WebM/GIF 动画，支持拖动、碰撞、边缘探头、彩蛋、气泡说话、AI 对话（Chat 版）、待办提醒、**语音报时（本次定制重点）**。
 - **语言/框架**：Python 3.11+（`pyproject.toml` 的 ruff target 为 `py313`），UI 全部 PySide6（Qt6）。
 - **源码位置**：`D:\dsh-pet`（本文档所在仓库）。
 - **上游**：`dsh-pet-indesktop`（开源项目，见 `README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`），本项目在其基础上做定制扩展。

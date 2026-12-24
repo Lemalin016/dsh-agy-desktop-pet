@@ -51,19 +51,15 @@ def _write_slot(cfg, slot: int, **values) -> None:
                                       user_customized=True), key
 
 
-def _character_action(menu, label: str):
-    """「切换角色」子菜单里文本为 ``label`` 的勾选动作（递归找子菜单）。"""
+def _all_menu_texts(menu) -> list[str]:
+    """递归收集菜单树里的全部动作/子菜单文本。"""
+    texts: list[str] = []
     for action in menu.actions():
+        texts.append(action.text())
         submenu = action.menu()
-        if submenu is None:
-            continue
-        for item in submenu.actions():
-            if item.text() == label:
-                return item
-        found = _character_action(submenu, label)
-        if found is not None:
-            return found
-    return None
+        if submenu is not None:
+            texts.extend(_all_menu_texts(submenu))
+    return texts
 
 
 def _slot_file(cfg, slot: int) -> dict:
@@ -427,34 +423,34 @@ def test_switch_character_child_keeps_main_untouched(tmp_path):
 
 
 def test_character_menu_check_state_follows_clicked_sprite(tmp_path):
-    """「切换角色」勾选态读**被点那只**的角色；菜单触发只切被点那只（F1）。"""
+    """方案 B：overlay 右键不建「切换角色」子菜单，改为「重命名当前角色…」单条动作；
+    两只不同角色 sprite 各自的「再来一只{角色名}」跟随被点 sprite 的角色配置。"""
     shell, cfg = toggle._make_slot_shell(tmp_path)
-    made: list = []
-
-    def _create(cid):
-        made.append(cid)
-        return fac.RichLibrary()
-
-    shell._instance._create_library = _create
     try:
         shell.spawn_pet()
         child = shell._spawned[0]
-        main_character = str(cfg.get("character"))
-        label = catalog.character_display_name(main_character)
-
-        # 这只子肥鱼自己的角色不是主宠那只 → 勾选态必须按它自己算
-        _write_slot(cfg, 1, character="other-character")
+        main_character = str(cfg.get("character", catalog.DEFAULT_CHARACTER)
+                             or catalog.DEFAULT_CHARACTER)
+        child_character = "other-character"
+        _write_slot(cfg, 1, character=child_character)
         _notify(shell)
-        assert _character_action(
-            build_sprite_full_menu(shell, shell.sprite), label).isChecked() is True
-        assert _character_action(
-            build_sprite_full_menu(shell, child), label).isChecked() is False
 
-        old_child_lib = shell._spawned_libs[child]
-        _character_action(build_sprite_full_menu(shell, child), label).trigger()
-        assert made[-1] == main_character
-        assert child.library is not old_child_lib
-        assert shell.sprite.library is shell.lib      # 主宠没被换
+        main_name = catalog.character_display_name(main_character)
+        child_name = catalog.character_display_name(child_character)
+        assert main_name != child_name, (main_name, child_name)
+
+        for sprite, name, other_name in (
+                (shell.sprite, main_name, child_name),
+                (child, child_name, main_name)):
+            texts = _all_menu_texts(build_sprite_full_menu(shell, sprite))
+            assert "切换角色" not in texts, \
+                f"overlay 右键不再建「切换角色」子菜单：{texts}"
+            assert "重命名当前角色…" in texts, texts
+            assert f"再来一只{name}" in texts, \
+                f"「再来一只」文案必须跟随被点 sprite 的角色 {name}：{texts}"
+            assert f"退出其他{name}" in texts, \
+                f"「退出其他」文案必须跟随被点 sprite 的角色 {name}：{texts}"
+            assert f"再来一只{other_name}" not in texts, texts
     finally:
         toggle._teardown(shell)
 

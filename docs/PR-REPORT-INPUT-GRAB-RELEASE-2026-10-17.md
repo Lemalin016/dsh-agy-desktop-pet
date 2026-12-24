@@ -421,9 +421,9 @@ probe done
 ```
 2026-10-17 03:37:19 acquired pid=26792 lock=<tmp>\dsh-pet-standalone\overlay-instance.lock
 2026-10-17 03:37:20,009 INFO dsh-pet-standalone 启动 (slot: 0, instance: )
-2026-10-17 03:37:20,065 INFO 当前形象: shenshen
+2026-10-17 03:37:20,065 INFO 当前形象: dsh1
 2026-10-17 03:37:20,107 INFO 渲染拓扑: overlay(单合成窗)
-2026-10-17 03:37:20,171 INFO 素材加载完成：shenshen 106 段动画
+2026-10-17 03:37:20,171 INFO 素材加载完成：dsh1 106 段动画
 2026-10-17 03:37:21,195 INFO 进入事件循环
 2026-10-17 03:37:21,213 INFO ffmpeg 孤儿防护已就绪：Job Object（KILL_ON_JOB_CLOSE）…
 2026-10-17 03:37:22,005 INFO tick 档位 T0→T1 触发因=animating interval=6ms（满速）

@@ -21,7 +21,7 @@ class _Config:
         self.values = {
             "context_menu_layout": None,
             "context_menu_appearance": {"theme": "light"},
-            "character": "shenshen",
+            "character": "dsh1",
             "on_top": True,
             "edge_probe_enabled": False,
         }

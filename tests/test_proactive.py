@@ -723,11 +723,11 @@ class TestVisionAndWatcherPhase2:
         watcher._on_frame_ready(fake_img, "code.exe | test", 12345, 0x12345678)
 
         # 真实状态文件应当不存在
-        real_state_file = tmp_path / "dsh-pet-standalone" / "proactive_screen_state.json"
+        real_state_file = tmp_path / "dsh-agy-desktop-pet" / "proactive_screen_state.json"
         assert not real_state_file.exists()
 
         # dry_run 状态文件已创建
-        dry_state_file = tmp_path / "dsh-pet-standalone" / "proactive_screen_dryrun_state.json"
+        dry_state_file = tmp_path / "dsh-agy-desktop-pet" / "proactive_screen_dryrun_state.json"
         assert dry_state_file.exists()
 
         # 检查 dry_run limiter 状态，count 保持为 0（dry_run 下只记 attempt，不记真实 success）
@@ -943,6 +943,7 @@ class TestPhase3VisionLinkAndDryRun:
 # 8. Phase 4 UI 与设置集成测试
 # ============================================================================
 class TestPhase4UIAndMenuIntegration:
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_window_menu_proactive_and_agent_toggles(self, tmp_path, monkeypatch):
         from PySide6.QtWidgets import QApplication, QMessageBox
         from pet.window import PetWindow
@@ -951,7 +952,7 @@ class TestPhase4UIAndMenuIntegration:
         app = QApplication.instance() or QApplication([])
 
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
 
         # mock QMessageBox 避免弹窗阻塞
@@ -974,6 +975,7 @@ class TestPhase4UIAndMenuIntegration:
         win.close()
         win.deleteLater()
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_context_menu_proactive_build_no_name_error(self, tmp_path):
         """右键菜单（上游模板系统）构建不抛错，且包含主动识屏与 Agent 联动。"""
         from PySide6.QtWidgets import QApplication, QMenu
@@ -984,7 +986,7 @@ class TestPhase4UIAndMenuIntegration:
         app = QApplication.instance() or QApplication([])
 
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
         win.on_open_chat = lambda: None  # 有聊天能力才显示主动识屏入口
         win.on_open_settings = lambda: None
@@ -1003,6 +1005,7 @@ class TestPhase4UIAndMenuIntegration:
         win.close()
         win.deleteLater()
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_enable_with_empty_whitelist_bubble_hint(self, tmp_path, monkeypatch):
         """测试 4a：白名单为空时开启主动识屏，应提示「白名单还是空的」气泡。"""
         from PySide6.QtWidgets import QApplication
@@ -1012,7 +1015,7 @@ class TestPhase4UIAndMenuIntegration:
         app = QApplication.instance() or QApplication([])
 
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
 
         bubbles = []
@@ -1026,6 +1029,7 @@ class TestPhase4UIAndMenuIntegration:
         win.close()
         win.deleteLater()
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_agent_link_toggle_bubble_notice(self, tmp_path, monkeypatch):
         """测试 4c：开启 Agent 联动应气泡提示「后续版本实装」。"""
         from PySide6.QtWidgets import QApplication
@@ -1035,7 +1039,7 @@ class TestPhase4UIAndMenuIntegration:
         app = QApplication.instance() or QApplication([])
 
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
 
         bubbles = []
@@ -1375,7 +1379,7 @@ class TestPhase5ShortTermMemory:
         monkeypatch.setattr(vision, "_post_vision_request", _fake_post)
 
         cfg = Config(base=tmp_path)
-        cfg.set_character_alias("shenshen", "小鲸鱼")
+        cfg.set_character_alias("dsh1", "小鲸鱼")
         watcher = ProactiveScreenWatcher(None, cfg)
         watcher.limiter.dry_run = False
 
@@ -1411,6 +1415,7 @@ class TestUXFixesRound3:
         cfg2 = effective_proactive_config({"preset": "custom", "min_request_interval_seconds": 1})
         assert cfg2["min_request_interval_seconds"] == 30
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_self_talk_yields_to_important_bubble(self, tmp_path):
         """重要气泡占用期间，自言自语必须让路。"""
         from PySide6.QtWidgets import QApplication
@@ -1421,7 +1426,7 @@ class TestUXFixesRound3:
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
         cfg.set("self_talk_enabled", True)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
         win.show()
         app.processEvents()

@@ -4,9 +4,10 @@
 覆盖验收口径：
 
 - **托盘聚合**（对齐 legacy 单托盘 + 每窗子菜单的聚合语义）：**≥1 只**就有逐只
-  子菜单（主肥鱼 / 小肥鱼 [slot-N]）各含「回到右下角」「退出这只」，动作路由到
-  被点的那一只而不是主宠；0 只时不建（没有"这只"可指）；spawn/退出后菜单自动
-  重建（旧条目不得残留）；单宠的关闭入口闭环见
+  子菜单（`<角色显示名> [slot-N]`）各含「回到右下角」「退出这只」，动作路由到
+  被点的那一只而不是主宠；0 只时不建逐只子菜单（没有"这只"可指）；顶层固定有
+  「召唤桌宠」子菜单与「退出全部桌宠」；spawn/退出后菜单自动重建（旧条目不得
+  残留）；单宠的关闭入口闭环见
   `tests/test_single_pet_close_entry.py`；托盘不可用时壳照常活；
 - **D12 指令消费**：主进程按 config 目录 watcher + QTimer 轮询消费「退出子肥鱼」
   指令（含 target slot 只退一只、未知 slot 空操作、消费即删、无 config 目录不装
@@ -25,6 +26,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QPoint, QPointF
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -40,7 +42,8 @@ from tests.test_overlay_spawn import _make_persistent_shell
 
 app = QApplication.instance() or QApplication([])
 
-MAIN_LABEL = "主肥鱼 [slot-0]"
+MAIN_LABEL = "dsh1 [slot-0]"
+SPAWN_MENU_LABEL = "召唤桌宠"
 
 
 # ---------------------------------------------------------------- 探测工具
@@ -80,6 +83,12 @@ def _submenus(menu) -> dict:
     return {a.text(): a.menu() for a in menu.actions() if a.menu() is not None}
 
 
+def _pet_submenus(menu) -> dict:
+    """只取逐只子菜单（排除顶层「召唤桌宠」功能菜单）。"""
+    return {label: sub for label, sub in _submenus(menu).items()
+            if label != SPAWN_MENU_LABEL}
+
+
 def _action(menu, label: str):
     for act in menu.actions():
         if act.text() == label:
@@ -88,7 +97,7 @@ def _action(menu, label: str):
 
 
 def _child_label(shell, sprite) -> str:
-    return f"小肥鱼 [slot-{shell._spawned_slots[sprite]}]"
+    return f"dsh1 [slot-{shell._spawned_slots[sprite]}]"
 
 
 def _spawn_two(shell):
@@ -139,6 +148,7 @@ class _FakeContextEvent:
 
 
 # ================================================================ 托盘聚合
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_tray_single_pet_has_per_pet_close_entry(tmp_path):
     """单宠（无子肥鱼）也必须有逐只子菜单，且顶层「退出」保持独立。
 
@@ -153,10 +163,16 @@ def test_tray_single_pet_has_per_pet_close_entry(tmp_path):
     try:
         menu = _tray_menu(shell)
         labels = _labels(menu)
-        for expected in ("显示 / 隐藏", "回到右下角", "生小肥鱼", "退出子肥鱼",
-                         "桌宠设置", "退出"):
+        for expected in ("显示 / 隐藏", "回到右下角", SPAWN_MENU_LABEL,
+                         "退出全部桌宠", "桌宠设置", "退出"):
             assert expected in labels, f"托盘缺项 {expected}；实际: {labels}"
-        sub = _submenus(menu).get(MAIN_LABEL)
+        for removed in ("生小肥鱼", "退出子肥鱼", "生成 / 恢复 slot0"):
+            assert removed not in labels, f"旧菜单项 {removed} 不得残留；实际: {labels}"
+        spawn_menu = _submenus(menu).get(SPAWN_MENU_LABEL)
+        assert spawn_menu is not None, f"托盘缺「{SPAWN_MENU_LABEL}」子菜单：{labels}"
+        assert "dsh1" in _labels(spawn_menu), _labels(spawn_menu)
+        assert _action(menu, "退出全部桌宠").isEnabled() is True
+        sub = _pet_submenus(menu).get(MAIN_LABEL)
         assert sub is not None, f"单宠必须有逐只子菜单；实际: {_labels(menu)}"
         assert {"回到右下角", "退出这只"} <= set(_labels(sub)), _labels(sub)
         assert "退出这只" not in labels, "关闭这只在逐只子菜单里，不与顶层「退出」并列"
@@ -169,7 +185,7 @@ def test_tray_lists_per_pet_submenus_and_routes_exit_this(tmp_path):
     shell, _ = _make_persistent_shell(tmp_path)
     try:
         first, second = _spawn_two(shell)
-        subs = _submenus(_tray_menu(shell))
+        subs = _pet_submenus(_tray_menu(shell))
         assert set(subs) == {MAIN_LABEL, _child_label(shell, first),
                              _child_label(shell, second)}
         for label, sub in subs.items():
@@ -183,7 +199,7 @@ def test_tray_lists_per_pet_submenus_and_routes_exit_this(tmp_path):
         assert shell.sprite in shell.overlay.sprites
 
         # 菜单已随生灭重建：退掉的那只不再留在托盘里
-        subs2 = _submenus(_tray_menu(shell))
+        subs2 = _pet_submenus(_tray_menu(shell))
         assert set(subs2) == {MAIN_LABEL, _child_label(shell, second)}
     finally:
         _teardown(shell)
@@ -195,12 +211,12 @@ def test_tray_exit_this_on_main_pet_promotes_first_child(tmp_path, monkeypatch):
     try:
         first, second = _spawn_two(shell)
         dialog = fac._DialogRecorder("确认退出主宠").install(monkeypatch)
-        _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
+        _action(_pet_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
         assert shell.sprite is not first, "菜单还开着，退出主宠不许内联执行"
         assert _wait_until(lambda: shell.sprite is None)
         assert dialog.opened == 0
         assert shell._spawned == [first, second]
-        subs = _submenus(_tray_menu(shell))
+        subs = _pet_submenus(_tray_menu(shell))
         assert set(subs) == {_child_label(shell, first), _child_label(shell, second)}
     finally:
         _teardown(shell)
@@ -217,7 +233,7 @@ def test_tray_exit_this_on_main_pet_cancel_keeps_everything(tmp_path, monkeypatc
         first, second = _spawn_two(shell)
         dialog = fac._DialogRecorder("取消").install(monkeypatch)
 
-        _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
+        _action(_pet_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
 
         assert dialog.opened == 0, "菜单还开着：确认框也不许提前弹"
         assert _wait_until(lambda: shell.sprite is None)
@@ -238,7 +254,7 @@ def test_tray_exit_this_on_main_pet_without_children_says_app_quit(
     shell, _ = _make_persistent_shell(tmp_path)
     try:
         first, second = _spawn_two(shell)
-        action = _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只")
+        action = _action(_pet_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只")
         for child in (first, second):
             shell.exit_pet(child)
         assert shell._spawned == [], "前提：托盘菜单开着时最后一只子宠已退出"
@@ -262,7 +278,7 @@ def test_tray_exit_this_on_child_pet_stays_direct(tmp_path, monkeypatch):
         first, second = _spawn_two(shell)
         dialog = fac._DialogRecorder("取消").install(monkeypatch)
 
-        _action(_submenus(_tray_menu(shell))[_child_label(shell, first)],
+        _action(_pet_submenus(_tray_menu(shell))[_child_label(shell, first)],
                 "退出这只").trigger()
         assert shell._spawned == [first, second], "菜单还开着，退出动作不许内联执行"
         assert _wait_until(lambda: shell._spawned == [second])
@@ -286,7 +302,7 @@ def test_tray_and_context_menu_exit_confirm_copy_is_identical(tmp_path, monkeypa
                             lambda cid: "小美", raising=False)
 
         tray = fac._DialogRecorder("取消").install(monkeypatch)
-        _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
+        _action(_pet_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
         assert _wait_until(lambda: shell.sprite is None)
         assert tray.opened == 0
         shell.spawn_pet()
@@ -308,7 +324,7 @@ def test_tray_default_corner_targets_clicked_pet(tmp_path):
         # 先把这只挪开：新宠自主宠错开时可能已经落在默认角落上（那样断言就没牙了）
         first.set_pos(QPointF(200.0, 200.0))
         expected = shell._default_corner_pos(shell._bounds, first.rect())
-        _action(_submenus(_tray_menu(shell))[_child_label(shell, first)],
+        _action(_pet_submenus(_tray_menu(shell))[_child_label(shell, first)],
                 "回到右下角").trigger()
         assert first.pos != expected, "菜单还开着，归位不许内联执行"
         assert _wait_until(lambda: first.pos == expected), "菜单关闭后必须归位"
@@ -320,26 +336,40 @@ def test_tray_default_corner_targets_clicked_pet(tmp_path):
 def test_tray_menu_rebuilt_after_spawn_and_clear(tmp_path):
     shell, _ = _make_persistent_shell(tmp_path)
     try:
-        assert set(_submenus(_tray_menu(shell))) == {MAIN_LABEL}
+        assert set(_pet_submenus(_tray_menu(shell))) == {MAIN_LABEL}
         shell.spawn_pet()
         first = shell._spawned[0]
-        assert set(_submenus(_tray_menu(shell))) == {MAIN_LABEL,
+        assert set(_pet_submenus(_tray_menu(shell))) == {MAIN_LABEL,
                                                      _child_label(shell, first)}
         shell.clear_spawned_pets()
-        assert set(_submenus(_tray_menu(shell))) == {MAIN_LABEL}
+        assert set(_pet_submenus(_tray_menu(shell))) == {MAIN_LABEL}
     finally:
         _teardown(shell)
 
 
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_tray_aggregate_entries_and_quit(tmp_path):
     shell, _ = _make_persistent_shell(tmp_path)
     quit_calls: list = []
     try:
-        _spawn_two(shell)
         shell.overlay.show()
-        _action(_tray_menu(shell), "退出子肥鱼").trigger()
-        assert shell._spawned != [], "菜单还开着，退出子肥鱼不许内联执行"
-        assert _wait_until(lambda: shell._spawned == []), "菜单关闭后必须清空子肥鱼"
+        spawn_menu = next(a.menu() for a in _tray_menu(shell).actions()
+                          if a.text() == SPAWN_MENU_LABEL)
+        assert "dsh1" in _labels(spawn_menu), _labels(spawn_menu)
+        assert shell._spawned == [], "前提：尚无子宠"
+        _action(spawn_menu, "dsh1").trigger()
+        assert shell._spawned == [], "菜单还开着，召唤桌宠不许内联执行"
+        assert _wait_until(lambda: len(shell._spawned) == 1), \
+            "菜单关闭后必须召唤一只桌宠"
+
+        assert shell.sprite is not None and shell._spawned != []
+        exit_all = _action(_tray_menu(shell), "退出全部桌宠")
+        assert exit_all.isEnabled() is True
+        exit_all.trigger()
+        assert shell._spawned != [] and shell.sprite is not None, \
+            "菜单还开着，退出全部桌宠不许内联执行"
+        assert _wait_until(lambda: shell._spawned == [] and shell.sprite is None), \
+            "菜单关闭后必须退出全部桌宠"
 
         toggle = _action(_tray_menu(shell), "显示 / 隐藏")
         toggle.trigger()

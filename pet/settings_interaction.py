@@ -130,11 +130,11 @@ def build_self_talk_rows(dialog) -> list[SettingRow]:
         SettingRow("self_talk_duration", "显示时间", "每条文字或图片气泡保持显示的时间。", dialog.self_talk_duration_spin),
         SettingRow("self_talk_min", "最短间隔", "上一条气泡消失后，到下一条出现前的最短空闲时间。", dialog.min_spin),
         SettingRow("self_talk_max", "最长间隔", "上一条气泡消失后，到下一条出现前的最长空闲时间。", dialog.max_spin),
-        SettingRow("self_talk_texts", "候选内容", "每行一条；留空时恢复内置文本。", dialog.texts_edit, stacked=True),
+        SettingRow("self_talk_texts", "候选内容", "每行一条；留空保存时恢复当前角色的内置预设文本。", dialog.texts_edit, stacked=True),
         SettingRow(
             "self_talk_images",
             "图片目录",
-            "从目录中的常见图片格式随机选择；默认使用内置彩蛋图片池，留空时只显示文本。",
+            "从目录中的常见图片格式随机选择；留空时只显示文本（大肥鱼默认使用内置彩蛋图片池，其余角色默认纯文本）。",
             dialog.self_talk_image_dir_picker,
             stacked=True,
         ),
@@ -179,10 +179,14 @@ def build_interaction_domain(dialog) -> QWidget:
             ],
         ),
     )
+    from .settings_pet_controls import build_self_talk_preset_banner
+
+    self_talk_page = _page(dialog, TAB_LABELS[1], [("自言自语", build_self_talk_rows(dialog))])
+    self_talk_page.layout().insertWidget(0, build_self_talk_preset_banner(dialog, self_talk_page))
     tabs.addTab(
         TAB_KEYS[1],
         TAB_LABELS[1],
-        _page(dialog, TAB_LABELS[1], [("自言自语", build_self_talk_rows(dialog))]),
+        self_talk_page,
     )
     # 第三个同级任务：天气（"桌宠替你看一眼外部数据"，与「点击显示余额」同族）。
     # 行与控件都由 settings_weather 构建（本模块只挂页，与 file_interpret 同口径）。

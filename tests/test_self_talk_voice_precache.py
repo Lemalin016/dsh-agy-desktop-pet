@@ -121,7 +121,7 @@ def _cfg(tmp_path, *, backend: str = "", **extra) -> Config:
     cfg = Config(base=tmp_path)
     cfg.set("self_talk_texts", ["好女孩……", "再陪你一会儿。"])
     # 第二条与全局台词重复：名单必须去重，同一句不该合成两遍。
-    cfg.set_click_talk_bindings("shenshen", {"click-1": ["绑定的专属台词。", "好女孩……"]})
+    cfg.set_click_talk_bindings("dsh1", {"click-1": ["绑定的专属台词。", "好女孩……"]})
     # 预缓存开关默认关着（产品默认），这里默认打开：本文件的 `run_precache` 用例
     # 验的都是"开关开着时这一批怎么跑"，关着那一侧由 start_precache / AppShell 的
     # 用例单独守。

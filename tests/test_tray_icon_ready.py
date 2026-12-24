@@ -175,6 +175,7 @@ def test_placeholder_icon_uses_existing_vector_language(app, tmp_path):
     tray.hide()
 
 
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_rebuild_frame_emits_frame_ready_once_per_window(app, tmp_path):
     """窗口侧契约：首个可显示帧到达时发一次 frame_ready，此后不再发。"""
 
@@ -215,6 +216,7 @@ def test_rebuild_frame_emits_frame_ready_once_per_window(app, tmp_path):
     win.close()
 
 
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_first_frame_pixmap_is_null_before_any_frame(app, tmp_path):
     """根因留证：首帧未就绪时 icon_pixmap() 就是空图（帧序列 B 档下该
     前提无法自然复现，显式模拟，见 _simulate_no_frame_yet）。"""

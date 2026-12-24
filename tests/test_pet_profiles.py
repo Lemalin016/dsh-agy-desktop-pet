@@ -187,6 +187,16 @@ class _Child:
             pass
 
 
+def _child_python() -> str:
+    """Windows 商店版 Python 的 venv 启动器在 4 路并发拉起时会偶发 exit 101 竞态；
+    子进程只依赖标准库与纯 Python 的 pet.pet_profiles，优先直连宿主解释器。"""
+    if sys.platform == "win32":
+        base = str(getattr(sys, "_base_executable", "") or "")
+        if base and Path(base).is_file():
+            return base
+    return sys.executable
+
+
 def _spawn(mode: str, config_dir: Path, **extra) -> _Child:
     env = dict(os.environ)
     env.update({
@@ -195,7 +205,7 @@ def _spawn(mode: str, config_dir: Path, **extra) -> _Child:
         "PP_DIR": str(config_dir),
     })
     env.update({key: str(value) for key, value in extra.items()})
-    return _Child(subprocess.Popen([sys.executable, "-c", _CHILD], env=env,
+    return _Child(subprocess.Popen([_child_python(), "-c", _CHILD], env=env,
                                    stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True))
 

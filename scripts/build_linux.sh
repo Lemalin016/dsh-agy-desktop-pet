@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 dsh-pet-standalone Linux onedir（本地与 CI 共用的唯一构建入口）。
+# 构建 dsh-agy-desktop-pet Linux onedir（本地与 CI 共用的唯一构建入口）。
 #
 # CI（.github/workflows/build-linux.yml）与本脚本必须保持一致——构建逻辑
 # 只有这一份，CI 通过调用本脚本复用，不在 workflow 内联 PyInstaller 命令，
@@ -113,7 +113,7 @@ for variant in "${variant_list[@]}"; do
         gif)        entry="packaging/pet_entry_no_chat.py";    assets="assets/characters_gif";   excludes="pet.chat" ;;
         *) echo "未知变体: $variant" >&2; exit 1 ;;
     esac
-    name="dsh-pet-standalone-$variant"
+    name="dsh-agy-desktop-pet-$variant"
     printf "VARIANT = '%s'\n" "$variant" > packaging/build_variant.py
 
     # 运行期图标（窗口/标题栏）也要进包：Linux 上 PyInstaller 忽略 --icon，图标只能
@@ -151,6 +151,7 @@ for variant in "${variant_list[@]}"; do
         --add-data "assets/big_blue_fat_fish:assets/big_blue_fat_fish"
         --add-data "pet/menu_templates:pet/menu_templates"
         --add-data "pet/persona_presets:pet/persona_presets"
+        --add-data "pet/self_talk_presets:pet/self_talk_presets"
         --add-data "integrations:integrations"
         --add-data "LICENSE:."
         --add-data "THIRD_PARTY_NOTICES.md:."

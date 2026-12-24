@@ -41,7 +41,7 @@ from pet import frameseq_provision as fp
 
 # 仓库内真实素材（git 跟踪）：真素材断言从它现场解一帧，不依赖 .scratch 临时产物
 REAL_WEBM = (Path(__file__).resolve().parent.parent
-             / "assets" / "characters" / "shenshen" / "videos"
+             / "assets" / "characters" / "dsh1" / "videos"
              / "idle" / "待机呼吸休闲.webm")
 
 SIZE = (160, 120)

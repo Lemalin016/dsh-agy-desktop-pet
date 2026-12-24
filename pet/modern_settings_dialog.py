@@ -81,7 +81,6 @@ from .config import (
     DEFAULT_SELF_TALK_DURATION_SECONDS,
     DEFAULT_SELF_TALK_MAX_INTERVAL,
     DEFAULT_SELF_TALK_MIN_INTERVAL,
-    DEFAULT_SELF_TALK_TEXTS,
     _float_or_default,
 )
 from .context_menus.icons import (
@@ -730,17 +729,17 @@ class ModernSettingsDialog(QDialog):
         )
         behavior_layout.addWidget(
             SettingsSection(
-                "生小肥鱼",
+                "多宠召唤",
                 [
                     SettingRow(
                         "spawn_inherit_size",
-                        "生小肥鱼继承大小",
-                        "开启后生成的小肥鱼与主肥鱼大小一致；关闭后使用下方为小肥鱼单独选择的大小。",
+                        "同类召唤继承当前大小",
+                        "开启后，从桌宠右键召唤同类时继承当前桌宠大小；关闭后使用下方默认大小。",
                         self.spawn_inherit_size_check,
                     ),
-                    SettingRow("spawn_scale", "小肥鱼大小", "关闭“继承大小”时，新生成小肥鱼使用的桌面尺寸。", self.spawn_scale_combo, stacked=True),
+                    SettingRow("spawn_scale", "新召唤桌宠大小", "关闭“继承大小”时，新召唤桌宠使用的默认桌面尺寸。", self.spawn_scale_combo, stacked=True),
                     SettingRow(
-                        "clear_spawned_pets", "一键退出子肥鱼", "关闭所有已生成的小肥鱼。它们的档案、设置、会话与待办数据全部保留，随时可以再生成。", self.clear_spawned_pets_btn
+                        "clear_spawned_pets", "一键退出全部桌宠", "关闭所有在场桌宠。它们的档案、设置、会话与待办数据全部保留，随时可在托盘「召唤桌宠」中召回。", self.clear_spawned_pets_btn
                     ),
                 ],
                 behavior_content,
@@ -1639,7 +1638,7 @@ class ModernSettingsDialog(QDialog):
         self._set_setting_rows_visible(("menu_opacity",), enabled)
 
     def _update_spawn_size_controls(self, inherit_size: bool) -> None:
-        """“生小肥鱼继承大小”关闭时才显示独立小肥鱼大小选择。"""
+        """“同类召唤继承当前大小”关闭时才显示新召唤桌宠大小选择。"""
         self._set_setting_rows_visible(
             ("spawn_scale",),
             not bool(inherit_size),
@@ -1647,41 +1646,19 @@ class ModernSettingsDialog(QDialog):
         )
 
     def _on_clear_spawned_pets(self) -> None:
-        """一键静默退出所有小肥鱼（slot-N）；它们的设置与数据保留。
-
-        优先走 PetWindow 上已接线的 ``on_clear_spawned_pets``（= AppShell 路径，
-        含进程内子窗前置于关闭）；拿不到回调（独立设置进程：本进程既无桌宠壳也
-        无 sprite 世界）时统一走 **D12 指令通道**：写指令文件，由主进程
-        （OverlayShell / AppShell）经 config 目录 watcher + 轮询消费。
-
-        **这是全局动作，target 由"身份是不是主宠"决定，不由身份字符串真值决定**（判据与
-        ``settings_slot_config.is_main_identity`` 同源 = slot 号，不是字符串）：主身份 →
-        ``target=None``（= 退全部子肥鱼，两个消费者的"No target"分支），子宠身份 → 该子槽。
-        旧写法回填 ``slot_from_instance_id(instance_id)``，而 slot0 从 G1 起有显式
-        ``slot-0`` 身份 ⇒ 主宠页写出 ``target=0``，消费者把它当**子槽**去 ``_spawned`` 里找
-        （主 sprite 不在其中）→ 静默 no-op。
-
-        4.4a：legacy 的跨进程 taskkill 回退（child_pet_cleanup / runtime 标记 / slot 锁）
-        随多进程多宠退役层停用——两个拓扑现在共用同一条指令通道，不再有拓扑分叉。
-
-        批 I：无确认框无结果框（操作不删数据可重新生成，子肥鱼消失即反馈）。
-        """
-        callback = getattr(self.parentWidget(), "on_clear_spawned_pets", None)
+        """一键退出全部在场桌宠；档案、设置、会话与待办数据全部保留。"""
+        parent = self.parentWidget()
+        callback = getattr(parent, "on_exit_all_pets", None)
+        if not callable(callback):
+            callback = getattr(parent, "on_clear_spawned_pets", None)
         if callable(callback):
             callback()
             return
-        from .overlay_settings_command import (
-            CMD_EXIT_SPAWNED_PETS,
-            slot_from_instance_id,
-            write_command,
-        )
-        from .settings_slot_config import is_main_identity
-        target = (None if is_main_identity(self.config.instance_id)
-                  else slot_from_instance_id(self.config.instance_id))
-        if write_command(self.config.dir, CMD_EXIT_SPAWNED_PETS, target=target):
-            logging.info("退出子肥鱼：已写下指令（target=%s，主进程消费）", target)
+        from .overlay_settings_command import CMD_EXIT_ALL_PETS, write_command
+        if write_command(self.config.dir, CMD_EXIT_ALL_PETS, target=None):
+            logging.info("退出全部桌宠：已写下指令（主进程消费）")
         else:
-            logging.warning("退出子肥鱼：写指令文件失败，本次未执行")
+            logging.warning("退出全部桌宠：写指令文件失败，本次未执行")
 
     def _apply_agent_sound_enabled_now(self, checked: bool) -> None:
         """音效总开关即时生效，不等对话框关闭（合并写回，不动其他 agent_link 键）。
@@ -1913,7 +1890,7 @@ class ModernSettingsDialog(QDialog):
                     *settings_pet_controls.probability_sections(self, pet),
                     ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
-                    ("生小肥鱼", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
+                    ("多宠召唤", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
                     ("多开碰撞", collision_primary),
                     ("碰撞参数（高级）", collision_advanced, True),
                 ]
@@ -2390,7 +2367,6 @@ class ModernSettingsDialog(QDialog):
         self.config.reload()
         minimum = min(self.min_spin.value(), self.max_spin.value())
         maximum = max(self.min_spin.value(), self.max_spin.value())
-        texts = [line.strip()[:120] for line in self.texts_edit.toPlainText().splitlines() if line.strip()]
         self.config.set("scale", float(self.scale_combo.currentData()))
         self.config.set("spawn_inherit_size", self.spawn_inherit_size_check.isChecked())
         self.config.set("spawn_scale", float(self.spawn_scale_combo.currentData()))
@@ -2510,8 +2486,7 @@ class ModernSettingsDialog(QDialog):
         self.config.set("self_talk_min_interval", minimum)
         self.config.set("self_talk_max_interval", maximum)
         self.config.set("self_talk_duration_seconds", self.self_talk_duration_spin.value())
-        self.config.set("self_talk_texts", texts or list(DEFAULT_SELF_TALK_TEXTS))
-        self.config.set("self_talk_image_dir", self.self_talk_image_dir_picker.text())
+        settings_pet_controls.save_self_talk_settings(self)
         self.config.set("self_talk_image_scale", self.self_talk_image_scale_spin.value())
         self.config.set("self_talk_image_chance", self.self_talk_image_chance_spin.value())
         self.config.set("bubble_text_scale", self.bubble_text_scale_spin.value())

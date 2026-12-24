@@ -30,7 +30,7 @@ android {
 val exportPetAssets by tasks.registering(Exec::class) {
     val repository = rootProject.projectDir.parentFile
     val python = providers.gradleProperty("petPython").orElse("python")
-    inputs.dir(repository.resolve("assets/characters/shenshen/videos"))
+    inputs.dir(repository.resolve("assets/characters/dsh1/videos"))
     inputs.dir(repository.resolve("assets/sounds/duck"))
     inputs.file(repository.resolve("scripts/export_android_assets.py"))
     inputs.file(repository.resolve("pet/frameseq_provision.py"))

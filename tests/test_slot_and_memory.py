@@ -52,7 +52,7 @@ def test_field_default_factory_and_individual_memory(tmp_path):
 
     # 主宠档案（slot0）：每宠键写进它自己的档案
     slot0 = route_settings_config(Config(base=tmp_path, instance_id="slot-0"))
-    slot0.set("character", "shenshen")
+    slot0.set("character", "dsh1")
     slot0.set("playback_speed", 1.5)
     slot0.set("click_sound_volume", 0.33)
     assert slot0.save() is True
@@ -118,7 +118,7 @@ def test_spawn_reuse_keeps_existing_slot_config(tmp_path, monkeypatch):
 def test_normal_reopen_keeps_existing_slot_config(tmp_path, monkeypatch):
     """普通重启/复用 slot 时，已有个体配置不被主宠的当前值覆盖。"""
     master = route_settings_config(Config(base=tmp_path, instance_id="slot-0"))
-    master.set("character", "shenshen")
+    master.set("character", "dsh1")
     assert master.save() is True
 
     slot = route_settings_config(Config(base=tmp_path, instance_id="slot-1"))
@@ -189,7 +189,7 @@ def test_migrate_legacy_spawns_atomic_and_rollback(tmp_path):
 
     # 创建两个旧 spawn 配置文件和会话
     (config_dir / "config-spawn100x1.json").write_text(json.dumps({"character": "spawn1"}), encoding="utf-8")
-    s1_dir = config_dir / "sessions-spawn100x1" / "shenshen"
+    s1_dir = config_dir / "sessions-spawn100x1" / "dsh1"
     s1_dir.mkdir(parents=True, exist_ok=True)
     (s1_dir / "s1.json").write_text(json.dumps({"session_id": "s1"}), encoding="utf-8")
 
@@ -204,7 +204,7 @@ def test_migrate_legacy_spawns_atomic_and_rollback(tmp_path):
     # 验证映射到 slot-1 和 slot-2
     cfg1 = json.loads((config_dir / "config-slot-1.json").read_text(encoding="utf-8"))
     assert cfg1.get("character") == "spawn1"
-    assert (config_dir / "sessions-slot-1" / "shenshen" / "s1.json").exists()
+    assert (config_dir / "sessions-slot-1" / "dsh1" / "s1.json").exists()
 
     cfg2 = json.loads((config_dir / "config-slot-2.json").read_text(encoding="utf-8"))
     assert cfg2.get("character") == "spawn2"
@@ -403,7 +403,7 @@ def test_seed_slot_config_write_goes_through_atomic_replace(tmp_path, monkeypatc
     """缺陷 18（写侧）：slot 落种写盘同样走 temp + 原子替换。"""
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
-    (config_dir / "config.json").write_text(json.dumps({"character": "shenshen"}),
+    (config_dir / "config.json").write_text(json.dumps({"character": "dsh1"}),
                                             encoding="utf-8")
     seen: list[tuple[Path, Path]] = []
     real = sm.atomic_replace_with_retry
@@ -418,7 +418,7 @@ def test_seed_slot_config_write_goes_through_atomic_replace(tmp_path, monkeypatc
     target = sm.get_config_path_for_slot(config_dir, 1)
     assert seen and seen[0][1] == target, "落种必须经原子替换"
     assert seen[0][0] != target and seen[0][0].parent == config_dir
-    assert json.loads(target.read_text(encoding="utf-8"))["character"] == "shenshen"
+    assert json.loads(target.read_text(encoding="utf-8"))["character"] == "dsh1"
     assert list(config_dir.glob("*.tmp")) == []
 
 
@@ -426,7 +426,7 @@ def test_seed_slot_config_write_failure_reports_false(tmp_path, monkeypatch):
     """缺陷 18（写侧）：落种替换失败如实返回 False，且不留目标文件/.tmp。"""
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
-    (config_dir / "config.json").write_text(json.dumps({"character": "shenshen"}),
+    (config_dir / "config.json").write_text(json.dumps({"character": "dsh1"}),
                                             encoding="utf-8")
 
     def deny(temp, target, attempts=5):

@@ -97,13 +97,24 @@ def test_balance_animations_also_enter_random_acts():
     assert '悠闲哼歌' in cats['acts']
 
 
-def test_text_clips_no_mirror_loaded():
-    """text_clips.json 的 no_mirror 清单被素材库加载。"""
+def test_text_clips_no_mirror_loaded(tmp_path):
+    """text_clips.json 的 no_mirror 清单被无源帧序列角色包加载。"""
     from pet.library import MovieLibrary
+    from tests._media_fixtures import build_frameseq_character_pack
 
-    lib = MovieLibrary(character_id='shenshen')
-    assert '是啊，吃什么' in lib.no_mirror
-    assert '螃蟹走路' not in lib.no_mirror
+    QApplication.instance() or QApplication([])
+    pack_dir = build_frameseq_character_pack(
+        tmp_path, text_clips=["写代码", "吃Token"]
+    )
+    lib = MovieLibrary(
+        character_id="dsh1", asset_dir=pack_dir, prewarm_enabled=False
+    )
+    try:
+        assert "写代码" in lib.no_mirror
+        assert "吃Token" in lib.no_mirror
+        assert "待机呼吸休闲" not in lib.no_mirror
+    finally:
+        lib.shutdown()
 
 
 # ============================================================================

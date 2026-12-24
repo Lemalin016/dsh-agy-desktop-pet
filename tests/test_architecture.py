@@ -344,6 +344,9 @@ def test_pure_logic_modules_do_not_import_qt():
         # 是纯几何，度量对象同样注入——收缩逐级触发/逆序恢复这些规则要能在没有
         # 窗口、没有真实字体、没有屏幕的替身上直接验，就必须零 Qt。
         "island/segments.py", "sys_monitor.py", "island/layout.py",
+        # 2026-12-24 加入 self_talk / character_easter_egg：按角色自言自语预设
+        # 与菜单彩蛋解析均属纯数据/纯配置层，必须零 Qt 依赖。
+        "self_talk.py", "character_easter_egg.py",
     ):
         src = _read(name)
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"

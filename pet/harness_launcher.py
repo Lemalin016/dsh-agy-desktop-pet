@@ -79,6 +79,7 @@ def _candidate_ports(port: int = DEFAULT_PORT) -> list[int]:
 LAUNCH_TARGETS = ("auto", "service", "web", "desktop")
 DESKTOP_APP_NAME = "DeepSeek Harness"
 _DESKTOP_EXE_NAME = "DeepSeek Harness.exe"
+_DESKTOP_EXE_NAMES = ("DeepSeek Harness.exe", "DSH NEXT.exe")
 # 桌面端自动拉起**本轮只支持 Windows**：macOS 的 .app 是目录（Popen 不了），
 # Linux 无官方包。非 Windows 一律按「不支持」处理——自动目标（auto/service）本就
 # 只起服务、与平台无关，显式 desktop 明确回报 unsupported；绝不让占位路径把默认
@@ -198,7 +199,8 @@ def desktop_processes() -> list[int]:
             if not pid:
                 continue
             image = _pid_image_path(int(pid))
-            if image and Path(image).name.lower() == _DESKTOP_EXE_NAME.lower():
+            desktop_names = {name.lower() for name in _DESKTOP_EXE_NAMES}
+            if image and Path(image).name.lower() in desktop_names:
                 pids.append(int(pid))
         return pids
     except Exception:
@@ -254,9 +256,9 @@ def _probe_cache_path() -> Path:
     """--no-open 探测结果的落盘缓存路径（桌宠数据目录下）。"""
     try:
         from . import config as _config_mod
-        app_dir = str(getattr(_config_mod, "APP_DIR_NAME", "dsh-pet-standalone"))
+        app_dir = str(getattr(_config_mod, "APP_DIR_NAME", "dsh-agy-desktop-pet"))
     except Exception:
-        app_dir = "dsh-pet-standalone"
+        app_dir = "dsh-agy-desktop-pet"
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
     else:

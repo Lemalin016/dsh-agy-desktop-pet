@@ -43,7 +43,7 @@
 - **系统通知仍未接入系统原生弹窗**（与 v4.2.0 相同）：AI 对话完成 / 生成失败 / 需要授权目前走应用自绘的右下角提示气泡，不能弹 Windows 操作中心 toast、macOS 通知中心或 Linux 桌面通知。
 - **edge-tts 音色由微软随时上下架**：本版已加自动兜底（配置音色不在可用表里会自动改用默认音色并提示一次），但「可用音色表」来自在线接口、缓存 **6 小时**，最长 6 小时内可能仍按旧表判定。
 - **台词自动预缓存需要本机语音服务**（CosyVoice，`http://127.0.0.1:9880` 的 `/health` 返回 `ok`）。没装就保持关闭——点击仍走在线合成，只是每次都要联网、首次出声有延迟。本机合成一句约 **20–60 秒**（服务带回读校验），所以只在后台做。
-- **角色头部框数据已入库但尚未接线**：`assets/characters/shenshen/videos/manifest.json` 新增 `head_box`，取值函数 `pet/catalog.py character_head_box()` 已就位，但**边缘探头的锚点本版仍用整只轮廓**——「只露头」的观感变化不在本版。
+- **角色头部框数据已入库但尚未接线**：`assets/characters/dsh1/videos/manifest.json` 新增 `head_box`，取值函数 `pet/catalog.py character_head_box()` 已就位，但**边缘探头的锚点本版仍用整只轮廓**——「只露头」的观感变化不在本版。
 - 安装包 / 安装器未签名（Windows SmartScreen、macOS Gatekeeper 需手动放行）；macOS 仅 Apple Silicon；Linux 仅 x86_64，建议 X11。
 - **只有歌词取词绕过系统代理，其余联网功能仍跟随你的系统代理**（故意如此）：实测**更新检查**（`cdn.jsdelivr.net`）**只有走代理才能通**、edge-tts 端点直连也快，所以"全局绕过代理"会踩坏别的功能。开了 VPN 的用户若遇到语音/余额/识屏变慢或失败，先看 [`docs/NETWORK-PROXY-AND-VPN-2026-09-22.md`](NETWORK-PROXY-AND-VPN-2026-09-22.md) 里的逐功能清单与推荐设置。
 

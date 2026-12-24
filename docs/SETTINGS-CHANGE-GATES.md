@@ -83,6 +83,30 @@ recovery
 
 ## 变更记录
 
+### 2026-12-24 — 互动 · 自言自语按角色预设（方案 A）与菜单彩蛋按角色门控
+
+本次变更让不同角色拥有各自的自言自语内置预设与默认配图策略，同时保留每只桌宠的独立自定义能力，并把右键菜单彩蛋限定在大肥鱼（`dsh1`）角色上（其他角色预留扩展接口、内容留空）：
+
+| 项 | 本刀口径 |
+|---|---|
+| 新增键（1） | `self_talk_by_character`（每宠键，默认 `{}`，归属 `PER_PET_SETTING_KEYS` / `config-slot-N.json`），结构 `{character_id: {"texts"?: [...], "image_dir"?: str}}`。 |
+| 预设数据 | 外置至 `pet/self_talk_presets/`（`_default`, `dsh1`, `gemini`, `claude`, `gpt`, `grok`, `kimi`, `qwen`, `glm`），三端构建脚本同步打入；支持角色包 `manifest.json`/`character.json` 覆写与 `<char_dir>/self_talk_images/` 自动发现。仅 `dsh1` 默认 `image_dir="assets/big_blue_fat_fish"`，其余角色默认 `""`。 |
+| 迁移 | 旧版无 `self_talk_by_character` 时，用户手动修改的文案/配图目录仅归入 `dsh1` 自定义，不污染其他角色预设；非 `dsh1` 角色上未改动过的旧大肥鱼默认值自动升级至对应角色预设。 |
+| 界面 | 「互动 · 自言自语」顶部新增角色预设状态卡片与「恢复当前角色默认」按钮（复用 `settingsCard`/`settingLabel`/`settingHint` 令牌，非 `SettingRow`），并保留原行键与搜索/默认标记契约。 |
+| 菜单彩蛋门控 | 新增 `pet/character_easter_egg.py`；`dsh1` 保持原有 `menu_easter_egg` 入口与设置；其他角色预留 `character_profiles[cid]["menu_easter_egg"]` / 角色包 manifest / `BUILTIN_CHARACTER_EASTER_EGGS` 槽位（当前全为 `None`），留空时右键菜单隐藏 `ojingjing`。 |
+| 恢复 | 编辑区留空文案或点击「恢复当前角色默认」即可退回当前角色预设（从 `self_talk_by_character` 移除对应覆盖项）；单宠重置随 `PER_PET_SETTING_KEYS` 自动清空。 |
+
+### 2026-12-22 — 桌宠域「生小肥鱼」去肥鱼化为「多宠召唤」与全身份「一键退出全部桌宠」
+
+本次变更不新增任何持久设置键，复用既有 `spawn_inherit_size` 与 `spawn_scale`，同步配合托盘统一按角色召唤（方案 B）：
+
+| 项 | 本刀口径 |
+|---|---|
+| 键与迁移 | 复用 `spawn_inherit_size`、`spawn_scale` 与命令按钮 `clear_spawned_pets`，零新键、零配置迁移。 |
+| 归属与文案 | 桌宠域 `motion_collision` 标签内分组标题「生小肥鱼」→「多宠召唤」（`SECTION_GUIDE` 同步更新）；三行文案改为「同类召唤继承当前大小 / 新召唤桌宠大小 / 一键退出全部桌宠」。 |
+| 权限与指令 | 移除 `settings_pet_controls.py` 中对非主身份禁用退出按钮的限制，任意桌宠设置页均可执行；独立设置进程改发独立指令 `CMD_EXIT_ALL_PETS`（`target=None`），保留 `CMD_EXIT_SPAWNED_PETS` 既有语义兼容。 |
+| 验收 | `tests/test_multi_character_summon.py`、`tests/test_settings_and_resources.py`、`tests/test_settings_process_isolation.py`、Windows 原生 `QPA=windows` 实机弹窗探针通过；`modern_settings_dialog.py` 行数净降 22 行。 |
+
 ### 2026-10-21 — 新增一级域「功能」（功能模块启用/停用卡片，staged 语义）
 
 本刀**新增 1 个一级能力域与 1 个持久设置的可见入口**（`feature_activation` 键与迁移

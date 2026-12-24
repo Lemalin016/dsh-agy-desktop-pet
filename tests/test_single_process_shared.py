@@ -351,7 +351,7 @@ def test_new_window_receives_link_provider_after_real_build(tmp_path, app, monke
     config.set("collision_sound_enabled", False)
     win = None
     try:
-        win = shell.instance._build_window("shenshen", lib=FakeLibrary())
+        win = shell.instance._build_window("dsh1", lib=FakeLibrary())
         assert getattr(win, "_link_next_provider", None) is not None, (
             "真实建窗路径下新窗必须拿到联动 provider（P1-1 时序回归）")
     finally:
@@ -371,13 +371,13 @@ def test_shared_fullscreen_broadcast_respects_per_window_config(tmp_path, app):
     config.set("collision_sound_enabled", False)
     win1 = win2 = None
     try:
-        win1 = shell.instance._build_window("shenshen", lib=FakeLibrary())
+        win1 = shell.instance._build_window("dsh1", lib=FakeLibrary())
         sec = PetInstance(shell, Config(base=tmp_path, instance_id="slot-1"),
                           enable_chat=True)
         sec.config.set("click_sound_enabled", False)
         sec.config.set("collision_sound_enabled", False)
         shell._instances.append(sec)
-        win2 = sec._build_window("shenshen", lib=FakeLibrary(), build_tray=False)
+        win2 = sec._build_window("dsh1", lib=FakeLibrary(), build_tray=False)
         win2.set_auto_hide_fullscreen(False)
 
         shell._on_shared_fullscreen(True)

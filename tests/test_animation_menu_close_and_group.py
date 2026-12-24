@@ -7,7 +7,7 @@
 两条断言都走真实用户路径，不 mock 菜单：
 - 收起：真实 Qt 子菜单链（hover 让 Qt 自己弹出子菜单）+ 真实鼠标按下/抬起；
 - 分组：真实建造器（``populate_context_menu``）产出的菜单树，外加本仓
-  shenshen 素材包的真实随机动作清单。
+  dsh1 素材包的真实随机动作清单。
 
 覆盖：
 1. 收起真值表：动作项（默认收起）/ 动作项（``anim_menu_stay_open``=连播）/
@@ -351,10 +351,10 @@ def test_grouping_splits_prefix_families_without_losing_actions():
 
 
 def test_shipped_random_action_pool_is_grouped_within_one_screen():
-    """真实素材包（本仓 shenshen）的随机动作池：分组后每级回到一屏内。"""
+    """真实素材包（本仓 dsh1）的随机动作池：分组后每级回到一屏内。"""
     acts_names = _shipped_action_names()
     if not acts_names:
-        pytest.skip("shenshen 素材包不在本机（外部 DLC 布局），跳过真实清单断言")
+        pytest.skip("dsh1 素材包不在本机（外部 DLC 布局），跳过真实清单断言")
     pet = _FakePet(acts=acts_names)
     root = _build_menu(pet)
     try:
@@ -412,7 +412,7 @@ def test_modern_layout_groups_the_random_action_list():
 
 # ---------------------------------------------------------------- 清单来源
 def _synthetic_group_acts() -> list[str]:
-    """长清单样本：前缀家族与「更多」长尾（结构同实机 shenshen 清单）。"""
+    """长清单样本：前缀家族与「更多」长尾（结构同实机 dsh1 清单）。"""
     return (
         [f"吃{n}号" for n in range(17)]
         + [f"碎碎念-场景{n}" for n in range(3)]
@@ -426,8 +426,8 @@ def _synthetic_group_acts() -> list[str]:
 
 
 def _shipped_action_names():
-    """本仓 shenshen 素材包的真实随机动作清单（MovieLibrary._load_all 同一扫描口径）。"""
-    root_dir = catalog.resolve_character_video_dir("shenshen")
+    """本仓 dsh1 素材包的真实随机动作清单（MovieLibrary._load_all 同一扫描口径）。"""
+    root_dir = catalog.resolve_character_video_dir("dsh1")
     if not root_dir.is_dir():
         return []
     folder_files: dict[str, list[str]] = {}
@@ -441,7 +441,7 @@ def _shipped_action_names():
         return []
     cats = catalog.build_categories(
         set(manifest),
-        catalog.load_character_manifest("shenshen", root_dir),
+        catalog.load_character_manifest("dsh1", root_dir),
         None,
         folder_files,
     )

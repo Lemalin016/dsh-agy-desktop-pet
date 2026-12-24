@@ -7,7 +7,11 @@ _discover_click_names 必须走 catalog.resolve_character_video_dir（外部 DLC
 """
 from __future__ import annotations
 
-from pet import catalog
+import json
+
+import pytest
+
+from pet import catalog, character_pack
 from pet.click_talk_dialog import _discover_click_names
 
 
@@ -22,6 +26,52 @@ def test_discovers_from_external_dlc_dir(tmp_path, monkeypatch):
     assert names == ["点击-开心", "点击-生气"]
 
 
+def test_discovers_from_frameseq_character_pack(tmp_path, monkeypatch):
+    """帧序列角色包：优先从 character.json 的 click 分类发现点击动画名。"""
+    pack_dir = tmp_path / "mypack" / "1.0.0-demo-640x360"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "character.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "id": "mypack",
+                "name": "测试包",
+                "canvas": [640, 360],
+                "fps": 12.0,
+                "pipeline": "white-v6",
+                "format": "lossless-frame-v1",
+                "parts": ["core"],
+                "clips": [
+                    {
+                        "name": "点击回应-开心",
+                        "category": "click",
+                        "dir": "anim/click/点击回应-开心",
+                        "frames": 12,
+                        "key_every": 12,
+                        "part": "core",
+                        "content_sha": "0" * 64,
+                        "bytes": 1,
+                    },
+                    {
+                        "name": "点击回应-傲娇",
+                        "category": "click",
+                        "dir": "anim/click/点击回应-傲娇",
+                        "frames": 12,
+                        "key_every": 12,
+                        "part": "core",
+                        "content_sha": "1" * 64,
+                        "bytes": 1,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(catalog, "resolve_character_video_dir", lambda cid: pack_dir)
+    assert _discover_click_names("mypack") == ["点击回应-傲娇", "点击回应-开心"]
+
+
 def test_missing_dir_falls_back_to_catalog_constant(tmp_path, monkeypatch):
     """目录完全不存在时回退 catalog.CLICKS（保持旧兜底行为）。"""
     monkeypatch.setattr(catalog, "external_character_dirs", lambda: [tmp_path])
@@ -30,12 +80,22 @@ def test_missing_dir_falls_back_to_catalog_constant(tmp_path, monkeypatch):
 
 
 def test_builtin_character_discovers_real_names():
-    """内置角色（shenshen）：读到真实素材名而非过期常量——
+    """内置角色（dsh1）：读到真实素材名而非过期常量——
     守住「catalog.CLICKS 字面量与磁盘真实文件名已漂移」的回归。"""
+    asset_dir = catalog.resolve_character_video_dir(catalog.DEFAULT_CHARACTER)
+    try:
+        index = character_pack.load_index(asset_dir)
+    except Exception:
+        index = None
+    if index is not None:
+        expected = sorted({str(n) for n in index.categories().get("click", []) if str(n).strip()})
+    else:
+        click_dir = asset_dir / "click"
+        expected = sorted(
+            {p.stem for p in click_dir.glob("*.webm")} | {p.stem for p in click_dir.glob("*.gif")}
+        )
+    if not expected:
+        pytest.skip("当前工作区未携带内置 dsh1 媒体素材")
     names = _discover_click_names(catalog.DEFAULT_CHARACTER)
-    click_dir = catalog.resolve_character_video_dir(catalog.DEFAULT_CHARACTER) / "click"
-    expected = sorted(
-        {p.stem for p in click_dir.glob("*.webm")} | {p.stem for p in click_dir.glob("*.gif")}
-    )
     assert names == expected
     assert names, "内置角色必须有点击动画"

@@ -184,13 +184,13 @@ def test_app_create_library_prewarm_derivation(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "MovieLibrary", FakeLib)
 
     app = app_mod.AppShell(object(), Config(tmp_path / "a"))
-    app.instance._create_library("shenshen")
+    app.instance._create_library("dsh1")
     assert captured["prewarm_policy"] == "balanced"
 
     cfg = Config(tmp_path / "b")
     cfg.set("media_prewarm", "full")
     app = app_mod.AppShell(object(), cfg)
-    app.instance._create_library("shenshen")
+    app.instance._create_library("dsh1")
     assert captured["prewarm_policy"] == "full"
 
     # 省电模式不再改写预热策略（解耦：省电模式 = 纯降帧）
@@ -198,7 +198,7 @@ def test_app_create_library_prewarm_derivation(tmp_path, monkeypatch):
     cfg.set("media_prewarm", "full")
     cfg.set("idle_low_fps_enabled", True)
     app = app_mod.AppShell(object(), cfg)
-    app.instance._create_library("shenshen")
+    app.instance._create_library("dsh1")
     assert captured["prewarm_policy"] == "full"
 
 

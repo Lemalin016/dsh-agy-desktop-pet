@@ -45,7 +45,8 @@ class UpdatePage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
         intro = QLabel(
-            f"当前版本 v{__version__}。更新检查会优先使用 GitHub API，连接失败时自动切换到 CDN 镜像。",
+            f"当前版本 v{__version__}。本项目仓库为 Lemalin016/dsh-agy-desktop-pet；"
+            "更新检查会优先使用 GitHub API，连接失败时自动切换到 CDN 镜像。",
             self,
         )
         intro.setWordWrap(True)
@@ -77,7 +78,7 @@ class UpdatePage(QWidget):
         self.install_button.clicked.connect(self.download_and_install)
         self.manual_button = QPushButton("打开下载页", self)
         self.manual_button.setObjectName("manualUpdateButton")
-        self.manual_button.setEnabled(False)
+        self.manual_button.setEnabled(True)
         self.manual_button.clicked.connect(self.open_download_page)
         action_row.addWidget(self.check_button)
         action_row.addWidget(self.install_button)
@@ -214,7 +215,7 @@ class UpdatePage(QWidget):
         self.window().close()
 
     def open_download_page(self) -> None:
-        url = str((self.release or {}).get("html_url") or updater.REPO_URL)
+        url = str((self.release or {}).get("html_url") or updater.RELEASES_URL)
         QDesktopServices.openUrl(QUrl(url))
 
     def _set_state(self, text: str, *, checking: bool) -> None:

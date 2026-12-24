@@ -737,7 +737,7 @@ def test_settings_standalone_module_does_not_import_heavy_modules():
         assert "pet.app" not in stripped, f"settings_standalone.py:{lineno} 顶层 import 回潮"
 
 
-# ------------------------------------------------- 7. D12「退出子肥鱼」指令分流
+# ------------------------------------------------- 7. D12「退出全部桌宠」指令通道
 
 def _clear_dialog(config):
     """standalone 设置页（无 parent、无 PetWindow 回调面）= 独立设置进程形态。"""
@@ -748,7 +748,7 @@ def _clear_dialog(config):
 
 
 def test_clear_spawned_pets_writes_overlay_command(tmp_path, monkeypatch):
-    """overlay 拓扑：写指令文件（主进程消费），不再走 taskkill 回退。"""
+    """overlay 拓扑：独立设置进程写 CMD_EXIT_ALL_PETS（target=None）。"""
     from pet import overlay_settings_command as cmd
 
     monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
@@ -758,30 +758,34 @@ def test_clear_spawned_pets_writes_overlay_command(tmp_path, monkeypatch):
         dialog._on_clear_spawned_pets()
         command = cmd.read_command(config.dir)
         assert command is not None, "overlay 拓扑必须写下指令文件"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
-        assert command["target"] is None                # 主身份 = 全部子肥鱼
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None                # 全局动作 = 退出全部桌宠
     finally:
         dialog.deleteLater()
         cmd.command_path(config.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_child_config_targets_its_slot(tmp_path, monkeypatch):
-    """子肥鱼的设置页（--instance slot-N）写下 target=slot-N：只退那一只。"""
+def test_clear_spawned_pets_child_config_targets_all_pets(tmp_path, monkeypatch):
+    """子宠身份设置页同样写 CMD_EXIT_ALL_PETS + target=None，且按钮可用。"""
     from pet import overlay_settings_command as cmd
 
     monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
     config = Config(base=tmp_path, instance_id="slot-2")
     dialog = _clear_dialog(config)
     try:
+        assert dialog.clear_spawned_pets_btn.isEnabled() is True
         dialog._on_clear_spawned_pets()
-        assert cmd.read_command(config.dir)["target"] == 2
+        command = cmd.read_command(config.dir)
+        assert command is not None
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None
     finally:
         dialog.deleteLater()
         cmd.command_path(config.dir).unlink(missing_ok=True)
 
 
 def test_clear_spawned_pets_legacy_also_uses_command_channel(tmp_path, monkeypatch):
-    """4.4a：legacy 拓扑同样走 D12 指令通道（不再 taskkill 子进程）。"""
+    """legacy 拓扑同样走指令通道写 CMD_EXIT_ALL_PETS（target=None）。"""
     from pet import overlay_settings_command as cmd
 
     monkeypatch.delenv(cmd.ENV_TOPOLOGY, raising=False)
@@ -791,23 +795,27 @@ def test_clear_spawned_pets_legacy_also_uses_command_channel(tmp_path, monkeypat
         dialog._on_clear_spawned_pets()
         command = cmd.read_command(config.dir)
         assert command is not None, "legacy 拓扑也必须写下指令文件"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
         assert command["target"] is None
     finally:
         dialog.deleteLater()
         cmd.command_path(config.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_legacy_child_config_targets_its_slot(tmp_path, monkeypatch):
-    """4.4a：legacy 子肥鱼设置页写 target=slot-N（只退那一只，不再静默早退）。"""
+def test_clear_spawned_pets_legacy_child_config_targets_all_pets(tmp_path, monkeypatch):
+    """legacy 子宠设置页也写 CMD_EXIT_ALL_PETS（target=None），不按 slot 分流。"""
     from pet import overlay_settings_command as cmd
 
     monkeypatch.delenv(cmd.ENV_TOPOLOGY, raising=False)
     config = Config(base=tmp_path, instance_id="slot-1")
     dialog = _clear_dialog(config)
     try:
+        assert dialog.clear_spawned_pets_btn.isEnabled() is True
         dialog._on_clear_spawned_pets()
-        assert cmd.read_command(config.dir)["target"] == 1
+        command = cmd.read_command(config.dir)
+        assert command is not None
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None
     finally:
         dialog.deleteLater()
         cmd.command_path(config.dir).unlink(missing_ok=True)

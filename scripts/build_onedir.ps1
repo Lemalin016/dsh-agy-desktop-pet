@@ -1,7 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 <#
 .SYNOPSIS
-    dsh-pet-standalone onedir build + portable zip packaging.
+    dsh-agy-desktop-pet onedir build + portable zip packaging.
 
 .DESCRIPTION
     Builds a PyInstaller --onedir variant (no runtime extraction, no _MEI cache),
@@ -89,10 +89,10 @@ python scripts\verify_bundle_tts.py --environment
 if ($LASTEXITCODE -ne 0) { throw '[tts] upgrade build dependencies with pip install -r requirements.txt' }
 
 $variants = @{
-    'webm-chat' = @{ Name = 'dsh-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
-    'webm'      = @{ Name = 'dsh-pet-standalone-webm';      Entry = 'packaging\pet_entry_no_chat.py'; NoChat = $true }
-    'gif-chat'  = @{ Name = 'dsh-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
-    'gif'       = @{ Name = 'dsh-pet-standalone-gif';       Entry = 'packaging\pet_entry_no_chat.py'; Gif = $true; NoChat = $true }
+    'webm-chat' = @{ Name = 'dsh-agy-desktop-pet-webm-chat'; Entry = 'packaging\pet_entry.py' }
+    'webm'      = @{ Name = 'dsh-agy-desktop-pet-webm';      Entry = 'packaging\pet_entry_no_chat.py'; NoChat = $true }
+    'gif-chat'  = @{ Name = 'dsh-agy-desktop-pet-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
+    'gif'       = @{ Name = 'dsh-agy-desktop-pet-gif';       Entry = 'packaging\pet_entry_no_chat.py'; Gif = $true; NoChat = $true }
 }
 
 if (-not $variants.ContainsKey($Variant)) {
@@ -271,10 +271,15 @@ if (-not $SkipBuild) {
     # GIF 变体跳过本门：它打包的是 assets\characters_gif（由 convert_to_gif.py
     # 从 webm 直出 GIF），素材树里没有也没有 frameseq 这一层，本门不适用。
     if (-not $isGif) {
-        Write-Host "[frameseq] verifying frame-sequence material completeness..." -ForegroundColor Cyan
-        python scripts\check_frameseq_bundle.py
-        if ($LASTEXITCODE -ne 0) { throw "check_frameseq_bundle failed: $LASTEXITCODE" }
-        Write-Host "[frameseq] frame-sequence material OK" -ForegroundColor Green
+        $hasWebm = (Test-Path 'assets\characters') -and [bool](Get-ChildItem -Path 'assets\characters' -Filter '*.webm' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if ($hasWebm) {
+            Write-Host "[frameseq] verifying frame-sequence material completeness..." -ForegroundColor Cyan
+            python scripts\check_frameseq_bundle.py
+            if ($LASTEXITCODE -ne 0) { throw "check_frameseq_bundle failed: $LASTEXITCODE" }
+            Write-Host "[frameseq] frame-sequence material OK" -ForegroundColor Green
+        } else {
+            Write-Host "[frameseq] no built-in webm assets under assets\characters; skipping frameseq gate" -ForegroundColor Yellow
+        }
     }
 
     # 采集后端硬门（2026-10-11）：游戏帧率段的读数是子进程跑官方独立程序拿到的，
@@ -392,6 +397,7 @@ if (-not $SkipBuild) {
         --add-data $datas `
         --add-data "assets\big_blue_fat_fish;assets\big_blue_fat_fish" `
         --add-data "pet\persona_presets;pet\persona_presets" `
+        --add-data "pet\self_talk_presets;pet\self_talk_presets" `
         --add-data "pet\menu_templates;pet\menu_templates" `
         @chatData `
         --add-data "assets\sounds;assets\sounds" `
@@ -687,7 +693,7 @@ try {
     Wait-SmokeWindow -Process $settingsProc -Label '--settings' `
         -EarlyExitHint 'arg routing broken' `
         -NoWindowHint 'no settings window appeared'
-    # 配置目录名随打包变体走（= $name，如 dsh-pet-standalone-webm-chat），
+    # 配置目录名随打包变体走（= $name，如 dsh-agy-desktop-pet-webm-chat），
     # 写死基础名会让 webm-chat 等变体误报"没拿到锁"（实机踩过）
     $settingsLock = Join-Path (Join-Path $smokeBase $name) 'settings.lock'
     if (-not (Test-Path $settingsLock)) {
@@ -711,4 +717,4 @@ if (-not $SkipZip) {
 }
 
 Write-Host "[3/3] Done. onedir dir: $appDir" -ForegroundColor Green
-Write-Host "      Installer: compile packaging\dsh-pet-$Variant.iss with ISCC.exe"
+Write-Host "      Installer: compile packaging\dsh-pet.iss with ISCC.exe"

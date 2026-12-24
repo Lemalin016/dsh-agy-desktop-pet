@@ -109,7 +109,7 @@ class TestBundleChecks:
         else:
             (menu / "modern.json").write_text("新版菜单", encoding="utf-8")
         # 中文素材文件名（哨兵取 core 闭包内的 click 段——random/events 不进包）
-        videos = root / "assets" / "characters" / "shenshen" / "videos" / "click"
+        videos = root / "assets" / "characters" / "dsh1" / "videos" / "click"
         videos.mkdir(parents=True)
         (videos / "点击回应-挠痒咯咯笑.webm").write_bytes(b"fake")
         return root
@@ -131,13 +131,13 @@ class TestBundleChecks:
 
     def test_missing_chinese_asset_fails(self, checker, tmp_path):
         root = self._build_bundle(tmp_path)
-        (root / "assets" / "characters" / "shenshen" / "videos" / "click" / "点击回应-挠痒咯咯笑.webm").unlink()
+        (root / "assets" / "characters" / "dsh1" / "videos" / "click" / "点击回应-挠痒咯咯笑.webm").unlink()
         errors = checker.check_bundle(root)
         assert any("挠痒咯咯笑" in error for error in errors)
 
     def test_directory_named_with_needle_does_not_count_as_asset(self, checker, tmp_path):
         root = self._build_bundle(tmp_path)
-        asset = root / "assets" / "characters" / "shenshen" / "videos" / "click" / "点击回应-挠痒咯咯笑.webm"
+        asset = root / "assets" / "characters" / "dsh1" / "videos" / "click" / "点击回应-挠痒咯咯笑.webm"
         asset.unlink()
         # 只有同名目录、没有实际文件时，仍必须判定为缺失（防止目录名误报存在）
         asset.parent.joinpath("挠痒咯咯笑").mkdir()

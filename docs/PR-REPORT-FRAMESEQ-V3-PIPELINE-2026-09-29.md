@@ -44,7 +44,7 @@
 
 | 位置 | 变化 | 说明 |
 |---|---|---|
-| `assets/characters/shenshen/frameseq/**` | 106 个世代目录重出（09-29 14:17–15:33 落盘） | 目录名 `<clip>.g<源 sha256 前 12 位>/`；每目录 `meta.json` + 241 帧 `f_%04d.webp` |
+| `assets/characters/dsh1/frameseq/**` | 106 个世代目录重出（09-29 14:17–15:33 落盘） | 目录名 `<clip>.g<源 sha256 前 12 位>/`；每目录 `meta.json` + 241 帧 `f_%04d.webp` |
 | 同上 | 11 个**无戳**旧目录保留 | 热集旧格式（`待机呼吸休闲/`、`点击回应-*/` 等）；**不采纳、不补戳、也不删**（可能正被旧版本实例读取） |
 
 ### 测试
@@ -89,7 +89,7 @@ ls -la D:/dsh-pet/dsh-pet-standalone-webm-chat.exe
 # ③ 部署树内的素材是否就是 v3（同一段脚本跑 D:/dsh-pet/_internal/assets/...）
 ```
 
-环境：Windows / `.venv` Python 3.13.7 / PySide6；素材 `assets/characters/shenshen`（106 段源 webm）。
+环境：Windows / `.venv` Python 3.13.7 / PySide6；素材 `assets/characters/dsh1`（106 段源 webm）。
 
 | 指标 | 实测 | 归属 |
 |---|---|---|
@@ -131,7 +131,7 @@ tick 最大 76.1ms、>250ms 动画断帧 0 次、剔除 py-spy 采样窗口后 1
 **本机真实环境（不是 CI、不是 mock）**：
 
 1. **部署包内的素材就是 v3（本人现场核验）**
-   命令：读 `D:/dsh-pet/_internal/assets/characters/shenshen/frameseq` 下所有 `.g<hex>` 目录的
+   命令：读 `D:/dsh-pet/_internal/assets/characters/dsh1/frameseq` 下所有 `.g<hex>` 目录的
    `meta.json` 与 `*.webp` 字节。输出：`deployed stamped gens: 106 {'libwebp lossy q70 (bgra straight, unblend-white-v3)': 106} 379.1 MB`。
    —— 这是「重出的素材真的随包发布到实机」的直接证据（不是只看源仓库）。
 2. **部署的进程活着且是这一版**

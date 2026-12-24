@@ -29,8 +29,8 @@ def _clip(**over):
 def _index(**over):
     base = {
         "schema": 1,
-        "id": "shenshen",
-        "name": "深深",
+        "id": "dsh1",
+        "name": "大肥鱼",
         "canvas": [640, 360],
         "fps": 24.0,
         "pipeline": "unblend-white-v6",
@@ -44,7 +44,7 @@ def _index(**over):
 
 def test_parse_minimal_index():
     idx = cp.parse_index(_index())
-    assert idx.id == "shenshen"
+    assert idx.id == "dsh1"
     assert idx.canvas == (640, 360)
     assert idx.fps == 24.0
     assert len(idx.clips) == 1
@@ -115,7 +115,7 @@ def test_load_index_reads_file(tmp_path):
     (tmp_path / cp.INDEX_NAME).write_text(
         json.dumps(_index(), ensure_ascii=False), encoding="utf-8")
     idx = cp.load_index(tmp_path)
-    assert idx is not None and idx.id == "shenshen"
+    assert idx is not None and idx.id == "dsh1"
 
 
 def test_load_index_raises_on_broken_json(tmp_path):
@@ -225,7 +225,7 @@ def test_core_gaps_rejects_nan_fps(tmp_path):
                       "frames": 1, "key_every": 12, "part": "core",
                       "content_sha": "a" * 64, "bytes": 1})
     index = cp.parse_index({
-        "schema": 1, "id": "shenshen", "canvas": [640, 360], "fps": 24.0,
+        "schema": 1, "id": "dsh1", "canvas": [640, 360], "fps": 24.0,
         "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core"], "clips": clips})
     gaps = cp.core_gaps(root, index)

@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 AGY_AGENT = "agy"
-APP_DIR_NAME = "dsh-pet-standalone-webm-chat"
+APP_DIR_NAME = "dsh-agy-desktop-pet-webm-chat"
 EVENTS_FILE_NAME = "agy-events.jsonl"
 ENV_EVENTS_PATH = "DSH_PET_AGY_EVENTS"
 MAX_BYTES = 2 * 1024 * 1024

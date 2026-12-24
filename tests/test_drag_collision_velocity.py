@@ -50,7 +50,8 @@ def test_dragged_sprite_knocks_stationary_sprite():
 
 
 def test_slow_drag_pushes_without_impulse():
-    """慢拖（100px/s < 300 阈值）：只推开，不击飞（去抖/阈值语义不变）。"""
+    """慢拖（100px/s < HIT_MIN_DV=120）：只推开不击飞；拖拽侧与普通宠
+    身体重叠仍按当前语义补发一次轻碰事件（每对 0.24s 去抖）。"""
     clock = FakeClock()
     world = _world(clock)
     a = FakeSprite(100.0, 100.0, collision_id="A")
@@ -63,12 +64,17 @@ def test_slow_drag_pushes_without_impulse():
     clock.advance(0.4)
     a.set_pos(FakePoint(140.0, 100.0))      # 40px/0.4s = 100px/s
     world.tick([a, b], 1 / 60)
-    clock.advance(1.6)
-    a.set_pos(FakePoint(255.0, 100.0))      # 继续 100px/s 贴进 B
+    clock.advance(1.15)
+    a.set_pos(FakePoint(255.0, 100.0))      # 115px/1.15s = 100px/s 贴进 B
     world.tick([a, b], 1 / 60)
 
-    assert events == []
+    assert len(events) == 1                 # 拖拽轻碰事件（非真撞击）
+    assert events[0].pair == "A|B"
+    assert events[0].j > 0.0
     assert b.interaction_state == "normal"
+    assert b.velocity.x() == 0.0            # 未达 120：不吸收冲量
+    assert b.pos.x() > 300.0                # 仍只做位置分离
+    assert a.pos.x() == 255.0               # 拖拽方位置由光标驱动，不写回
 
 
 def test_drag_velocity_cleared_on_release():

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
+from . import self_talk as self_talk_mod
 from .island import segments as island_segments
 from .music import players as music_players
 from .probability_rebalance import normalize_behavior_probs
@@ -26,13 +27,7 @@ DEFAULT_ANIMATION_GAP_SECONDS = 0.0
 DEFAULT_SELF_TALK_MIN_INTERVAL = 20.0
 DEFAULT_SELF_TALK_MAX_INTERVAL = 60.0
 DEFAULT_SELF_TALK_DURATION_SECONDS = 3.2
-DEFAULT_SELF_TALK_TEXTS = [
-    "\u597d\u5973\u5b69\u2026\u2026",
-    "\u597d\u6a21\u578b\u2026\u2026",
-    "\u6b27\u9cb8\u9cb8\u2026\u2026",
-    "\u4eca\u5929\u4e5f\u8981\u8ba4\u771f\u5de5\u4f5c\u5440\u3002",
-    "\u518d\u966a\u4f60\u4e00\u4f1a\u513f\u3002",
-]
+DEFAULT_SELF_TALK_TEXTS = list(self_talk_mod.default_texts_for(catalog.DEFAULT_CHARACTER))
 DEFAULT_SELF_TALK_BUBBLE_STYLE = "classic_top"
 # 自言自语出图概率（百分比 0~100）：先决定"这次出图还是出文本"，再在对应池里等权
 # 抽一条。默认 30%——图片目录常有几十张图，若与文本等权随机会让图片彻底压过文本
@@ -534,6 +529,10 @@ def _default_base():
     return Path.home() / ".config"
 
 
+APP_BASE_NAME = "dsh-agy-desktop-pet"
+LEGACY_APP_BASE_NAME = "dsh-pet-standalone"
+
+
 def _app_dir_name() -> str:
     """打包变体的独立数据目录名；源码运行时回退到共享目录。
 
@@ -546,10 +545,10 @@ def _app_dir_name() -> str:
 
         name = str(VARIANT).strip()
         if name:
-            return f"dsh-pet-standalone-{name}"
+            return f"{APP_BASE_NAME}-{name}"
     except Exception:
         pass
-    return "dsh-pet-standalone"
+    return APP_BASE_NAME
 
 
 APP_DIR_NAME = _app_dir_name()
@@ -615,15 +614,9 @@ def _clean_music_player_paths(value) -> dict:
     return cleaned
 
 
-def _clean_self_talk_texts(value):
-    if not isinstance(value, list):
-        return list(DEFAULT_SELF_TALK_TEXTS)
-    texts = []
-    for item in value:
-        text = str(item).strip()
-        if text and text not in texts:
-            texts.append(text[:120])
-    return texts or list(DEFAULT_SELF_TALK_TEXTS)
+def _clean_self_talk_texts(value, character_id: str | None = None):
+    cleaned = self_talk_mod.clean_texts(value)
+    return cleaned or self_talk_mod.default_texts_for(character_id)
 
 
 def _default_dynamic_island_data() -> dict:
@@ -896,6 +889,16 @@ def _clean_character_profiles(value) -> dict:
                     bindings[str(action_id)] = items
         entry = dict(profile)
         entry["click_talk_bindings"] = bindings
+        if "menu_easter_egg" in profile:
+            from . import character_easter_egg
+
+            cleaned_egg = character_easter_egg.clean_character_easter_egg(
+                profile.get("menu_easter_egg")
+            )
+            if cleaned_egg is not None:
+                entry["menu_easter_egg"] = cleaned_egg
+            else:
+                entry.pop("menu_easter_egg", None)
         cleaned[str(character_id)] = entry
     return cleaned
 
@@ -1038,6 +1041,7 @@ def _migrate_pet_profile_values(data: dict, raw: dict) -> None:
         data["click_sound_pack"] = (
             {"kind": "file", "id": "custom", "path": old_path}
             if old_path else _default_click_sound_pack())
+    data["self_talk_by_character"] = self_talk_mod.migrate_legacy_self_talk(raw)
 
 
 def _normalize_pet_profile_values(data: dict) -> None:
@@ -1051,13 +1055,18 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["self_talk_max_interval"] = max(minimum, maximum)
     data["self_talk_duration_seconds"] = _float_or_default(
         data.get("self_talk_duration_seconds"), DEFAULT_SELF_TALK_DURATION_SECONDS, 1.0, 300.0)
-    data["self_talk_image_dir"] = str(data.get("self_talk_image_dir") or "").strip()[:500]
     data["self_talk_image_scale"] = int(_float_or_default(data.get("self_talk_image_scale"), 100.0, 50.0, 300.0))
     data["self_talk_image_chance"] = int(_float_or_default(data.get("self_talk_image_chance"), float(DEFAULT_SELF_TALK_IMAGE_CHANCE), 0.0, 100.0))
     data["bubble_text_scale"] = int(_float_or_default(data.get("bubble_text_scale"), 100.0, 50.0, 300.0))
     data["self_talk_enabled"] = bool(data.get("self_talk_enabled", False))
     data["self_talk_speak_enabled"] = _bool_or_default(data.get("self_talk_speak_enabled"), False)
-    data["self_talk_texts"] = _clean_self_talk_texts(data.get("self_talk_texts"))
+    by_char = self_talk_mod.clean_self_talk_by_character(data.get("self_talk_by_character"))
+    eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+        data.get("character"), by_char
+    )
+    data["self_talk_by_character"] = by_char
+    data["self_talk_texts"] = eff_texts
+    data["self_talk_image_dir"] = eff_image_dir
     bubble_style = str(data.get("self_talk_bubble_style") or "")
     data["self_talk_bubble_style"] = bubble_style if bubble_style in SELF_TALK_BUBBLE_STYLES else DEFAULT_SELF_TALK_BUBBLE_STYLE
     data["click_sound_enabled"] = bool(data.get("click_sound_enabled", True))
@@ -1166,7 +1175,8 @@ class Config:
             "self_talk_image_chance": DEFAULT_SELF_TALK_IMAGE_CHANCE,  # 出图概率百分比（0~100）
             "bubble_text_scale": 100,  # 气泡文字显示尺寸百分比（50~300，100 = 默认；气泡与字号一起放大）
             "self_talk_texts": list(DEFAULT_SELF_TALK_TEXTS),
-            "self_talk_image_dir": "assets/big_blue_fat_fish",
+            "self_talk_by_character": {},
+            "self_talk_image_dir": self_talk_mod.default_image_dir_for(catalog.DEFAULT_CHARACTER),
             "self_talk_bubble_style": DEFAULT_SELF_TALK_BUBBLE_STYLE,
             # Existing event wording: legacy is deliberately the default.
             "dialogue_mode": "legacy",
@@ -1423,24 +1433,82 @@ class Config:
         }
 
     def _migrate_legacy_config(self, base) -> None:
-        """旧版各变体共用 %APPDATA%/dsh-pet-standalone；升级后首次运行时
-        把该目录的 config.json 与 sessions/ 一次性复制到变体独立目录，
-        避免用户设置与聊天会话“消失”。仅在新目录尚不存在时执行。"""
-        if self.instance_id:
-            return  # 多开实例不参与旧版迁移，避免把单开配置复制给每个实例
-        if APP_DIR_NAME == "dsh-pet-standalone" or self.path.exists():
+        """旧版或旧名称数据目录迁移到本项目目录，保留用户配置与资料。"""
+        if self.instance_id or self.path.exists():
             return
-        legacy = base / "dsh-pet-standalone"
-        if not (legacy / "config.json").is_file():
+        if APP_DIR_NAME.startswith(f"{APP_BASE_NAME}-"):
+            variant = APP_DIR_NAME[len(APP_BASE_NAME) + 1:]
+            candidates = [
+                base / f"{LEGACY_APP_BASE_NAME}-{variant}",
+                base / APP_BASE_NAME,
+                base / LEGACY_APP_BASE_NAME,
+            ]
+        elif APP_DIR_NAME == APP_BASE_NAME:
+            candidates = [base / LEGACY_APP_BASE_NAME]
+        else:
+            candidates = [base / APP_BASE_NAME, base / LEGACY_APP_BASE_NAME]
+        legacy = None
+        for cand in candidates:
+            if cand != self.dir and (cand / "config.json").is_file():
+                legacy = cand
+                break
+        if legacy is None:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+        try:
             shutil.copy2(legacy / "config.json", self.path)
-            src_sessions = legacy / "sessions"
-            if src_sessions.is_dir():
-                shutil.copytree(src_sessions, self.dir / "sessions", dirs_exist_ok=True)
         except OSError:
             pass
+        data_files = (
+            "overlay-active-pets.json",
+            "agy-events.jsonl",
+            "todo.json",
+            "todos.json",
+            "proactive_screen_state.json",
+            "proactive_screen_dryrun_state.json",
+        )
+        for name in data_files:
+            src = legacy / name
+            dst = self.dir / name
+            if not src.is_file() or dst.exists():
+                continue
+            try:
+                shutil.copy2(src, dst)
+            except OSError:
+                pass
+        for src in legacy.glob("config-slot-*.json"):
+            dst = self.dir / src.name
+            if not src.is_file() or dst.exists():
+                continue
+            try:
+                shutil.copy2(src, dst)
+            except OSError:
+                pass
+
+        def _copy_if_missing(source, target) -> str:
+            dst = Path(target)
+            if not dst.exists():
+                try:
+                    shutil.copy2(source, dst)
+                except OSError:
+                    pass
+            return str(dst)
+
+        for name in ("sessions", "characters", "memory", "island-extensions", "agent-events"):
+            src = legacy / name
+            dst = self.dir / name
+            if not src.is_dir():
+                continue
+            try:
+                shutil.copytree(
+                    src, dst, dirs_exist_ok=True,
+                    copy_function=_copy_if_missing,
+                )
+            except OSError:
+                pass
 
     def reload(self) -> bool:
         """从磁盘重读一份可信快照进内存；返回**这次有没有真的拿到**（既有调用方一律忽略）。
@@ -1531,6 +1599,7 @@ class Config:
             "show_dock_icon",
             "no_move",
             "character",
+            "agent_source",
             "spawn_inherit_size",
             "spawn_scale",
             "spawn_inherit_dynamic_island",
@@ -1552,6 +1621,7 @@ class Config:
             "self_talk_min_interval",
             "self_talk_max_interval",
             "self_talk_texts",
+            "self_talk_by_character",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -1687,6 +1757,7 @@ class Config:
             "network_probe_interval_seconds",
             "network_info_menu_enabled",
             "collision_enabled",
+            "dual_pet_interaction_enabled",
             "collision_restitution",
             "collision_friction",
             "collision_mass_scale",
@@ -1716,8 +1787,6 @@ class Config:
             self.data["proactive_screen"] = _merge_proactive_screen_data(raw["proactive_screen"])
         if "agent_link" in raw:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
-        if "dual_pet_interaction_enabled" in raw:
-            self.data["dual_pet_interaction_enabled"] = raw["dual_pet_interaction_enabled"]
         if "file_interpret" in raw:
             self.data["file_interpret"] = _merge_file_interpret_data(raw["file_interpret"])
         self._migrate_click_sound_config(raw)
@@ -2306,7 +2375,41 @@ class Config:
         self.save()
 
     def set(self, key, value):
-        self.data[key] = value
+        if key == "self_talk_texts":
+            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+                self.data.get("self_talk_by_character"),
+                self.data.get("character"),
+                texts=value,
+            )
+            self.data["self_talk_by_character"] = by_char
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        elif key == "self_talk_image_dir":
+            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+                self.data.get("self_talk_by_character"),
+                self.data.get("character"),
+                image_dir=value,
+            )
+            self.data["self_talk_by_character"] = by_char
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        elif key == "self_talk_by_character":
+            by_char = self_talk_mod.clean_self_talk_by_character(value)
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), by_char
+            )
+            self.data["self_talk_by_character"] = by_char
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        elif key == "character":
+            self.data[key] = value
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                value, self.data.get("self_talk_by_character")
+            )
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        else:
+            self.data[key] = value
         before_normalize = copy.deepcopy(self.data)
         if key in {
             "playback_speed",
@@ -2326,6 +2429,7 @@ class Config:
             "self_talk_min_interval",
             "self_talk_max_interval",
             "self_talk_texts",
+            "self_talk_by_character",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -2343,6 +2447,8 @@ class Config:
             "click_sound_volume",
             "collision_sound_enabled",
             "collision_sound_volume",
+            "agent_source",
+            "dual_pet_interaction_enabled",
             "slingshot_enabled",
             "throw_strength",
             "drop_gravity",

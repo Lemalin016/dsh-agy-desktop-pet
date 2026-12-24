@@ -36,7 +36,7 @@ def _window_with_long_history(tmp_path: Path):
 
     cfg = Config(tmp_path)
     store = SessionStore(cfg.dir)
-    session = store.create("shenshen", "openai-main", "sys")
+    session = store.create("dsh1", "openai-main", "sys")
     rng = random.Random(1)
     for i in range(20):
         session.messages.append(ChatMessage("user", f"问题 {i} " + "这是一个问题。" * rng.randint(1, 30)))
@@ -45,7 +45,7 @@ def _window_with_long_history(tmp_path: Path):
     store.save(session)
     if hasattr(store, "flush"):
         store.flush()
-    return ChatWindow(cfg, "shenshen")
+    return ChatWindow(cfg, "dsh1")
 
 
 def _last_bubble_geometry(win):

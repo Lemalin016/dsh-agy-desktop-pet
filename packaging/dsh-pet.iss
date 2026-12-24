@@ -1,33 +1,33 @@
 ; -*- mode: ini -*-
-; Generic dsh-pet-standalone onedir installer (Inno Setup 6)
+; Generic dsh-agy-desktop-pet onedir installer (Inno Setup 6)
 ;
 ; Compile (defaults build the webm-chat variant):
 ;   E:\tools\InnoSetup6\ISCC.exe packaging\dsh-pet.iss
 ;
 ; Other variants (override defines on the command line):
-;   E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-webm `
-;       /DMyAppExeName=dsh-pet-standalone-webm.exe `
-;       /DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm `
-;       /DMyAppId=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx `
-;       /DMyAppDisplay="dsh-pet-standalone (WebM)" packaging\dsh-pet.iss
+;   E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-agy-desktop-pet-webm `
+;       /DMyAppExeName=dsh-agy-desktop-pet-webm.exe `
+;       /DMyAppDir=..\dist-onedir\dsh-agy-desktop-pet-webm `
+;       /DMyAppId={{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17} `
+;       /DMyAppDisplay="DSH-AGY Desktop Pet (WebM)" packaging\dsh-pet.iss
 ;
 ; Output: dist-onedir\<shortname>-setup.exe
 
 #ifndef MyAppShortName
-#define MyAppShortName "dsh-pet-standalone-webm-chat"
+#define MyAppShortName "dsh-agy-desktop-pet-webm-chat"
 #endif
 #ifndef MyAppExeName
-#define MyAppExeName "dsh-pet-standalone-webm-chat.exe"
+#define MyAppExeName "dsh-agy-desktop-pet-webm-chat.exe"
 #endif
 #ifndef MyAppDir
-#define MyAppDir "..\dist-onedir\dsh-pet-standalone-webm-chat"
+#define MyAppDir "..\dist-onedir\dsh-agy-desktop-pet-webm-chat"
 #endif
 #ifndef MyAppId
 ; NOTE: value must include the double-brace escaping required by AppId ({{GUID})
-#define MyAppId "{{3424d6cc-af3c-4383-8797-ab520b923aa6}"
+#define MyAppId "{{8f4a2b7e-6c1d-4e95-a3d2-7b8e1c5f9a04}"
 #endif
 #ifndef MyAppDisplay
-#define MyAppDisplay "dsh-pet-standalone (WebM Chat)"
+#define MyAppDisplay "DSH-AGY Desktop Pet (WebM Chat)"
 #endif
 #ifndef MyAppVersion
 ; 默认版本与 pet/__init__.py 的 __version__ 一致；CI 构建时通过
@@ -39,7 +39,7 @@
 AppId={#MyAppId}
 AppName={#MyAppDisplay}
 AppVersion={#MyAppVersion}
-AppPublisher=merzlin
+AppPublisher=Lemalin016
 ; 安装包图标（待机封面帧生成，scripts/make_icon.py）
 SetupIconFile=..\assets\icon.ico
 ; Per-user install, no admin needed; user may pick any drive in the wizard
@@ -70,11 +70,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#MyAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppShortName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppShortName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppDisplay}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppDisplay}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppShortName}}"; Flags: nowait postinstall
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppDisplay}}"; Flags: nowait postinstall
 
 ; 注：这里刻意没有 [UninstallDelete]。
 ; 旧版有一条 `Type: filesandordirs; Name: "{app}\_MEI*"`，是按名字通配删除——
@@ -101,7 +101,7 @@ begin
   CleanupExe := ExpandConstant('{app}\{#MyAppExeName}');
   if not FileExists(CleanupExe) then
   begin
-    Log('dsh-pet uninstall cleanup skipped: executable not found: ' + CleanupExe);
+    Log('dsh-agy-desktop-pet uninstall cleanup skipped: executable not found: ' + CleanupExe);
     exit;
   end;
   { 工作目录先取系统临时目录：onefile 形态会用 --runtime-tmpdir 在当前目录解包，
@@ -114,12 +114,12 @@ begin
           SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     if ResultCode = 0 then
-      Log('dsh-pet uninstall cleanup finished (exit 0)')
+      Log('dsh-agy-desktop-pet uninstall cleanup finished (exit 0)')
     else
     begin
-      Log('dsh-pet uninstall cleanup failed for some steps (exit '
+      Log('dsh-agy-desktop-pet uninstall cleanup failed for some steps (exit '
         + IntToStr(ResultCode) + ')');
-      SuppressibleMsgBox('dsh-pet uninstall cleanup did not fully succeed (exit code '
+      SuppressibleMsgBox('dsh-agy-desktop-pet uninstall cleanup did not fully succeed (exit code '
         + IntToStr(ResultCode) + '). Autostart, Claude hooks or the DSH bridge plugin'
         + ' may still be present; see uninstall-cleanup.log in the configuration'
         + ' directory for details.', mbError, MB_OK, IDOK);
@@ -127,8 +127,8 @@ begin
   end
   else
   begin
-    Log('dsh-pet uninstall cleanup could not start: ' + SysErrorMessage(ResultCode));
-    SuppressibleMsgBox('Could not run the dsh-pet uninstall cleanup program: '
+    Log('dsh-agy-desktop-pet uninstall cleanup could not start: ' + SysErrorMessage(ResultCode));
+    SuppressibleMsgBox('Could not run the dsh-agy-desktop-pet uninstall cleanup program: '
       + SysErrorMessage(ResultCode), mbError, MB_OK, IDOK);
   end;
 end;

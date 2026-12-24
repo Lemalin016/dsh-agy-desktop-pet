@@ -247,7 +247,7 @@ def _make_pack(tmp_path: Path) -> Path:
 
 def test_library_prefers_frameseq_clip(tmp_path):
     videos = _make_pack(tmp_path)
-    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+    lib = MovieLibrary(character_id="dsh1", asset_dir=videos,
                        prewarm_enabled=False)
     try:
         assert "x" in lib._frameseq_dirs
@@ -274,7 +274,7 @@ def test_library_ignores_unstamped_legacy_frames_dir(tmp_path):
     meta.pop("source_sha256", None)
     (legacy / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
-    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+    lib = MovieLibrary(character_id="dsh1", asset_dir=videos,
                        prewarm_enabled=False)
     try:
         assert lib._frameseq_dirs == {}
@@ -292,7 +292,7 @@ def test_library_without_frameseq_keeps_webm_path(tmp_path):
     videos = tmp_path / "videos"
     (videos / "idle").mkdir(parents=True)
     (videos / "idle" / "x.webm").write_bytes(b"placeholder")
-    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+    lib = MovieLibrary(character_id="dsh1", asset_dir=videos,
                        prewarm_enabled=False)
     assert lib._frameseq_dirs == {}
     clip = lib.movie("x")
@@ -806,7 +806,7 @@ def test_library_shutdown_closes_frameseq_clip_and_retires_worker(tmp_path):
     import shiboken6
 
     videos = _make_pack(tmp_path)
-    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+    lib = MovieLibrary(character_id="dsh1", asset_dir=videos,
                        prewarm_enabled=False)
     try:
         clip = lib.movie("x")
@@ -955,7 +955,7 @@ def _drop_library_without_shutdown(videos):
 
     before_clips = len(fs._LIVE_CLIPS)
     before_workers = len(fs._LIVE_WORKERS)
-    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+    lib = MovieLibrary(character_id="dsh1", asset_dir=videos,
                        prewarm_enabled=False)
     clip = lib.movie("x")
     assert isinstance(clip, FrameSeqClip)

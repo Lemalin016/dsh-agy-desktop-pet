@@ -173,28 +173,28 @@ class TestRollNext:
              "acts": ["写代码", "吃白饭"], "moves": [catalog.MOVES[0], "漂浮踏步"]}
 
     def test_acts_branch(self, monkeypatch):
-        # roll=0.5 → <0.80 动作池
+        # roll=0.5 → <0.66 动作池
         import random as _random
         monkeypatch.setattr(_random, "random", lambda: 0.5)
         monkeypatch.setattr(_random, "choice", lambda lst: lst[0])
         assert roll_next(self.POOLS) == "写代码"
 
     def test_idle_branch(self, monkeypatch):
-        # roll=0.1 → <0.30 待机
+        # roll=0.05 → <0.10 待机
         import random as _random
-        monkeypatch.setattr(_random, "random", lambda: 0.1)
+        monkeypatch.setattr(_random, "random", lambda: 0.05)
         monkeypatch.setattr(_random, "choice", lambda lst: lst[0])
         assert roll_next(self.POOLS) == catalog.IDLE
 
     def test_turn_branch(self, monkeypatch):
-        # roll=0.35 → <0.40 转向
+        # roll=0.15 → [0.10, 0.18) 转向
         import random as _random
-        monkeypatch.setattr(_random, "random", lambda: 0.35)
+        monkeypatch.setattr(_random, "random", lambda: 0.15)
         monkeypatch.setattr(_random, "choice", lambda lst: lst[0])
         assert roll_next(self.POOLS) == catalog.TURN
 
     def test_move_branch_no_exclude(self, monkeypatch):
-        # roll=0.9 → >=0.80 移动；move 分支与 _try_move 一致不应用 exclude
+        # roll=0.9 → >=0.66 移动；move 分支与 _try_move 一致不应用 exclude
         import random as _random
         monkeypatch.setattr(_random, "random", lambda: 0.9)
         monkeypatch.setattr(_random, "choice", lambda lst: lst[0])
@@ -462,8 +462,9 @@ class TestWindowPredictivePrewarm:
         assert pp.prediction is not None
         # 交互打断：_switch 换掉 self.anim（预测自然作废，不手动清状态）
         win._switch("待机呼吸休闲")
-        # 待机临近结束且掷骰落在待机分支（不建新预测）→ 残留旧预测被消费作废
-        _set_random(monkeypatch, 0.1)
+        # 待机临近结束且掷骰落在待机分支（<0.10，仅单待机名与 exclude 撞名）
+        # → 预测被消费作废（miss_invalid）
+        _set_random(monkeypatch, 0.05)
         win._on_frame("待机呼吸休闲", 9)  # 末帧 → _pick_next → consume 作废
         assert pp.counts["miss_invalid"] == 1
         assert pp.counts["hit"] == 0
@@ -537,10 +538,10 @@ class TestWindowPredictivePrewarm:
 
 class TestDistributionParity:
     """P1-1/P1-2 红绿锚点：预测消费链的动画分布必须与 HEAD 现场单掷一致
-    （30% 待机 / 10% 转向 / 40% 动作 / 20% 移动）。
+    （10% 待机 / 8% 转向 / 48% 动作 / 34% 移动，catalog 默认阈值 0.10/0.18/0.66）。
 
-    修复前（拒收 idle/turn 并在 lead 窗口内逐帧重掷）稳态分布漂到
-    ≈1%/0.4%/67%/31%，本测试直接钉死该回归。
+    若拒收 idle/turn 并在 lead 窗口内逐帧重掷，稳态分布会显著漂离基线；
+    本测试直接钉死该回归。
     """
 
     def test_prediction_chain_distribution_matches_baseline(self):
@@ -580,10 +581,10 @@ class TestDistributionParity:
         finally:
             _r.setstate(rng_state)
         total = chains
-        assert abs(counts["i"] / total - 0.30) < 0.015, counts
-        assert abs(counts["t"] / total - 0.10) < 0.010, counts
-        assert abs(counts["a"] / total - 0.40) < 0.015, counts
-        assert abs(counts["m"] / total - 0.20) < 0.015, counts
+        assert abs(counts["i"] / total - 0.10) < 0.015, counts
+        assert abs(counts["t"] / total - 0.08) < 0.010, counts
+        assert abs(counts["a"] / total - 0.48) < 0.015, counts
+        assert abs(counts["m"] / total - 0.34) < 0.015, counts
 
     def test_move_product_exempt_from_exclude_check(self):
         """P2-3：当前动画是移动名时，预测同名 move 产物是合法结局

@@ -90,7 +90,7 @@ QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q -p no:cacheprovi
 ```
 
 环境：Windows / `.venv` Python 3.13.7 + PySide6、`QT_QPA_PLATFORM=offscreen`、
-真素材 `assets/characters/shenshen`（**106 段**，帧序列世代齐全）、`PET_FRAMESEQ=0`。
+真素材 `assets/characters/dsh1`（**106 段**，帧序列世代齐全）、`PET_FRAMESEQ=0`。
 「改动前」= 同一进程内把 `lookup_shared_media` 与 `shared_first_frame` 打回 no-op
 （**等价改动前的代码路径**，不是另一份构建）。
 
@@ -140,7 +140,7 @@ QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q -p no:cacheprovi
 1. **本批验证时未做真机（可见窗口）验证（已于 2026-10-01 补齐三实例同屏实机截图，见文末「第二轮补充」）**——证据报告自述「本批派发禁止起桌宠/全量套件，
    故证据为 **offscreen 实例 + 探针脚本**；真机可见窗口下的观感（点击首帧、切角色）尚未由人眼确认」。
    **这条是诚实的空白，不是遗漏。**
-2. **真素材真路径**：全部口径都用真素材 `assets/characters/shenshen`（106 段、帧序列世代齐全）
+2. **真素材真路径**：全部口径都用真素材 `assets/characters/dsh1`（106 段、帧序列世代齐全）
    与**真的** `MovieLibrary` / `WebMClip` / `FrameSeqClip`；「改动前」由关掉两条共享通路实现
    （`-p old_path_plugin`），因此前后对比是**同一进程、同一素材、同一策略**。
 3. **部署时间序（本批之后确实出包）**：`D:/dsh-pet/dsh-pet-standalone-webm-chat.exe` mtime **09-29 15:52**、
@@ -197,11 +197,11 @@ QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q -p no:cacheprovi
 ## 第二轮补充（2026-10-01）：可见窗口实机证据
 
 原报告 §五 登记的「没有可见窗口验证」已补：部署宠（D:\dsh-pet，本分支构建）当前
-**三只 shenshen 同屏**（同一角色三实例）。**静态截图只支撑「某时刻三实例同屏渲染正确」**；「各自独立播放、无错帧/闪屏、
+**三只 dsh1 同屏**（同一角色三实例）。**静态截图只支撑「某时刻三实例同屏渲染正确」**；「各自独立播放、无错帧/闪屏、
 共享对象身份」由 `tests/test_library_shared_media.py` 14 条覆盖承担（复跑全绿）——
 「共享」机制在画面上不可观测，单张静帧不支撑任何时间性结论。
 证据图：`.scratch/pr-review/evidence-shared-media-3pets.png`（2026-10-01 09:4x 实机截取，
 1568×882 缩放图，部署显示环境 2560×1440）。
 
-配套运行证据：同实例日志「素材加载完成：shenshen 106 段动画」+「帧序列映射 106 段」
+配套运行证据：同实例日志「素材加载完成：dsh1 106 段动画」+「帧序列映射 106 段」
 （供给零失败），即共享视图下 106 段全部按世代采纳播放。

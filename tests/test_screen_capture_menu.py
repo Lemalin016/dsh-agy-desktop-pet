@@ -43,7 +43,7 @@ def _isolate_os_touching_menus(monkeypatch):
     from pet.context_menus import shared as menu_shared
 
     monkeypatch.setattr(menu_shared.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["dsh1"])
 
 
 class _FakeConfig:
@@ -51,7 +51,7 @@ class _FakeConfig:
         self.values = {
             "context_menu_layout": None,
             "context_menu_appearance": {"theme": "light"},
-            "character": "shenshen",
+            "character": "dsh1",
             "agent_link": {},
         }
 

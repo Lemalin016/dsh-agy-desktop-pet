@@ -43,6 +43,12 @@ def allocate_slot(config_dir=None, *, active_slots=(), max_slots=MAX_SCAN_SLOTS)
     return profiles.allocate_slot(active_slots=active_slots, max_slot=max_slots)
 
 
+def allocate_slot_for_character(config_dir=None, character_id="", *,
+                                active_slots=(), max_slots=MAX_SCAN_SLOTS):
+    return profiles.allocate_slot_for_character(
+        config_dir, character_id, active_slots=active_slots, max_slot=max_slots)
+
+
 def _load_slot_config(config_dir, slot_id):
     return dict(profiles.read_slot_profile(config_dir, slot_id).data)
 

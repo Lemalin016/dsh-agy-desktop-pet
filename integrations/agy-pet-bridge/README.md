@@ -6,9 +6,9 @@ Hooks 传入的 stdin JSON（或 `--event/--tool/--message` 命令行参数）�
 
 ## 事件文件位置
 
-- Windows：`%APPDATA%/dsh-pet-standalone-webm-chat/agy-events.jsonl`
-- macOS：`~/Library/Application Support/dsh-pet-standalone-webm-chat/agy-events.jsonl`
-- 其他平台：`${XDG_CONFIG_HOME:-~/.config}/dsh-pet-standalone-webm-chat/agy-events.jsonl`
+- Windows：`%APPDATA%/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl`
+- macOS：`~/Library/Application Support/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl`
+- 其他平台：`${XDG_CONFIG_HOME:-~/.config}/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl`
 
 覆盖方式（优先级：`--path` > 环境变量 > 默认路径）：
 
@@ -85,14 +85,14 @@ python integrations/agy-pet-bridge/agy_hook.py --event idle
 '{"event":"error","message":"模拟失败"}' | python integrations/agy-pet-bridge/agy_hook.py
 
 # 查看写入结果（最近 5 条）
-Get-Content "$env:APPDATA\dsh-pet-standalone-webm-chat\agy-events.jsonl" -Tail 5
+Get-Content "$env:APPDATA\dsh-agy-desktop-pet-webm-chat\agy-events.jsonl" -Tail 5
 ```
 
 ```bash
 # macOS / Linux
 python integrations/agy-pet-bridge/agy_hook.py --event PreToolUse --tool run_command
 echo '{"event":"error","message":"模拟失败"}' | python integrations/agy-pet-bridge/agy_hook.py
-tail -n 5 "${XDG_CONFIG_HOME:-$HOME/.config}/dsh-pet-standalone-webm-chat/agy-events.jsonl"
+tail -n 5 "${XDG_CONFIG_HOME:-$HOME/.config}/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl"
 ```
 
 ## 文件截断

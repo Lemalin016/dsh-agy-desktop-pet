@@ -41,11 +41,11 @@ def _make_frames(dir_path: Path, count: int = 4, size: tuple[int, int] = (32, 24
 
 def _sourceless_pack(tmp_path: Path, *, frames: int = 4) -> Path:
     """``<char>/character.json`` + ``<char>/anim/idle/待机/``，**没有 videos 目录**。"""
-    root = tmp_path / "chars" / "shenshen"
+    root = tmp_path / "chars" / "dsh1"
     clip_dir = root / "anim" / "idle" / "待机"
     _make_frames(clip_dir, count=frames)
     index = {
-        "schema": 1, "id": "shenshen", "name": "深深",
+        "schema": 1, "id": "dsh1", "name": "大肥鱼",
         "canvas": [640, 360], "fps": 24.0,
         "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core", "extra"],
@@ -74,7 +74,7 @@ def _close_all(lib: MovieLibrary) -> None:
 
 def test_library_builds_from_sourceless_pack(tmp_path):
     root = _sourceless_pack(tmp_path)
-    lib = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                        prewarm_enabled=False)
     try:
         assert lib.media_type == "frameseq"
@@ -98,7 +98,7 @@ def test_sourceless_clip_with_wrong_frame_count_is_not_adopted(tmp_path):
     d = root / "anim" / "idle" / "待机"
     for p in sorted(d.glob("f_*.webp"))[2:]:
         p.unlink()
-    lib = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                        prewarm_enabled=False)
     try:
         assert "待机" not in lib._frameseq_dirs
@@ -113,7 +113,7 @@ def test_illegal_index_raises_clear_error(tmp_path):
     root = _sourceless_pack(tmp_path)
     (root / cp.INDEX_NAME).write_text('{"schema": 99}', encoding="utf-8")
     with pytest.raises(FileNotFoundError) as excinfo:
-        MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+        MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                      prewarm_enabled=False)
     assert "索引非法" in str(excinfo.value)
 
@@ -146,10 +146,10 @@ def test_sibling_library_keeps_pack_index_after_shared_adopt(tmp_path):
     → 无源包在多宠场景下动作集被清空。
     """
     root = _sourceless_pack(tmp_path)
-    a = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    a = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                      prewarm_enabled=False)
     try:
-        b = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+        b = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                          prewarm_enabled=False)
         try:
             assert b._pack_index is not None, "兄弟库必须拿到包索引"
@@ -184,7 +184,7 @@ def test_action_pool_excludes_unplayable_index_entries(tmp_path):
     })
     idx_path.write_text(_json.dumps(idx, ensure_ascii=False), encoding="utf-8")
 
-    lib = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                        prewarm_enabled=False)
     try:
         assert lib.names() == ["待机"], "坏段不可播放"
@@ -214,7 +214,7 @@ def test_startup_recovery_commits_crashed_install(tmp_path):
             "frames": 4, "key_every": 12, "part": "extra",
             "content_sha": sha, "bytes": 1}]},
     })
-    lib = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                        prewarm_enabled=False)
     try:
         assert "新段" in lib.names(), "启动前滚后该段必须可播"
@@ -243,7 +243,7 @@ def test_first_install_crash_is_recovered_before_discovery(tmp_path, monkeypatch
     (root / _catalog.character_pack_dirs.__name__ and root / "character.json").unlink()
     _pd._write_journal(root, {
         "schema": 1, "archive": "extra", "phase": "merge",
-        "part_doc": {"schema": 1, "id": "shenshen", "name": "深深",
+        "part_doc": {"schema": 1, "id": "dsh1", "name": "大肥鱼",
                      "canvas": [640, 360], "fps": 24.0,
                      "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
                      "clips": [{"name": "新段", "category": "random",
@@ -254,7 +254,7 @@ def test_first_install_crash_is_recovered_before_discovery(tmp_path, monkeypatch
     # 发现链指向临时根（真实实现读 exe/cwd 下的 characters/）
     monkeypatch.setattr(_catalog, "external_character_dirs", lambda: [tmp_path / "chars"])
 
-    lib = MovieLibrary(character_id="shenshen", asset_dir=root / "videos",
+    lib = MovieLibrary(character_id="dsh1", asset_dir=root / "videos",
                        prewarm_enabled=False)
     try:
         assert "新段" in lib.names(), "首次安装的事务必须在起库时被前滚进来"

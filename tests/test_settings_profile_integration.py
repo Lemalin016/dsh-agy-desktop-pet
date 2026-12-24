@@ -421,7 +421,7 @@ def _dirty_profile(main: Config, slot: int = 1) -> None:
     """给某只宠一份"用户改过"的档案：偏好 + 位置 + 本地旗标。"""
     assert pet_profiles.write_profile_settings(
         main.dir, slot,
-        {"scale": 1.6, "self_talk_enabled": True, "character": "shenshen",
+        {"scale": 1.6, "self_talk_enabled": True, "character": "dsh1",
          "playback_speed": 2.0},
         user_customized=True).status == "ok"
     assert pet_profiles.write_profile_geometry(

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """DeepSeek 余额查询模块测试。"""
 
+import calendar
 import io
 import json
 import urllib.error
@@ -206,6 +207,25 @@ def test_friday_evening_next_peak_skips_weekend():
 # 官方口径仍是空闲——不是工作日高峰。
 
 
+def _first_uncovered_holiday_year() -> int:
+    """第一个整年都不在内嵌节假日安排表中的年份。
+
+    lunar-python 的数据覆盖范围随版本升级扩展（1.5.0 已覆盖到 2027-10-09），
+    所以表外年份必须动态找，不能把某一年写死成「表外」。
+    """
+    from lunar_python.util import HolidayUtil
+
+    for year in range(2026, 2201):
+        covered = any(
+            HolidayUtil.getHoliday(year, month, day) is not None
+            for month in range(1, 13)
+            for day in range(1, calendar.monthrange(year, month)[1] + 1)
+        )
+        if not covered:
+            return year
+    raise AssertionError("找不到节假日安排表覆盖范围之外的年份")
+
+
 def test_statutory_holiday_name_reports_free_days_only():
     """festival_calendar 的节假日边界：只认放假日，补班日与表外日期返回 None。"""
     from pet.festival.calendar import statutory_holiday_name
@@ -214,8 +234,8 @@ def test_statutory_holiday_name_reports_free_days_only():
     assert statutory_holiday_name(date(2026, 2, 16)) == "春节"
     # 调休补班的周六（2026-10-10）是上班日，不属于放假日
     assert statutory_holiday_name(date(2026, 10, 10)) is None
-    # 内嵌安排表之外（2026-10-11 起）降级为 None = 「未知」，不是「确认上班」
-    assert statutory_holiday_name(date(2027, 1, 1)) is None
+    # 内嵌安排表之外降级为 None = 「未知」，不是「确认上班」；表外年份动态定位
+    assert statutory_holiday_name(date(_first_uncovered_holiday_year(), 1, 1)) is None
 
 
 def test_statutory_holidays_are_idle_all_day():
@@ -276,16 +296,26 @@ def test_format_switch_time_same_iso_week_uses_bare_weekday():
 
 
 def test_pricing_degrades_without_holiday_calendar_data():
-    """2027 起 HolidayUtil 无内嵌数据：不抛异常，退回星期规则。"""
-    # 2027-01-01 是周五，表外日期按工作日高峰判
-    assert balance.deepseek_pricing_tier(_bj(10, day=1, month=1, year=2027)) == "peak"
-    assert balance.deepseek_pricing_tier(_bj(13, day=1, month=1, year=2027)) == "idle"
+    """表外年份 HolidayUtil 无内嵌数据：不抛异常，退回星期规则。"""
+    uncovered = _first_uncovered_holiday_year()
+    weekday = date(uncovered, 1, 1)
+    while weekday.weekday() >= 5:
+        weekday += timedelta(days=1)
+    # 表外的工作日按工作日高峰判
+    assert balance.deepseek_pricing_tier(
+        _bj(10, day=weekday.day, month=weekday.month, year=weekday.year)) == "peak"
+    assert balance.deepseek_pricing_tier(
+        _bj(13, day=weekday.day, month=weekday.month, year=weekday.year)) == "idle"
     # 周末规则与表无关
-    assert balance.deepseek_pricing_tier(_bj(10, day=2, month=1, year=2027)) == "idle"
+    weekend = weekday + timedelta(days=(5 - weekday.weekday()))
+    assert balance.deepseek_pricing_tier(
+        _bj(10, day=weekend.day, month=weekend.month, year=weekend.year)) == "idle"
     # 切换扫描同样可用（不因表耗尽而抛错）
-    tier, when = balance._next_pricing_switch(_bj(10, day=1, month=1, year=2027))
+    tier, when = balance._next_pricing_switch(
+        _bj(10, day=weekday.day, month=weekday.month, year=weekday.year))
     assert tier == "idle"
-    assert when.date() == date(2027, 1, 1)
+    assert when.date() == weekday
+    assert (when.hour, when.minute) == (12, 0)
 
 
 def test_chat_session_title_roundtrip():

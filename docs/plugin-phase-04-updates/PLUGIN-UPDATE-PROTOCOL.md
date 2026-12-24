@@ -20,11 +20,11 @@ DLC 使用独立 `plugins-index.json`。DLC 下载、staging、激活和回滚�
   "catalog_version": "2026.09.24",
   "plugins": [
     {
-      "id": "official.character.shenshen",
+      "id": "official.character.dsh1",
       "version": "1.0.0",
       "core_requires": ">=5.0.0,<6.0.0",
       "platforms": ["windows", "macos", "linux"],
-      "urls": ["https://example.invalid/shenshen-1.0.0.zip"],
+      "urls": ["https://example.invalid/dsh1-1.0.0.zip"],
       "size": 123456,
       "sha256": "...",
       "signature": "...",

@@ -22,7 +22,7 @@ import pet.catalog as catalog
 from pet import window_placement
 from pet.window import PetWindow, _content_frame_rect
 
-# shenshen manifest 声明的身体框（源像素，640×360 画布，已镜像对称化；
+# dsh1 manifest 声明的身体框（源像素，640×360 画布，已镜像对称化；
 # alpha≥128 紧致口径，与用户视觉感知的"角色边缘"一致）
 BOX = (212, 60, 428, 330)
 AVAIL = QRect(70, 27, 1850, 1053)  # 本机 GNOME 工作区（左 dock 70、顶栏 27）
@@ -67,7 +67,7 @@ class FakePet:
         self._capture_headroom = 0
         self._draw_delta = QPoint(0, 0)
         self._collision_local_bounds = None
-        self.cfg = _Config(character="shenshen")
+        self.cfg = _Config(character="dsh1")
         self._screen = _Screen(avail)
         self._x, self._y = 0, 0
         self.mask_syncs = 0

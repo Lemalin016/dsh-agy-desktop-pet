@@ -9,7 +9,7 @@
     assets/characters/<id>/frameseq/<folder>/<stem>.g<源戳12>/f_0001.webp + meta.json
 
 用法：
-    python tools/convert_frameseq.py [--character shenshen] [--force]
+    python tools/convert_frameseq.py [--character dsh1] [--force]
                                      [--include random,events]
 幂等：当前源已有**同档位**的可用世代目录（名字戳与 meta 戳自洽、帧数与磁盘相符、
 encoder 串与本目录档位一致）即跳过；--force 全量重转。
@@ -45,7 +45,7 @@ __all__ = ["HOT_FOLDERS", "REPO_ROOT", "clip_out_dir", "convert_clip",
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="帧序列转换器（B 档）")
-    parser.add_argument("--character", default="shenshen")
+    parser.add_argument("--character", default="dsh1")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--include", default="",
                         help="逗号分隔的额外目录（默认只转热集 idle/move/turn/click/drag；"

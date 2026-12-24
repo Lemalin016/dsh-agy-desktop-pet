@@ -35,7 +35,7 @@ python tools/convert_frameseq.py --character <角色id> --include random,events
 ## 2. 打包 + 发布门（一条命令）
 
 ```powershell
-python scripts/build_character_pack.py --character shenshen --version 2.0.0 `
+python scripts/build_character_pack.py --character dsh1 --version 2.0.0 `
     --url-base "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/assets-v1"
 ```
 
@@ -54,11 +54,11 @@ python scripts/build_character_pack.py --character shenshen --version 2.0.0 `
 临时目录，过解包预算 / 结构校验 / 发行身份 / 逐段摘要 / 首尾帧真实解码 + 画布比对 /
 运行时采纳闸门，最后查 core 闭包——**全过才生成清单**。
 
-输出（以 shenshen 2.0.0 为例）：
+输出（以 dsh1 2.0.0 为例）：
 
 ```
-dist-packs/shenshen-2.0.0-base-640x360.core.zip      （日常动作，~138MB）
-dist-packs/shenshen-2.0.0-base-640x360.extra1~6.zip  （其余动作，各 ~250MB）
+dist-packs/dsh1-2.0.0-base-640x360.core.zip      （日常动作，~138MB）
+dist-packs/dsh1-2.0.0-base-640x360.extra1~6.zip  （其余动作，各 ~250MB）
 packs-index.json（仓库根，自动并入新包）
 ```
 
@@ -82,7 +82,7 @@ gh release upload assets-v1 dist-packs/*.zip --clobber
 
 ```powershell
 git add packs-index.json
-git commit -m "assets: 发布 shenshen 2.0.0 素材包"
+git commit -m "assets: 发布 dsh1 2.0.0 素材包"
 git push
 ```
 

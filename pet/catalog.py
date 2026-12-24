@@ -62,8 +62,8 @@ SCALE_STEPS = (0.5, 0.72, 0.85, 1.0)
 
 # ---------------------------------------------------------------- 多形象
 # 当前内置形象与未来扩展形象 ID（目录名建议使用稳定 ASCII）
-DEFAULT_CHARACTER = 'shenshen'
-CHARACTERS = ('shenshen',)
+DEFAULT_CHARACTER = 'dsh1'
+CHARACTERS = ('dsh1',)
 MANIFEST_FILENAME = 'manifest.json'
 # videos 下的分类子目录
 DIR_IDLE = 'idle'
@@ -194,7 +194,7 @@ def user_characters_dir() -> Path:
     cwd 随启动方式漂移（装上但换个启动方式就找不到——终审点名）。
     """
     from . import config as _config  # 延迟导入防环：config 顶层 import catalog
-    app_dir_name = getattr(_config, 'APP_DIR_NAME', 'dsh-pet-standalone')
+    app_dir_name = getattr(_config, 'APP_DIR_NAME', 'dsh-agy-desktop-pet')
     return _data_character_dirs(app_dir_name)[0]
 
 
@@ -217,11 +217,13 @@ def external_character_dirs() -> list[Path]:
     dirs.append(base / 'characters')
 
     from . import config as _config  # 延迟导入防环：config 顶层 import catalog
-    app_dir_name = getattr(_config, 'APP_DIR_NAME', 'dsh-pet-standalone')
-    dirs.extend(_data_character_dirs(app_dir_name))
-    # 非变体旧目录兜底：老用户已放入的角色不能因为变体拆分而丢
-    if app_dir_name != 'dsh-pet-standalone':
-        dirs.extend(_data_character_dirs('dsh-pet-standalone'))
+    app_dir_name = getattr(_config, 'APP_DIR_NAME', 'dsh-agy-desktop-pet')
+    names = [app_dir_name, 'dsh-agy-desktop-pet']
+    if app_dir_name.startswith('dsh-agy-desktop-pet-'):
+        names.append('dsh-pet-standalone-' + app_dir_name[len('dsh-agy-desktop-pet-'):])
+    names.append('dsh-pet-standalone')
+    for name in dict.fromkeys(names):
+        dirs.extend(_data_character_dirs(name))
     return dirs
 
 
@@ -384,12 +386,21 @@ def resolve_character_video_dir(character_id: str) -> Path:
 
 
 def list_available_characters() -> list[str]:
-    """返回可切换角色列表：内置角色 + 外部目录中额外检测到的角色。
+    """返回可切换角色列表：仅列出磁盘上真实存在素材的角色。
 
-    外部目录不存在时静默跳过，不会报错。
+    内置 ``CHARACTERS`` 仅当对应 ``videos/``（webm）或 GIF 目录确实存在素材时
+    才加入；外部目录不存在时静默跳过。若 ``DEFAULT_CHARACTER`` 在结果中则置顶。
     """
-    ids: list[str] = list(CHARACTERS)
-    seen = set(ids)
+    ids: list[str] = []
+    seen: set[str] = set()
+    for cid in CHARACTERS:
+        wdir = character_video_dir(cid)
+        gdir = character_gif_video_dir(cid)
+        has_webm = wdir.is_dir() and any(wdir.rglob('*.webm'))
+        has_gif = gdir.is_dir() and any(gdir.rglob('*.gif'))
+        if (has_webm or has_gif) and cid not in seen:
+            seen.add(cid)
+            ids.append(cid)
     for root in external_character_dirs():
         if not root.is_dir():
             continue
@@ -411,6 +422,9 @@ def list_available_characters() -> list[str]:
                 if cid not in seen:
                     seen.add(cid)
                     ids.append(cid)
+    if DEFAULT_CHARACTER in ids:
+        ids.remove(DEFAULT_CHARACTER)
+        ids.insert(0, DEFAULT_CHARACTER)
     return ids
 
 

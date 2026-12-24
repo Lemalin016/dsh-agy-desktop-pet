@@ -484,7 +484,7 @@ def test_thinking_panel_survives_reopening_the_conversation(tmp_path):
 
     app = _qapp()
     cfg = Config(tmp_path)
-    win = ChatWindow(cfg, "shenshen")
+    win = ChatWindow(cfg, "dsh1")
     win.service.provider = Provider()
     win.composer.input.setPlainText("天气怎么样")
     win.send_message()
@@ -496,7 +496,7 @@ def test_thinking_panel_survives_reopening_the_conversation(tmp_path):
     win.store.flush()
     win.close()
 
-    reopened = ChatWindow(Config(tmp_path), "shenshen")
+    reopened = ChatWindow(Config(tmp_path), "dsh1")
     app.processEvents()
     bubble = [b for b in reopened.findChildren(MessageBubble) if b.role == "assistant"][-1]
     assert bubble.content == "晴天"
@@ -506,6 +506,6 @@ def test_thinking_panel_survives_reopening_the_conversation(tmp_path):
     bubble.thinking_toggle.click()
     assert "先看搜索结果再回答" in bubble.thinking_body.text()
     # 思维链只用于回显，不进模型上下文
-    sent = PromptBuilder().build_messages(reopened.settings, "shenshen", reopened.session.messages, "下一个问题")
+    sent = PromptBuilder().build_messages(reopened.settings, "dsh1", reopened.session.messages, "下一个问题")
     assert "先看搜索结果再回答" not in json.dumps(sent, ensure_ascii=False)
     reopened.close()

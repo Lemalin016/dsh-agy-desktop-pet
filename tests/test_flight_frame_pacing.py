@@ -45,7 +45,7 @@ from pet.webm_clip import WebMClip
 
 app = QApplication.instance() or QApplication([])
 
-REAL_WEBM = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+REAL_WEBM = Path("assets/characters/dsh1/videos/idle/待机呼吸休闲.webm")
 
 WINDOW_S = 2.4            # 端到端窗口（s）：写入周期 ≈64ms → 窗口内 ≈26 次真写入
 TICK_MS = 16

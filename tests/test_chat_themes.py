@@ -75,7 +75,7 @@ def test_all_builtin_themes_resolve():
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Config(tmp)
             cfg.set('chat_background', f'builtin:{key}')
-            win = ChatWindow(cfg, 'shenshen')
+            win = ChatWindow(cfg, 'dsh1')
             assert win._bg_pixmap is not None and not win._bg_pixmap.isNull(), key
             assert win._bg_theme['accent'] == THEMES[key]['accent']
             win.close()
@@ -103,8 +103,8 @@ def test_classic_background_supports_builtin_theme_while_modern_background_is_in
     cfg = Config(tmp_path / 'config')
     cfg.set('chat_background', 'builtin:whale')
     cfg.set('modern_chat_background', '')
-    legacy = LegacyChatWindow(cfg, 'shenshen')
-    modern = ModernChatWindow(cfg, 'shenshen')
+    legacy = LegacyChatWindow(cfg, 'dsh1')
+    modern = ModernChatWindow(cfg, 'dsh1')
     assert legacy._bg_pixmap is not None and not legacy._bg_pixmap.isNull()
     assert legacy._bg_theme['accent'] == THEMES['whale']['accent']
     assert modern._bg_pixmap is None
@@ -112,7 +112,7 @@ def test_classic_background_supports_builtin_theme_while_modern_background_is_in
     modern.close()
 
     cfg.set('modern_chat_background', str(custom.resolve()))
-    modern_custom = ModernChatWindow(cfg, 'shenshen')
+    modern_custom = ModernChatWindow(cfg, 'dsh1')
     assert modern_custom._bg_pixmap is not None and not modern_custom._bg_pixmap.isNull()
     assert modern_custom._bg_theme is None
     assert 'QFrame#chat-main { background: transparent; }' in modern_custom.styleSheet()
@@ -235,7 +235,7 @@ def _check_paint_honors_custom_crop(window_cls, tmp_path, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     cfg = Config(tmp_path)
-    window = window_cls(cfg, "shenshen")
+    window = window_cls(cfg, "dsh1")
 
     bg_key = "/tmp/fake-wallpaper.jpg"
     window._bg_pixmap = QPixmap(200, 100)

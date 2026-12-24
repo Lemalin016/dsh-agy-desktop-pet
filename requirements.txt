@@ -38,6 +38,9 @@ edge-tts>=7.3.1,<8
 # 设置页的歌词开关置灰并说明原因，其余功能一切照旧。
 # 打包侧无需登记 hiddenimports：winrt 子模块由静态 import 连带收集（旧注释
 # 「必须登记，否则漏收」与实测矛盾，已删；复验证据见下面 winrt-Windows.Media 条）。
+# WinRT 命名空间包共享的运行时（顶层 `winrt` 导入由它提供）：pet/ 直接 import
+# winrt 子模块，按仓库口径显式声明，与其余 winrt-* 同平台 marker。
+winrt-runtime>=3.0; platform_system == "Windows"
 winrt-Windows.Media.Control>=3.0; platform_system == "Windows"
 winrt-Windows.Foundation>=3.0; platform_system == "Windows"
 winrt-Windows.Foundation.Collections>=3.0; platform_system == "Windows"

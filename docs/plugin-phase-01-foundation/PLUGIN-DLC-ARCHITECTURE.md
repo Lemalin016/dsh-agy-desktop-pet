@@ -62,7 +62,7 @@ Core 不直接拥有 AI Provider、API Key、聊天服务、视觉模型、主�
 ```text
 content/
   characters/
-    shenshen/
+    dsh1/
       manifest.json
       videos/
       phrases.json
@@ -71,7 +71,7 @@ content/
   seasonal/
 ```
 
-现有 `assets/characters/<id>/videos/` 已接近内容 DLC 边界，但迁移必须保持相对路径、大小写和 manifest 语义兼容。迁移完成前，Core 可以继续读取当前内置资源作为 fallback；不能为了拆包破坏已有角色启动路径。完整 `shenshen` 应成为官方 Starter DLC，资源搬迁属于后续实施阶段。
+现有 `assets/characters/<id>/videos/` 已接近内容 DLC 边界，但迁移必须保持相对路径、大小写和 manifest 语义兼容。迁移完成前，Core 可以继续读取当前内置资源作为 fallback；不能为了拆包破坏已有角色启动路径。完整 `dsh1` 应成为官方 Starter DLC，资源搬迁属于后续实施阶段。
 
 ## 5. 功能型 DLC
 

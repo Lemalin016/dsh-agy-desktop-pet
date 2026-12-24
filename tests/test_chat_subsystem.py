@@ -134,7 +134,7 @@ def test_config_v4_migrates_legacy_chat_fields(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("pet.chat.models.SecretStore", _FakeStore)
 
     root = tmp_path / "appdata"
-    cfg_dir = root / "dsh-pet-standalone"
+    cfg_dir = root / "dsh-agy-desktop-pet"
     cfg_dir.mkdir(parents=True)
     (cfg_dir / "config.json").write_text(json.dumps({
         "version": 2,
@@ -163,7 +163,7 @@ def test_chat_window_offscreen_smoke(tmp_path: Path, monkeypatch):
     from pet.chat.widgets import ChatWindow
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window._add("user", "hello")
     window._add("assistant", "hi")
     assert window.title.text().startswith("新会话")
@@ -176,7 +176,7 @@ def test_chat_window_has_playful_shell_and_session_controls(tmp_path: Path):
     from pet.chat.widgets import ChatWindow
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.minimumWidth() >= 520
     assert window.minimumHeight() >= 480
     assert window.phone_shell.objectName() == "phone-shell"
@@ -194,10 +194,10 @@ def test_chat_window_has_playful_shell_and_session_controls(tmp_path: Path):
 def test_message_bubble_exposes_avatar_body_and_state():
     from pet.chat.widgets import MessageBubble
 
-    bubble = MessageBubble("assistant", "hello", character_id="shenshen")
+    bubble = MessageBubble("assistant", "hello", character_id="dsh1")
     assert bubble.objectName() == "message-bubble"
     assert bubble.content == "hello"
-    assert bubble.avatar.text() == "S"
+    assert bubble.avatar.text() == "D"
     assert bubble.state == "normal"
     bubble.set_state("streaming")
     assert bubble.property("state") == "streaming"
@@ -211,7 +211,7 @@ def test_session_sidebar_uses_readable_deepseek_style_list(tmp_path: Path):
     from pet.chat.widgets import ChatWindow
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert isinstance(window.session_list, QListWidget)
     assert window.session_list.objectName() == "session-list"
     assert window.session_list.count() >= 1
@@ -230,7 +230,7 @@ def test_chat_window_uses_visible_pet_bounds_for_side_placement(tmp_path: Path):
     pet.setGeometry(0, 0, 220, 160)
     visible_rect = QRect(36, 24, 72, 112)
     pet.visible_content_rect = lambda: visible_rect
-    window = ChatWindow(Config(tmp_path), "shenshen", pet_window=pet)
+    window = ChatWindow(Config(tmp_path), "dsh1", pet_window=pet)
     window.show()
     app.processEvents()
     window.position_near_pet(pet, gap=10)
@@ -263,7 +263,7 @@ def test_chat_window_moves_to_left_of_pet_at_right_screen_edge(tmp_path: Path):
     pet.setGeometry(work_area.right() - 140, work_area.top() + 80, 120, 140)
     visible_rect = QRect(work_area.right() - 100, work_area.top() + 100, 80, 100)
     pet.visible_content_rect = lambda: visible_rect
-    window = ChatWindow(Config(tmp_path), "shenshen", pet_window=pet)
+    window = ChatWindow(Config(tmp_path), "dsh1", pet_window=pet)
     window.show()
     app.processEvents()
     window.position_near_pet(pet, gap=10)
@@ -348,7 +348,7 @@ def test_streaming_scroll_only_follows_when_already_near_bottom(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     bar = window.scroll.verticalScrollBar()
     bar.setRange(0, 100)
     bar.setValue(100)
@@ -451,7 +451,7 @@ def test_chat_window_session_switch_and_character_refresh(tmp_path: Path):
 
     app = QApplication.instance() or QApplication([])
     config = Config(tmp_path)
-    window = ChatWindow(config, "shenshen")
+    window = ChatWindow(config, "dsh1")
     first_id = window.session.session_id
     window.new_session()
     assert window.session.session_id != first_id
@@ -514,7 +514,7 @@ def test_follow_pet_option_registers_and_unregisters_position_listener(tmp_path:
     app = QApplication.instance() or QApplication([])
     pet = FakePet()
     config = Config(tmp_path)
-    window = ChatWindow(config, "shenshen", pet_window=pet)
+    window = ChatWindow(config, "dsh1", pet_window=pet)
     assert window.follow_pet is False
     window.set_follow_pet(True)
     assert window.follow_pet is True
@@ -540,10 +540,10 @@ def test_no_chat_packaging_uses_isolated_entrypoint():
     # spec 是构建产物（*.spec 已 gitignore）；干净检出时不存在则跳过，
     # 存在时（本机构建过）校验无 Chat 变体必须排除 pet.chat。
     for spec_name in (
-        "dsh-pet-standalone.spec",
-        "dsh-pet-standalone-hd.spec",
-        "dsh-pet-standalone-gif.spec",
-        "dsh-pet-standalone-webm.spec",
+        "dsh-agy-desktop-pet.spec",
+        "dsh-agy-desktop-pet-hd.spec",
+        "dsh-agy-desktop-pet-gif.spec",
+        "dsh-agy-desktop-pet-webm.spec",
     ):
         spec_path = Path(spec_name)
         if not spec_path.is_file():
@@ -551,7 +551,7 @@ def test_no_chat_packaging_uses_isolated_entrypoint():
         spec = spec_path.read_text(encoding="utf-8")
         assert "pet_entry_no_chat.py" in spec
         assert "'pet.chat'" in spec
-    for spec_name in ("dsh-pet-standalone-gif-chat.spec", "dsh-pet-standalone-webm-chat.spec"):
+    for spec_name in ("dsh-agy-desktop-pet-gif-chat.spec", "dsh-agy-desktop-pet-webm-chat.spec"):
         spec_path = Path(spec_name)
         if not spec_path.is_file():
             continue
@@ -567,7 +567,7 @@ def test_chat_window_uses_transparent_window_around_opaque_rounded_shell(tmp_pat
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     # 无边框圆角窗：窗口自身透明，只有圆角的 phone-shell 可见（窗外无方形背景）
     assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True
     assert "QDialog#chat-window" in window.styleSheet()
@@ -599,7 +599,7 @@ def test_modern_chat_window_icons_are_dark_on_light_surfaces(tmp_path: Path):
         dark_palette.setColor(group, QPalette.ColorRole.Window, QColor("#1e1e1e"))
         dark_palette.setColor(group, QPalette.ColorRole.Base, QColor("#1e1e1e"))
     app.setPalette(dark_palette)
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.property("menuStyle") == "modern"
     for name, size, probe in (
         ("minimize_button", 16, (8, 11)),    # 最小化横线
@@ -665,7 +665,7 @@ def test_chat_window_uses_modern_two_pane_ai_chat_layout(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.minimumWidth() >= 520
     assert window.findChild(QWidget, "deepseek-sidebar") is not None
     assert window.findChild(QWidget, "chat-main") is not None
@@ -686,7 +686,7 @@ def test_legacy_chat_window_renames_current_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("新名字", True)))
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.rename_session_button is not None
     window.rename_current_session()
     assert window.session.custom_title == "新名字"
@@ -706,8 +706,8 @@ def test_legacy_and_modern_chat_windows_use_independent_modules_and_styles(tmp_p
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    legacy = LegacyChatWindow(Config(tmp_path), "shenshen")
-    modern = ModernChatWindow(Config(tmp_path), "shenshen")
+    legacy = LegacyChatWindow(Config(tmp_path), "dsh1")
+    modern = ModernChatWindow(Config(tmp_path), "dsh1")
     assert legacy.minimumWidth() == 380
     assert legacy.maximumWidth() == 560
     assert modern.minimumWidth() >= 520
@@ -745,7 +745,7 @@ def test_single_modern_menu_routes_to_selected_chat_dispatcher():
             return super().get(key, default)
 
     class Pet:
-        cfg = Config(character="shenshen", on_top=False)
+        cfg = Config(character="dsh1", on_top=False)
         on_open_chat_settings = on_open_modern_settings = None
         idles = turns = moves = clicks = acts = []
         playback_speed = scale = 1.0
@@ -772,8 +772,8 @@ def test_modern_message_rows_hide_identity_and_offer_inline_tools():
     from pet.chat.widgets import MessageBubble
 
     app = QApplication.instance() or QApplication([])
-    user = MessageBubble("user", "hello", "shenshen")
-    assistant = MessageBubble("assistant", "hi", "shenshen")
+    user = MessageBubble("user", "hello", "dsh1")
+    assistant = MessageBubble("assistant", "hi", "dsh1")
     assert user.avatar.isHidden() and user.meta.isHidden()
     assert assistant.avatar.isHidden() and assistant.meta.isHidden()
     assert user.findChild(object, "message-copy-button") is not None
@@ -791,7 +791,7 @@ def test_modern_sidebar_groups_sessions_and_exposes_row_action_menu(tmp_path: Pa
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     headers = [
         window.session_list.item(index).text()
         for index in range(window.session_list.count())
@@ -816,7 +816,7 @@ def test_new_conversation_keeps_empty_canvas_on_the_styled_white_surface(tmp_pat
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.new_session()
     app.processEvents()
     assert window.message_stack.currentWidget() is window.empty_page
@@ -833,7 +833,7 @@ def test_modern_sidebar_multi_select_can_batch_pin_and_delete_sessions(tmp_path:
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = chat_widgets.ChatWindow(Config(tmp_path), "shenshen")
+    window = chat_widgets.ChatWindow(Config(tmp_path), "dsh1")
     first_id = window.session.session_id
     window.new_session()
     second_id = window.session.session_id
@@ -866,8 +866,8 @@ def test_modern_sidebar_multi_select_can_batch_pin_and_delete_sessions(tmp_path:
     )
 
     window.batch_pin_button.click()
-    assert window.store.load(first_id, "shenshen").pinned is True
-    assert window.store.load(second_id, "shenshen").pinned is True
+    assert window.store.load(first_id, "dsh1").pinned is True
+    assert window.store.load(second_id, "dsh1").pinned is True
     assert window.batch_action_bar.isHidden() is True
 
     monkeypatch.setattr(
@@ -879,9 +879,9 @@ def test_modern_sidebar_multi_select_can_batch_pin_and_delete_sessions(tmp_path:
     selector_for(first_id).click()
     selector_for(second_id).click()
     window.batch_delete_button.click()
-    assert window.store.load(first_id, "shenshen") is None
-    assert window.store.load(second_id, "shenshen") is None
-    assert len(window.store.list("shenshen")) == 1
+    assert window.store.load(first_id, "dsh1") is None
+    assert window.store.load(second_id, "dsh1") is None
+    assert len(window.store.list("dsh1")) == 1
     window.close()
     app.processEvents()
 
@@ -892,7 +892,7 @@ def test_modern_delete_uses_custom_confirmation_and_respects_cancel(tmp_path: Pa
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = chat_widgets.ChatWindow(Config(tmp_path), "shenshen")
+    window = chat_widgets.ChatWindow(Config(tmp_path), "dsh1")
     doomed_id = window.session.session_id
     window.new_session()
 
@@ -904,7 +904,7 @@ def test_modern_delete_uses_custom_confirmation_and_respects_cancel(tmp_path: Pa
 
     monkeypatch.setattr(chat_widgets.DeleteConversationDialog, "exec", cancel)
     window._session_action(doomed_id, "delete")
-    assert window.store.load(doomed_id, "shenshen") is not None
+    assert window.store.load(doomed_id, "dsh1") is not None
     assert seen[0].objectName() == "delete-conversation-dialog"
     assert seen[0].findChild(object, "confirm-delete-button") is not None
 
@@ -914,7 +914,7 @@ def test_modern_delete_uses_custom_confirmation_and_respects_cancel(tmp_path: Pa
         lambda _dialog: QDialog.DialogCode.Accepted,
     )
     window._session_action(doomed_id, "delete")
-    assert window.store.load(doomed_id, "shenshen") is None
+    assert window.store.load(doomed_id, "dsh1") is None
     window.close()
     app.processEvents()
 
@@ -935,7 +935,7 @@ def test_modern_header_avatar_uses_pet_image_without_colored_round_backplate(tmp
             assert size == 34
             return avatar
 
-    window = ChatWindow(Config(tmp_path), "shenshen", pet_window=Pet())
+    window = ChatWindow(Config(tmp_path), "dsh1", pet_window=Pet())
     assert window.avatar_label.text() == ""
     assert window.avatar_label.pixmap() is not None
     assert window.avatar_label.pixmap().isNull() is False
@@ -952,7 +952,7 @@ def test_batch_delete_style_outranks_generic_batch_button_color(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert (
         "QFrame#session-batch-action-bar QPushButton#batch-delete-button"
         in window.styleSheet()
@@ -979,7 +979,7 @@ def test_delete_confirmation_uses_visible_rounded_card_surface():
 def test_chat_session_custom_title_and_pin_round_trip():
     from pet.chat.models import ChatSession
 
-    session = ChatSession.create("shenshen", "provider", "prompt")
+    session = ChatSession.create("dsh1", "provider", "prompt")
     session.custom_title = "置顶会话"
     session.pinned = True
     restored = ChatSession.from_dict(session.to_dict())
@@ -993,7 +993,7 @@ def test_modern_composer_is_single_rounded_card_with_inline_send(tmp_path: Path)
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.composer.findChild(object, "composer-toolbar") is not None
     parent = window.send.parentWidget()
     assert parent is not None
@@ -1012,7 +1012,7 @@ def test_modern_sidebar_footer_only_keeps_status_and_follow(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     footer = window.findChild(object, "sidebar-footer")
     assert footer is not None
     assert window.provider_label.isVisibleTo(footer) is False
@@ -1038,7 +1038,7 @@ def test_modern_new_conversation_button_is_compact_and_elevated(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     button = window.new_session_button
     assert button.maximumHeight() <= 36
     assert button.graphicsEffect() is not None
@@ -1051,8 +1051,8 @@ def test_modern_message_surface_and_toolbar_are_separate_and_pin_and_copy():
     from PySide6.QtWidgets import QToolButton
     from pet.chat.widgets import MessageBubble
 
-    user = MessageBubble("user", "hello", character_id="shenshen")
-    assistant = MessageBubble("assistant", "hi", character_id="shenshen")
+    user = MessageBubble("user", "hello", character_id="dsh1")
+    assistant = MessageBubble("assistant", "hi", character_id="dsh1")
     assert user.findChild(object, "message-surface") is not None
     assert assistant.findChild(object, "message-surface") is not None
     # 工具条与正文 surface 分离：钉为记忆（pin）+ 复制（copy）两个动作，顺序即视觉顺序
@@ -1099,7 +1099,7 @@ def test_modern_sidebar_becomes_overlay_drawer_on_compact_width(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(760, 600)
     window.show()
     app.processEvents()
@@ -1123,7 +1123,7 @@ def test_compact_sidebar_scrim_starts_at_actual_drawer_edge(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(620, 600)
     window.show()
     app.processEvents()
@@ -1140,7 +1140,7 @@ def test_error_message_has_rounded_surface_and_single_error_row():
     from pet.chat.widgets import MessageBubble
 
     app = QApplication.instance() or QApplication([])
-    bubble = MessageBubble("assistant", "请求失败：HTTP 400", "shenshen")
+    bubble = MessageBubble("assistant", "请求失败：HTTP 400", "dsh1")
     bubble.set_state("error")
     assert bubble.surface.property("state") == "error"
     assert bubble.error_actions.isVisibleTo(bubble)
@@ -1208,7 +1208,7 @@ def test_assistant_message_expands_to_available_timeline_width(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 700)
     bubble = window._add("assistant", "很长的回复" * 30)
     window.show()
@@ -1255,7 +1255,7 @@ def test_modern_chat_trailing_blank_does_not_grow_with_message_count(tmp_path: P
 
     blanks = []
     for count in (5, 10, 20):
-        window = ChatWindow(Config(tmp_path / f"n{count}"), "shenshen")
+        window = ChatWindow(Config(tmp_path / f"n{count}"), "dsh1")
         window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         window.resize(695, 661)
         window.show()
@@ -1281,7 +1281,7 @@ def test_status_and_model_are_in_header_not_sidebar(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     assert window.status.parentWidget().objectName() == "header-status"
     assert window.status_dot.parentWidget().objectName() == "header-status"
     assert window.provider_label.parentWidget().objectName() == "header-status"
@@ -1328,7 +1328,7 @@ def test_streaming_reply_uses_typewriter_and_finishes_after_buffer_drains(tmp_pa
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window._bubble = window._add("assistant", "")
     window._active_request_id = "request"
     text = "这是一段用于确认逐字输出效果的流式回复。"
@@ -1359,7 +1359,7 @@ def test_session_switch_during_typewriter_drain_does_not_cross_write(tmp_path: P
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     # 模拟：service 已不忙（模型返回完毕），打字机仍在逐字排空
     window._active_request_id = "request"
     window._pending_output = "残留输出"
@@ -1473,7 +1473,7 @@ def test_sent_message_stays_visible_without_manual_scroll(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     for index in range(12):
         window._add("assistant", f"历史第 {index} 条。" * 40)
@@ -1518,7 +1518,7 @@ def test_resize_keeps_following_reader_at_bottom(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     for index in range(10):
         window._add("assistant", f"第 {index} 段：" + "这是一段足够长的回复。" * 18)
@@ -1550,7 +1550,7 @@ def test_manual_scroll_up_is_not_yanked_back_by_streaming(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     for index in range(12):
         window._add("assistant", f"历史第 {index} 条。" * 40)
@@ -1588,7 +1588,7 @@ def test_modern_chat_pauses_follow_when_user_scrolls_up(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(700, 500)
     for index in range(40):
         window._add("assistant", f"第 {index} 条消息。" * 40)
@@ -1626,7 +1626,7 @@ def test_session_switch_lands_at_bottom(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(700, 500)
     long_a = window._new_session()
     for index in range(30):
@@ -1664,12 +1664,12 @@ def test_append_look_sync_persists_to_session(tmp_path: Path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     before = len(window.session.messages)
     window.append_look_sync("[看看屏幕] 前台窗口：测试", "这是屏幕分析结果")
     after = len(window.session.messages)
     assert after == before + 2
-    reloaded = window.store.load(window.session.session_id, "shenshen")
+    reloaded = window.store.load(window.session.session_id, "dsh1")
     assert reloaded is not None and len(reloaded.messages) == after
     window.close()
     app.processEvents()
@@ -1720,7 +1720,7 @@ def test_short_conversation_starts_at_timeline_top_while_composer_stays_bottom(t
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     bubble = window._add("assistant", "一段高度有限的回复。" * 8)
     window.show()
@@ -2015,7 +2015,7 @@ def test_conversation_mode_pins_composer_to_bottom_and_top_aligns_short_messages
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     window._add("user", "你好")
     window._add("assistant", "一条比较短的回复。")
@@ -2040,7 +2040,7 @@ def test_empty_conversation_centers_prompt_and_composer_as_one_group(tmp_path: P
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     window.show()
     app.processEvents()
@@ -2063,7 +2063,7 @@ def test_long_conversation_scrolls_only_after_timeline_overflows(tmp_path: Path)
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.resize(1180, 720)
     for index in range(8):
         window._add("assistant", f"第 {index + 1} 段：" + "这是一段足够长的回复。" * 18)
@@ -2156,39 +2156,59 @@ def test_pet_animation_and_self_talk_defaults_are_persisted(tmp_path: Path):
     assert profile.get("self_talk_texts") == ["one", "two"]
 
 
-def test_reference_animation_materials_are_folder_classified():
+def test_reference_animation_materials_are_folder_classified(tmp_path: Path):
+    from PySide6.QtWidgets import QApplication
     from pet import catalog
+    from pet.library import MovieLibrary
+    from tests._media_fixtures import build_frameseq_character_pack
 
-    root = Path("assets/characters/shenshen/videos")
-    files = list(root.rglob("*.webm"))
-    names = [path.stem for path in files]
-    folder_map = {path.stem: path.parent.name for path in files}
-    folder_files = {}
-    for path in files:
-        folder_files.setdefault(path.parent.name, []).append(path.stem)
-    categories = catalog.build_categories(
-        names,
-        folder_map=folder_map,
-        folder_files=folder_files,
+    QApplication.instance() or QApplication([])
+    clips = [
+        {"name": "待机呼吸休闲", "category": "idle", "part": "core"},
+        {"name": "左转奔跑", "category": "move", "part": "core"},
+        {"name": "螃蟹走路", "category": "move", "part": "core"},
+        {"name": "原地漂浮踏步", "category": "move", "part": "core"},
+        {"name": "东张西望", "category": "turn", "part": "core"},
+        {"name": "点击回应-元气挥手", "category": "click", "part": "core"},
+        {"name": "优雅女仆舞", "category": "random", "part": "extra"},
+        {"name": "写代码", "category": "random", "part": "extra"},
+        {"name": "被鼠标拖拽悬空反馈", "category": "random", "part": "core"},
+        {"name": "神秘未知分类动作", "category": "events", "part": "extra"},
+    ]
+    manifest = {"drag": "被鼠标拖拽悬空反馈"}
+    pack_dir = build_frameseq_character_pack(
+        tmp_path, clips=clips, manifest=manifest
     )
-    assert len(files) >= 90
-    assert categories["idle"] == "待机呼吸休闲"
-    assert categories["turn"] == "东张西望"
-    assert "点击回应-元气挥手" in categories["clicks"]
-    assert "小幅度原地360度旋转展示" in categories["acts"]
-    # 上游同步：工作状态与碎碎念动画应进入随机动作池。
-    for synced_name in (
-        "工作状态-原地踱步张望",
-        "工作状态-垂头叹气冒汗",
-        "工作状态-忙碌点按",
-        "工作状态-思考冒泡",
-        "工作状态-清点归档",
-        "工作状态-雀跃庆祝",
-        "碎碎念-发呆碎碎念",
-        "碎碎念-对屏碎碎念",
-        "碎碎念-擦桌碎碎念",
-    ):
-        assert synced_name in categories["acts"], synced_name
+    lib = MovieLibrary(
+        character_id="dsh1", asset_dir=pack_dir, prewarm_enabled=False
+    )
+    try:
+        names = lib.names()
+        assert set(names) == {clip["name"] for clip in clips}
+        categories = catalog.build_categories(
+            names,
+            lib.manifest,
+            lib.folder_map,
+            lib.folder_files,
+        )
+        assert categories["idle"] == "待机呼吸休闲"
+        assert categories["turn"] == "东张西望"
+        assert "点击回应-元气挥手" in categories["clicks"]
+        # drag/ 目录缺席：由 manifest 补充分类（索引里该 clip 归 random）。
+        assert "drag" not in lib.folder_files
+        assert lib.folder_map["被鼠标拖拽悬空反馈"] == "random"
+        assert categories["drag"] == "被鼠标拖拽悬空反馈"
+        # 普通 move 进位移池；含「原地」字样的 move 降级进随机动作池。
+        assert {"左转奔跑", "螃蟹走路"} <= set(categories["moves"])
+        assert "原地漂浮踏步" not in categories["moves"]
+        assert "原地漂浮踏步" in categories["acts"]
+        # random 与未知分类目录的内容都落入 acts。
+        assert "优雅女仆舞" in categories["acts"]
+        assert "写代码" in categories["acts"]
+        assert "神秘未知分类动作" in categories["acts"]
+        assert "神秘未知分类动作" in lib.folder_files["events"]
+    finally:
+        lib.shutdown()
 
 def test_pet_speech_bubble_prefers_centered_position_above_character():
     from PySide6.QtCore import QRect
@@ -2210,7 +2230,7 @@ def test_webm_playback_speed_updates_timer_before_and_after_start():
     from pet.webm_clip import WebMClip
 
     app = QApplication.instance() or QApplication([])
-    clip = WebMClip(Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm"))
+    clip = WebMClip(Path("assets/characters/dsh1/videos/idle/待机呼吸休闲.webm"))
     clip.warm_meta()
     clip.set_playback_speed(2.0)
     assert clip._timer.interval() <= 22
@@ -2249,9 +2269,9 @@ def test_config_variant_dir_and_legacy_migration(tmp_path, monkeypatch):
     (legacy / "config.json").write_text('{"version": 3, "scale": 0.85}', encoding="utf-8")
     (legacy / "sessions").mkdir()
 
-    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-pet-standalone-webm-chat")
+    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-agy-desktop-pet-webm-chat")
     cfg = config_mod.Config(tmp_path)
-    assert cfg.dir == tmp_path / "dsh-pet-standalone-webm-chat"
+    assert cfg.dir == tmp_path / "dsh-agy-desktop-pet-webm-chat"
     assert cfg.path.is_file()
     assert cfg.get("scale") == 0.85
     assert (cfg.dir / "sessions").is_dir()
@@ -2261,12 +2281,47 @@ def test_config_variant_dir_and_legacy_migration(tmp_path, monkeypatch):
     assert cfg2.get("scale") == 0.85
 
 
+def test_config_variant_migrates_from_old_variant_dir(tmp_path, monkeypatch):
+    """新变体目录首次启动从旧变体目录迁移配置、档案、在场名单与会话。"""
+    from pet import config as config_mod
+
+    legacy_shared = tmp_path / "dsh-pet-standalone"
+    legacy_shared.mkdir()
+    (legacy_shared / "config.json").write_text(
+        '{"version": 3, "scale": 0.5}', encoding="utf-8"
+    )
+
+    legacy = tmp_path / "dsh-pet-standalone-webm-chat"
+    (legacy / "sessions").mkdir(parents=True)
+    (legacy / "config.json").write_text(
+        '{"version": 3, "scale": 0.85}', encoding="utf-8"
+    )
+    (legacy / "overlay-active-pets.json").write_text(
+        '{"version": 1, "active": ["dsh1"]}', encoding="utf-8"
+    )
+    (legacy / "config-slot-0.json").write_text(
+        '{"character": "dsh1"}', encoding="utf-8"
+    )
+    (legacy / "sessions" / "s1.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-agy-desktop-pet-webm-chat")
+    cfg = config_mod.Config(tmp_path)
+
+    new_dir = tmp_path / "dsh-agy-desktop-pet-webm-chat"
+    assert cfg.dir == new_dir
+    assert cfg.get("scale") == 0.85
+    assert (new_dir / "config.json").is_file()
+    assert (new_dir / "overlay-active-pets.json").is_file()
+    assert (new_dir / "config-slot-0.json").is_file()
+    assert (new_dir / "sessions" / "s1.json").is_file()
+
+
 def test_config_shared_dir_when_no_variant_marker(tmp_path):
     """源码运行（无 build_variant 标识）时仍使用共享目录。"""
     from pet import config as config_mod
 
     cfg = config_mod.Config(tmp_path)
-    assert cfg.dir == tmp_path / "dsh-pet-standalone"
+    assert cfg.dir == tmp_path / "dsh-agy-desktop-pet"
 
 
 def test_provider_config_verify_ssl_roundtrip():
@@ -2455,7 +2510,7 @@ def test_chat_window_system_notification_when_not_active(tmp_path):
     calls = []
     win = ChatWindow(
         Config(tmp_path),
-        "shenshen",
+        "dsh1",
         notifier=lambda title, message, on_click=None: calls.append((title, message, on_click)),
     )
     try:
@@ -2482,7 +2537,7 @@ def test_chat_window_authorization_error_opens_settings(tmp_path):
     notices = []
     win = ChatWindow(
         Config(tmp_path),
-        "shenshen",
+        "dsh1",
         notifier=lambda title, message, on_click=None: notices.append((title, on_click)),
         auth_callback=lambda: settings_opened.append(1),
     )
@@ -2513,7 +2568,7 @@ def test_system_notification_respects_disabled_setting(tmp_path):
     calls = []
     win = ChatWindow(
         cfg,
-        "shenshen",
+        "dsh1",
         notifier=lambda title, message, on_click=None: calls.append((title, message)),
     )
     try:
@@ -2593,7 +2648,7 @@ def test_delete_current_session_during_streaming_resets_typewriter(tmp_path: Pat
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = chat_widgets.ChatWindow(Config(tmp_path), "shenshen")
+    window = chat_widgets.ChatWindow(Config(tmp_path), "dsh1")
     old_id = window.session.session_id
     window._pending_output = "残文"
     window._pending_finish_text = "最终"
@@ -2621,7 +2676,7 @@ def test_legacy_delete_current_session_calls_reset(tmp_path: Path, monkeypatch):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = LegacyChatWindow(Config(tmp_path), "shenshen")
+    window = LegacyChatWindow(Config(tmp_path), "dsh1")
     calls = []
     monkeypatch.setattr(window, "_reset", lambda: calls.append(1))
     window.delete_current_session()
@@ -2639,7 +2694,7 @@ def test_append_message_atomic_across_store_instances(tmp_path: Path):
 
     store_a = SessionStore(tmp_path, instance_id="shared")
     store_b = SessionStore(tmp_path, instance_id="shared")  # 同实例目录，另一前端
-    s = store_a.create("shenshen", "p", "prompt")
+    s = store_a.create("dsh1", "p", "prompt")
     store_a.save(s)
     store_a.flush()
 
@@ -2670,7 +2725,7 @@ def test_append_message_concurrent_no_lost_messages(tmp_path: Path):
 
     store_a = SessionStore(tmp_path, instance_id="shared")
     store_b = SessionStore(tmp_path, instance_id="shared")
-    s = store_a.create("shenshen", "p", "prompt")
+    s = store_a.create("dsh1", "p", "prompt")
     store_a.save(s)
     store_a.flush()
 
@@ -2683,7 +2738,7 @@ def test_append_message_concurrent_no_lost_messages(tmp_path: Path):
     t1.start(); t2.start(); t1.join(); t2.join()
     store_a.flush()
 
-    final = store_a.load(s.session_id, "shenshen")
+    final = store_a.load(s.session_id, "dsh1")
     contents = {m.content for m in final.messages}
     assert len(contents) == 40
     assert all(f"A-{i}" in contents for i in range(20))
@@ -2699,10 +2754,10 @@ def test_send_message_resyncs_stale_session_from_disk(tmp_path: Path, monkeypatc
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = chat_widgets.ChatWindow(Config(tmp_path), "shenshen")
+    window = chat_widgets.ChatWindow(Config(tmp_path), "dsh1")
     session_id = window.session.session_id
 
-    disk = window.store.load(session_id, "shenshen")
+    disk = window.store.load(session_id, "dsh1")
     disk.messages.append(ChatMessage("user", "来自另一窗口"))
     window.store.save(disk)
     window.store.flush()
@@ -3498,7 +3553,7 @@ def _gated_chat_window(module, tmp_path, monkeypatch):
 
     monkeypatch.setattr(module, "ChatService", _factory)
     pet = _RecordingPetWindow()
-    window = module.ChatWindow(Config(tmp_path), "shenshen", pet_window=pet)
+    window = module.ChatWindow(Config(tmp_path), "dsh1", pet_window=pet)
     return app, window, provider, pet
 
 
@@ -3650,7 +3705,7 @@ def test_close_during_typewriter_drain_saves_reply_and_resets(tmp_path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     window.show()
     app.processEvents()
 
@@ -3671,7 +3726,7 @@ def test_close_during_typewriter_drain_saves_reply_and_resets(tmp_path):
     assert [m.content for m in window.session.messages] == ["提问", "回复全文"]
     assert window.store.flush() is True
     on_disk = json.loads(
-        (window.store.root / "shenshen" / f"{session_id}.json").read_text(encoding="utf-8")
+        (window.store.root / "dsh1" / f"{session_id}.json").read_text(encoding="utf-8")
     )
     assert [m["content"] for m in on_disk["messages"]] == ["提问", "回复全文"]
 
@@ -3684,7 +3739,7 @@ def test_close_during_typewriter_drain_saves_reply_and_resets(tmp_path):
 
     # 3) 重开（每次都是新构造的窗口）：仍是就绪态而非「生成中」+ 停止按钮，
     #    且刚落库的回复在历史里看得到。
-    reopened = ChatWindow(Config(tmp_path), "shenshen")
+    reopened = ChatWindow(Config(tmp_path), "dsh1")
     reopened.show()
     app.processEvents()
     assert reopened.composer._busy is False

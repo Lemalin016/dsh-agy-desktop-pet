@@ -45,7 +45,7 @@ class FakeClip(QObject):
         self._publish_sink = None
         self._feed_source = None
         # 批5.3：hub（DecodeFanoutHub）fan-out 接缝所需的最小属性
-        self.path = str(Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm"))
+        self.path = str(Path("assets/characters/dsh1/videos/idle/待机呼吸休闲.webm"))
         self.playback_speed = 1.0
         self.decode_throttle_divisor = 1
         self.decode_pace_external = False

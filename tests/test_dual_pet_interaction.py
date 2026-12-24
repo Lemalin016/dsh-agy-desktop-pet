@@ -32,18 +32,18 @@ class _FakeClock:
 
 def _both_bindings(fish_source: str = "auto", cat_source: str = "auto"):
     """槽位 0 = 大肥鱼，槽位 1 = 极其猫。"""
-    return {0: ("shenshen", fish_source), 1: ("gemini", cat_source)}
+    return {0: ("dsh1", fish_source), 1: ("gemini", cat_source)}
 
 
 class ResolveSlotAgentSourceTests(unittest.TestCase):
     def test_explicit_sources_returned_unchanged(self) -> None:
         for configured in ("dsh", "agy", "none"):
-            for cid in ("shenshen", "gemini", "anything", ""):
+            for cid in ("dsh1", "gemini", "anything", ""):
                 self.assertEqual(resolve_slot_agent_source(cid, configured), configured)
 
     def test_explicit_source_normalizes_case_and_whitespace(self) -> None:
         self.assertEqual(resolve_slot_agent_source("gemini", " DSH "), "dsh")
-        self.assertEqual(resolve_slot_agent_source("shenshen", "AGY"), "agy")
+        self.assertEqual(resolve_slot_agent_source("dsh1", "AGY"), "agy")
         self.assertEqual(resolve_slot_agent_source("gemini", " None "), "none")
 
     def test_auto_gemini_maps_to_agy(self) -> None:
@@ -52,16 +52,16 @@ class ResolveSlotAgentSourceTests(unittest.TestCase):
         self.assertEqual(resolve_slot_agent_source("gemini"), "agy")
 
     def test_auto_fish_ids_map_to_dsh(self) -> None:
-        for cid in ("shenshen", "dsh", "dsh1", "ShenShen", "DSH", " DSH1 "):
+        for cid in ("dsh1", "dsh", "DSH", " DSH1 "):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "dsh", cid)
 
     def test_auto_others_map_to_any(self) -> None:
-        for cid in ("", "other", "dsh2", "shenshen2", "cat", "fish"):
+        for cid in ("", "other", "dsh2", "dsh12", "cat", "fish"):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "any", cid)
 
     def test_unknown_configured_source_maps_to_any(self) -> None:
         self.assertEqual(resolve_slot_agent_source("gemini", "claude"), "any")
-        self.assertEqual(resolve_slot_agent_source("shenshen", ""), "any")
+        self.assertEqual(resolve_slot_agent_source("dsh1", ""), "any")
 
     def test_class_static_method_matches_module_function(self) -> None:
         self.assertEqual(
@@ -83,7 +83,7 @@ class CollisionInteractionTests(unittest.TestCase):
 
     def test_returns_two_ordered_instructions_for_fish_and_cat(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        out = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        out = engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)
         self.assertEqual(len(out), 2)
         self.assertEqual([item["slot"] for item in out], [0, 1])
         self.assertEqual([item["delay_ms"] for item in out], [0, COLLISION_BUBBLE_DELAY_MS])
@@ -96,17 +96,17 @@ class CollisionInteractionTests(unittest.TestCase):
 
     def test_fish_cat_lines_follow_the_role_not_the_slot_position(self) -> None:
         forward = DualPetInteractionEngine(clock=_FakeClock())
-        pair = forward.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        pair = forward.on_collision(0, "dsh1", 1, "gemini", now=0.0)
 
         reverse = DualPetInteractionEngine(clock=_FakeClock())
-        swapped = reverse.on_collision(5, "gemini", 9, "shenshen", now=0.0)
+        swapped = reverse.on_collision(5, "gemini", 9, "dsh1", now=0.0)
 
         self.assertEqual([item["slot"] for item in swapped], [5, 9])
         self.assertEqual(swapped[0]["text"], pair[1]["text"])  # 猫的台词给猫槽位
         self.assertEqual(swapped[1]["text"], pair[0]["text"])  # 鱼的台词给鱼槽位
 
     def test_fish_aliases_are_all_recognized_against_gemini(self) -> None:
-        for index, fish_id in enumerate(("shenshen", "dsh", "dsh1")):
+        for index, fish_id in enumerate(("dsh1", "dsh", "dsh1")):
             engine = DualPetInteractionEngine(clock=_FakeClock())
             out = engine.on_collision(0, fish_id, 1, "gemini", now=0.0)
             self.assertIn("极其猫", out[0]["text"])
@@ -117,23 +117,23 @@ class CollisionInteractionTests(unittest.TestCase):
         engine = DualPetInteractionEngine(clock=_FakeClock())
         exchanges = []
         for i in range(14):
-            out = engine.on_collision(0, "shenshen", 1, "gemini", now=i * 10.0)
+            out = engine.on_collision(0, "dsh1", 1, "gemini", now=i * 10.0)
             self.assertEqual(len(out), 2)
             exchanges.append((out[0]["text"], out[1]["text"]))
         self.assertGreaterEqual(len(set(exchanges)), 10)
         self.assertEqual(len(set(exchanges)), 14)
         # 14 组用完后回到第一组，轮换不是随机/一次性
-        wrapped = engine.on_collision(0, "shenshen", 1, "gemini", now=140.0)
+        wrapped = engine.on_collision(0, "dsh1", 1, "gemini", now=140.0)
         self.assertEqual((wrapped[0]["text"], wrapped[1]["text"]), exchanges[0])
 
     def test_generic_pairs_get_generic_lines_not_fish_cat_lines(self) -> None:
         fish_engine = DualPetInteractionEngine(clock=_FakeClock())
         fish_cat_texts = set()
         for i in range(14):
-            out = fish_engine.on_collision(0, "shenshen", 1, "gemini", now=i * 10.0)
+            out = fish_engine.on_collision(0, "dsh1", 1, "gemini", now=i * 10.0)
             fish_cat_texts.update(item["text"] for item in out)
 
-        for chars in (("alpha", "beta"), ("shenshen", "dsh1"), ("gemini", "gemini")):
+        for chars in (("alpha", "beta"), ("dsh1", "dsh1"), ("gemini", "gemini")):
             engine = DualPetInteractionEngine(clock=_FakeClock())
             out = engine.on_collision(2, chars[0], 4, chars[1], now=0.0)
             self.assertEqual([item["slot"] for item in out], [2, 4])
@@ -152,17 +152,17 @@ class CollisionInteractionTests(unittest.TestCase):
 
     def test_cooldown_is_keyed_by_unordered_slot_pair(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        self.assertEqual(len(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)), 2)
+        self.assertEqual(len(engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)), 2)
         # 反向 (1, 0) 与同向都落在同一个无序对里
-        self.assertEqual(engine.on_collision(1, "gemini", 0, "shenshen", now=0.0), [])
-        self.assertEqual(engine.on_collision(0, "shenshen", 1, "gemini", now=0.799), [])
+        self.assertEqual(engine.on_collision(1, "gemini", 0, "dsh1", now=0.0), [])
+        self.assertEqual(engine.on_collision(0, "dsh1", 1, "gemini", now=0.799), [])
         # 换角色但槽位对相同，仍被节流
         self.assertEqual(engine.on_collision(1, "alpha", 0, "beta", now=0.4), [])
         # 不同槽位对独立计时
-        out = engine.on_collision(0, "shenshen", 2, "gemini", now=0.4)
+        out = engine.on_collision(0, "dsh1", 2, "gemini", now=0.4)
         self.assertEqual([item["slot"] for item in out], [0, 2])
         # 到点（elapsed == cooldown）恢复
-        self.assertEqual(len(engine.on_collision(1, "gemini", 0, "shenshen", now=0.8)), 2)
+        self.assertEqual(len(engine.on_collision(1, "gemini", 0, "dsh1", now=0.8)), 2)
 
     def test_collision_cooldown_is_configurable(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock(), collision_cooldown=2.5)
@@ -229,8 +229,8 @@ class CollisionInteractionTests(unittest.TestCase):
 
     def test_same_slot_is_ignored_without_consuming_cooldown(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        self.assertEqual(engine.on_collision(0, "shenshen", 0, "gemini", now=0.0), [])
-        self.assertEqual(len(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)), 2)
+        self.assertEqual(engine.on_collision(0, "dsh1", 0, "gemini", now=0.0), [])
+        self.assertEqual(len(engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)), 2)
 
 
 class AgentEventInteractionTests(unittest.TestCase):
@@ -306,7 +306,7 @@ class AgentEventInteractionTests(unittest.TestCase):
     def test_same_source_or_unbound_partners_do_not_respond(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
         slots = {
-            0: ("shenshen", "auto"),   # dsh：与 dsh 事件同源
+            0: ("dsh1", "auto"),   # dsh：与 dsh 事件同源
             1: ("gemini", "dsh"),      # 显式绑定 dsh：覆盖 auto 推断
             2: ("gemini", "none"),     # 关闭绑定
             3: ("unknown", "auto"),    # any：未绑定到另一个源
@@ -319,7 +319,7 @@ class AgentEventInteractionTests(unittest.TestCase):
     def test_explicit_other_source_binding_works_for_any_character(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
         slots = {
-            0: ("shenshen", "auto"),
+            0: ("dsh1", "auto"),
             5: ("mystery", "agy"),
         }
         out = engine.on_agent_event("dsh", "error", slots, now=0.0)
@@ -351,7 +351,7 @@ class AgentEventInteractionTests(unittest.TestCase):
             7: ("whatever", "agy"),
             0: ("gemini", "auto"),
             3: ("gemini", "agy"),
-            1: ("shenshen", "dsh"),
+            1: ("dsh1", "dsh"),
         }
         out = engine.on_agent_event("dsh", "approval", slots, now=0.0)
         self.assertEqual([item["slot"] for item in out], [0, 3, 7])
@@ -418,9 +418,9 @@ class AgentEventInteractionTests(unittest.TestCase):
 class EnabledSwitchTests(unittest.TestCase):
     def test_disabled_collision_is_silent_and_does_not_consume_cooldown(self) -> None:
         engine = DualPetInteractionEngine(enabled=False, clock=_FakeClock())
-        self.assertEqual(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0), [])
+        self.assertEqual(engine.on_collision(0, "dsh1", 1, "gemini", now=0.0), [])
         engine.enabled = True
-        self.assertEqual(len(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)), 2)
+        self.assertEqual(len(engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)), 2)
 
     def test_disabled_agent_event_is_silent_and_does_not_consume_cooldown(self) -> None:
         engine = DualPetInteractionEngine(enabled=False, clock=_FakeClock())
@@ -431,22 +431,22 @@ class EnabledSwitchTests(unittest.TestCase):
 
     def test_runtime_disable_stops_subsequent_interactions(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        self.assertEqual(len(engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)), 2)
+        self.assertEqual(len(engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)), 2)
         self.assertEqual(len(engine.on_agent_event("dsh", "done", _both_bindings(), now=0.0)), 1)
         engine.set_enabled(False)
-        self.assertEqual(engine.on_collision(2, "shenshen", 3, "gemini", now=100.0), [])
+        self.assertEqual(engine.on_collision(2, "dsh1", 3, "gemini", now=100.0), [])
         self.assertEqual(engine.on_agent_event("agy", "error", _both_bindings(), now=100.0), [])
         # 重新打开后仍可工作（新槽位对 / 新事件不受影响）
         engine.enabled = True
-        self.assertEqual(len(engine.on_collision(2, "shenshen", 3, "gemini", now=100.0)), 2)
+        self.assertEqual(len(engine.on_collision(2, "dsh1", 3, "gemini", now=100.0)), 2)
         self.assertEqual(len(engine.on_agent_event("agy", "error", _both_bindings(), now=100.0)), 1)
 
     def test_reset_clears_cooldown_and_rotation(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)
         engine.on_agent_event("dsh", "done", _both_bindings(), now=0.0)
         engine.reset()
-        first = engine.on_collision(0, "shenshen", 1, "gemini", now=1.0)
+        first = engine.on_collision(0, "dsh1", 1, "gemini", now=1.0)
         self.assertEqual(len(first), 2)
         self.assertEqual(len(engine.on_agent_event("dsh", "done", _both_bindings(), now=1.0)), 1)
 
@@ -584,7 +584,7 @@ class CollisionMoodPoolTests(unittest.TestCase):
         for speed in (0.0, 660.0, 5000.0):
             for _ in range(len(cursor_pairs) + 2):
                 out = engine.on_collision(
-                    0, "shenshen", 1, "gemini",
+                    0, "dsh1", 1, "gemini",
                     impact_speed=speed, context="cursor_chase",
                 )
                 self.assertEqual(len(out), 2)
@@ -626,7 +626,7 @@ class CollisionMoodPoolTests(unittest.TestCase):
             bicker_count = 0
             for _ in range(sample_count):
                 out = engine.on_collision(
-                    0, "shenshen", 1, "gemini",
+                    0, "dsh1", 1, "gemini",
                     impact_speed=speed, context="normal",
                 )
                 pair = _fish_cat_pair(out)
@@ -670,7 +670,7 @@ class CollisionMoodPoolTests(unittest.TestCase):
 
     def test_default_arguments_keep_legacy_rotation_and_instruction_shape(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        out = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        out = engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)
         self.assertEqual(len(out), 2)
         for item in out:
             self.assertEqual(set(item.keys()), {"slot", "text", "delay_ms"})
@@ -680,7 +680,7 @@ class CollisionMoodPoolTests(unittest.TestCase):
         # 显式传默认值（impact_speed=0.0, context="normal"）与缺省调用等价：
         # 不注入 rng 时继续走旧版确定性轮换，而不是随机换池。
         explicit = engine.on_collision(
-            0, "shenshen", 1, "gemini", now=10.0,
+            0, "dsh1", 1, "gemini", now=10.0,
             impact_speed=0.0, context="normal",
         )
         self.assertEqual(
@@ -688,7 +688,7 @@ class CollisionMoodPoolTests(unittest.TestCase):
         )
         fresh = DualPetInteractionEngine(clock=_FakeClock())
         self.assertEqual(
-            fresh.on_collision(0, "shenshen", 1, "gemini", now=0.0),
+            fresh.on_collision(0, "dsh1", 1, "gemini", now=0.0),
             out,
         )
         generic_pairs = set()
@@ -931,12 +931,12 @@ class DynamicSettingsTests(unittest.TestCase):
 
     def test_update_settings_preserves_rotation_cursor(self) -> None:
         engine = DualPetInteractionEngine(clock=_FakeClock())
-        first = engine.on_collision(0, "shenshen", 1, "gemini", now=0.0)
+        first = engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)
         engine.update_settings(collision_cooldown=0.5)
         self.assertEqual(
-            engine.on_collision(0, "shenshen", 1, "gemini", now=0.25), []
+            engine.on_collision(0, "dsh1", 1, "gemini", now=0.25), []
         )
-        second = engine.on_collision(0, "shenshen", 1, "gemini", now=0.5)
+        second = engine.on_collision(0, "dsh1", 1, "gemini", now=0.5)
         self.assertEqual(len(second), 2)
         self.assertNotEqual(_fish_cat_pair(first), _fish_cat_pair(second))
         self.assertEqual(
@@ -955,20 +955,20 @@ class DynamicSettingsTests(unittest.TestCase):
         bicker_pairs = set(dpi._FISH_CAT_BICKER_EXCHANGES)
         # 默认低速概率 0.15，抽到 0.5 → 贴贴池
         low_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", impact_speed=0.0, context="normal"
+            0, "dsh1", 1, "gemini", impact_speed=0.0, context="normal"
         )
         self.assertIn(_fish_cat_pair(low_out), cuddle_pairs)
         # 热更新 low_prob=0.9 后同一随机数 0.5 → 互怼池
         engine.update_settings(low_bicker_prob=0.9)
         updated_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", impact_speed=0.0, context="normal"
+            0, "dsh1", 1, "gemini", impact_speed=0.0, context="normal"
         )
         self.assertIn(_fish_cat_pair(updated_out), bicker_pairs)
         self.assertNotIn(_fish_cat_pair(updated_out), cuddle_pairs)
         # 反转斜率（low=0.9, high=0.1）：高速处抽到 0.5 → 贴贴池
         engine.update_settings(low_bicker_prob=0.9, high_bicker_prob=0.1)
         high_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", impact_speed=5000.0, context="normal"
+            0, "dsh1", 1, "gemini", impact_speed=5000.0, context="normal"
         )
         self.assertIn(_fish_cat_pair(high_out), cuddle_pairs)
         # 中点概率正好 0.5：draw 0.5 不小于概率 → 贴贴
@@ -977,7 +977,7 @@ class DynamicSettingsTests(unittest.TestCase):
             bicker_probability(mid_j, low_prob=0.9, high_prob=0.1), 0.5
         )
         mid_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", impact_speed=mid_j, context="normal"
+            0, "dsh1", 1, "gemini", impact_speed=mid_j, context="normal"
         )
         self.assertIn(_fish_cat_pair(mid_out), cuddle_pairs)
         # 同样影响通用角色池
@@ -997,14 +997,14 @@ class DynamicSettingsTests(unittest.TestCase):
         generic_cursor = set(dpi._GENERIC_CURSOR_CHASE_EXCHANGES)
         # 默认 chase=1.0：追逐恒互怼，走抢鼠标专属池且不消耗随机数
         default_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", context="cursor_chase"
+            0, "dsh1", 1, "gemini", context="cursor_chase"
         )
         self.assertIn(_fish_cat_pair(default_out), fish_cat_cursor)
         self.assertEqual(rng.calls, 0)
         # 调低 chase_bicker_prob 后抽到贴贴：必须走贴贴池，不能再用互怼池
         engine.update_settings(chase_bicker_prob=0.5)
         cuddle_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", context="cursor_chase"
+            0, "dsh1", 1, "gemini", context="cursor_chase"
         )
         self.assertIn(_fish_cat_pair(cuddle_out), fish_cat_cuddle)
         self.assertNotIn(_fish_cat_pair(cuddle_out), fish_cat_cursor)
@@ -1018,7 +1018,7 @@ class DynamicSettingsTests(unittest.TestCase):
         engine.update_settings(chase_bicker_prob=0.0)
         calls_before = rng.calls
         forced_cuddle = engine.on_collision(
-            0, "shenshen", 1, "gemini", context="cursor_chase"
+            0, "dsh1", 1, "gemini", context="cursor_chase"
         )
         self.assertIn(_fish_cat_pair(forced_cuddle), fish_cat_cuddle)
         self.assertEqual(rng.calls, calls_before)
@@ -1032,7 +1032,7 @@ class DynamicSettingsTests(unittest.TestCase):
             chase_bicker_prob=0.5,
         )
         fish_cat_out = engine.on_collision(
-            0, "shenshen", 1, "gemini", context="cursor_chase"
+            0, "dsh1", 1, "gemini", context="cursor_chase"
         )
         self.assertIn(
             _fish_cat_pair(fish_cat_out), set(dpi._FISH_CAT_CURSOR_CHASE_EXCHANGES)

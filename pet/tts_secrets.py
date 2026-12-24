@@ -19,7 +19,8 @@ keyring 不可用（未随包 / 系统拒绝写入）时退化为**写它的那�
 
 from __future__ import annotations
 
-SERVICE_NAME = "dsh-pet-standalone"
+SERVICE_NAME = "dsh-agy-desktop-pet"
+LEGACY_SERVICE_NAME = "dsh-pet-standalone"
 #: 小米 MiMo TTS 的 API Key 引用名（与 chat provider 的 provider/<id> 同构）
 MIMO_API_KEY_REF = "tts/mimo"
 
@@ -47,7 +48,12 @@ def persisted(ref: str) -> bool:
     if module is None:
         return False
     try:
-        return bool(module.get_password(SERVICE_NAME, ref))
+        if module.get_password(SERVICE_NAME, ref):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(module.get_password(LEGACY_SERVICE_NAME, ref))
     except Exception:
         return False
 
@@ -58,12 +64,13 @@ def get(ref: str) -> str:
         return ""
     module = _keyring_module()
     if module is not None:
-        try:
-            value = module.get_password(SERVICE_NAME, ref)
-            if value:
-                return str(value)
-        except Exception:
-            pass
+        for service in (SERVICE_NAME, LEGACY_SERVICE_NAME):
+            try:
+                value = module.get_password(service, ref)
+                if value:
+                    return str(value)
+            except Exception:
+                pass
     return _memory.get(ref, "")
 
 
@@ -97,10 +104,11 @@ def clear(ref: str) -> None:
     module = _keyring_module()
     if module is None:
         return
-    try:
-        module.delete_password(SERVICE_NAME, ref)
-    except Exception:
-        pass
+    for service in (SERVICE_NAME, LEGACY_SERVICE_NAME):
+        try:
+            module.delete_password(service, ref)
+        except Exception:
+            pass
 
 
 def reset_memory() -> None:

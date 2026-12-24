@@ -55,7 +55,7 @@ def _make_session(tmp_path: Path, count: int = _TOTAL):
 
     cfg = Config(tmp_path)
     store = SessionStore(cfg.dir)
-    session = store.create("shenshen", "openai-main", "sys")
+    session = store.create("dsh1", "openai-main", "sys")
     for i in range(count):
         role = "user" if i % 2 == 0 else "assistant"
         reasoning = f"思考过程 {i}" if role == "assistant" and i % 4 == 1 else ""
@@ -73,14 +73,14 @@ def _modern_window(tmp_path: Path, count: int = _TOTAL):
     from pet.chat.widgets import ChatWindow
 
     cfg, session = _make_session(tmp_path, count)
-    return ChatWindow(cfg, "shenshen"), session
+    return ChatWindow(cfg, "dsh1"), session
 
 
 def _legacy_window(tmp_path: Path, count: int = _TOTAL):
     from pet.chat.legacy_widgets import ChatWindow
 
     cfg, session = _make_session(tmp_path, count)
-    return ChatWindow(cfg, "shenshen"), session
+    return ChatWindow(cfg, "dsh1"), session
 
 
 # ---------- 分页（modern） ----------
@@ -309,7 +309,7 @@ def test_refresh_sessions_does_not_accumulate_row_widgets(tmp_path):
     win, _session = _modern_window(tmp_path)
     try:
         store = SessionStore(win.config.dir)
-        extra = store.create("shenshen", "openai-main", "sys")
+        extra = store.create("dsh1", "openai-main", "sys")
         store.save(extra)
         if hasattr(store, "flush"):
             store.flush()

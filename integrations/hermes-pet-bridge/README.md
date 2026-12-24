@@ -50,7 +50,7 @@ the request transport, not an activity hook.
 3. In the pet's data `config.json`, add this item under `agent_link.custom_agents`:
 
    ```json
-   {"key":"hermes","name":"Hermes","path":"C:\\Users\\<user>\\AppData\\Roaming\\dsh-pet-standalone-webm-chat\\agent-events\\hermes.jsonl"}
+   {"key":"hermes","name":"Hermes","path":"C:\\Users\\<user>\\AppData\\Roaming\\dsh-agy-desktop-pet-webm-chat\\agent-events\\hermes.jsonl"}
    ```
 
    The plugin creates the event directory on first write. For a different pet

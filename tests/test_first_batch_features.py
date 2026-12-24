@@ -16,15 +16,15 @@ def _config(tmp_path: Path) -> Config:
 
 def test_config_click_talk_bindings_roundtrip(tmp_path: Path):
     cfg = _config(tmp_path)
-    cfg.set_click_talk_bindings("shenshen", {
+    cfg.set_click_talk_bindings("dsh1", {
         "点击回应 - 开心跃动": ["好耶！", "今天也要开心～"],
         "点击回应 - 傲娇生气": ["哼！"],
     })
 
     reloaded = Config(tmp_path)
-    assert reloaded.click_talk_texts_for("shenshen", "点击回应 - 开心跃动") == ["好耶！", "今天也要开心～"]
-    assert reloaded.click_talk_texts_for("shenshen", "点击回应 - 傲娇生气") == ["哼！"]
-    assert reloaded.click_talk_texts_for("shenshen", "未绑定动画") == []
+    assert reloaded.click_talk_texts_for("dsh1", "点击回应 - 开心跃动") == ["好耶！", "今天也要开心～"]
+    assert reloaded.click_talk_texts_for("dsh1", "点击回应 - 傲娇生气") == ["哼！"]
+    assert reloaded.click_talk_texts_for("dsh1", "未绑定动画") == []
 
 
 def test_config_dynamic_island_keeps_at_least_one_component(tmp_path: Path):
@@ -51,7 +51,7 @@ def test_modern_chat_window_pin_toggle_persists(tmp_path: Path):
     from pet.chat.widgets import ChatWindow
 
     cfg = _config(tmp_path)
-    win = ChatWindow(cfg, "shenshen")
+    win = ChatWindow(cfg, "dsh1")
     try:
         assert hasattr(win, "pin_button")
         win.pin_button.setChecked(True)

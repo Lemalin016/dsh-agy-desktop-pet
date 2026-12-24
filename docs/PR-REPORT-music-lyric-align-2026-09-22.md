@@ -58,7 +58,7 @@
 |---|---|
 | `scripts/bench_music_lyric_align.py`（174 行） | 性能与实机采样的可复现入口（见第四、五节）。`--no-smtc` 可在无播放器/CI 下跑纯离线部分 |
 
-**未改动**：`assets/characters/shenshen/videos/manifest.json`、`pet/catalog.py` 等 worktree 中既有的用户改动一律保持原样；`advance()` 与既有本地时钟用例的语义未变。
+**未改动**：`assets/characters/dsh1/videos/manifest.json`、`pet/catalog.py` 等 worktree 中既有的用户改动一律保持原样；`advance()` 与既有本地时钟用例的语义未变。
 
 ---
 

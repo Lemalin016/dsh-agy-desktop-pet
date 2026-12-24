@@ -48,7 +48,7 @@
 - 无 DLC 时 Core 可以启动；
 - 角色资源可以由 provider 提供；
 - 非法路径和损坏资源不会阻塞 Core；
-- `shenshen` 可以作为官方 Starter DLC 的迁移目标。
+- `dsh1` 可以作为官方 Starter DLC 的迁移目标。
 
 ## Phase 2：Core 插件运行时
 
