@@ -7,7 +7,9 @@ existing callers and test patches keep working unchanged.
 from __future__ import annotations
 
 import json
+import re
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -820,6 +822,95 @@ def _current_editor_self_talk_values(host) -> tuple[list[str], str]:
     return texts, image_dir
 
 
+def _self_talk_scope(host) -> str:
+    return "tray" if str(getattr(host, "settings_scope", "pet") or "pet") == "tray" else "pet"
+
+
+def _global_self_talk_map(host) -> dict:
+    return self_talk_mod.normalize_self_talk_map(
+        host.config.get("global_self_talk_by_character", {}))
+
+
+def _tray_self_talk_drafts(host) -> dict:
+    drafts = getattr(host, "_tray_self_talk_drafts", None)
+    if not isinstance(drafts, dict):
+        drafts = {}
+        host._tray_self_talk_drafts = drafts
+    return drafts
+
+
+def _tray_self_talk_dirty(host) -> set:
+    dirty = getattr(host, "_tray_self_talk_dirty", None)
+    if not isinstance(dirty, set):
+        dirty = set()
+        host._tray_self_talk_dirty = dirty
+    return dirty
+
+
+def _self_talk_character_ids(host) -> list[str]:
+    """已安装/已导入角色 + 全局映射已有记录的角色，去重排序。"""
+    ids: set[str] = set()
+    try:
+        ids.update(catalog.list_available_characters())
+    except Exception:
+        pass
+    roots = [catalog.user_characters_dir(), *catalog.external_character_dirs()]
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for child in entries:
+            if not child.is_dir():
+                continue
+            try:
+                has_index = (child / "character.json").is_file()
+                if not has_index:
+                    has_index = any(
+                        (pack / "character.json").is_file()
+                        for pack in child.iterdir() if pack.is_dir()
+                    )
+            except OSError:
+                continue
+            if has_index and child.name.strip():
+                ids.add(child.name.strip())
+    ids.update(_global_self_talk_map(host).keys())
+    current = self_talk_mod.normalize_character_id(
+        host.config.get("character", catalog.DEFAULT_CHARACTER))
+    if current:
+        ids.add(current)
+    return sorted(ids)
+
+
+def _tray_character_label(char_id: str, global_map: dict) -> str:
+    name = (catalog.character_display_name(char_id) or "").strip()
+    label = char_id if (not name or name == char_id) else f"{name} ({char_id})"
+    if global_map.get(char_id):
+        label += " · 已自定义"
+    return label
+
+
+def _set_self_talk_editor(host, texts, image_dir: str) -> None:
+    host._tray_self_talk_loading = True
+    try:
+        host.texts_edit.setPlainText("\n".join(str(item) for item in texts))
+        host.self_talk_image_dir_picker.setText(str(image_dir or ""))
+    finally:
+        host._tray_self_talk_loading = False
+
+
+def _tray_self_talk_values_for(host, char_id: str) -> tuple[list[str], str]:
+    drafts = _tray_self_talk_drafts(host)
+    if char_id in drafts:
+        texts, image_dir = drafts[char_id]
+        return list(texts), str(image_dir)
+    texts, image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+        char_id, None, global_by_character=_global_self_talk_map(host))
+    return texts, image_dir
+
+
 def refresh_self_talk_preset_banner(host) -> None:
     """刷新「互动 · 自言自语」顶部角色预设状态提示与恢复按钮可用态。"""
     hint_label = getattr(host, "self_talk_preset_hint_label", None)
@@ -829,40 +920,142 @@ def refresh_self_talk_preset_banner(host) -> None:
     char_id = _current_self_talk_character_id(host)
     preset = self_talk_mod.preset_for_character(char_id)
     cur_texts, cur_image_dir = _current_editor_self_talk_values(host)
+    if _self_talk_scope(host) == "tray":
+        custom = ((bool(cur_texts) and cur_texts != preset["texts"])
+                  or cur_image_dir != preset["image_dir"])
+        hint_label.setText(
+            "当前状态：已自定义" if custom else "当前状态：跟随该角色默认预设")
+        reset_btn.setEnabled(custom)
+        return
+    global_map = _global_self_talk_map(host)
+    base_texts, base_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+        char_id, None, global_by_character=global_map)
+    inherited = bool(self_talk_mod.character_override_entry(global_map, char_id))
     texts_custom = bool(cur_texts) and cur_texts != preset["texts"]
     image_custom = cur_image_dir != preset["image_dir"]
-    if texts_custom or image_custom:
-        parts = []
-        if texts_custom:
-            parts.append("文案")
-        if image_custom:
-            parts.append("配图目录")
-        hint_label.setText(
-            f"当前桌宠已自定义{'与'.join(parts)}（仅影响本宠的该角色）；"
-            "点击右侧可恢复为该角色默认预设。"
-        )
-        reset_btn.setEnabled(True)
+    custom = ((bool(cur_texts) and cur_texts != base_texts)
+              or cur_image_dir != base_image_dir)
+    guide = ("仅对当前这只桌宠生效；如需分别管理全部已安装/导入角色的自言自语，"
+             "请从系统托盘打开设置。")
+    if custom:
+        hint_label.setText(f"当前状态：已为本宠自定义。{guide}")
+    elif inherited:
+        hint_label.setText(f"当前状态：跟随默认预设（当前继承托盘按角色设置）。{guide}")
     else:
-        img_note = "默认使用内置彩蛋图片池" if preset["image_dir"] else "默认仅文本，不含配图"
-        hint_label.setText(f"当前正在跟随该角色默认预设（{img_note}）；修改后仅对本宠生效。")
-        reset_btn.setEnabled(False)
+        hint_label.setText(f"当前状态：跟随默认预设。{guide}")
+    reset_btn.setEnabled(bool(texts_custom or image_custom))
 
 
 def reset_self_talk_to_character_preset(host) -> None:
     """把当前编辑区的文案与配图目录重置为该角色的默认预设。"""
     char_id = _current_self_talk_character_id(host)
     preset = self_talk_mod.preset_for_character(char_id)
-    host.texts_edit.setPlainText("\n".join(preset["texts"]))
-    host.self_talk_image_dir_picker.setText(preset["image_dir"])
+    if _self_talk_scope(host) == "tray":
+        _tray_self_talk_drafts(host)[char_id] = (
+            list(preset["texts"]), str(preset["image_dir"]))
+        _tray_self_talk_dirty(host).add(char_id)
+    _set_self_talk_editor(host, preset["texts"], preset["image_dir"])
+    refresh_self_talk_preset_banner(host)
+
+
+def _on_self_talk_editor_changed(host) -> None:
+    if getattr(host, "_tray_self_talk_loading", False):
+        return
+    if _self_talk_scope(host) == "tray":
+        char_id = _current_self_talk_character_id(host)
+        _tray_self_talk_drafts(host)[char_id] = _current_editor_self_talk_values(host)
+        _tray_self_talk_dirty(host).add(char_id)
+    refresh_self_talk_preset_banner(host)
+
+
+def _on_tray_self_talk_character_changed(host, _index=None) -> None:
+    select = getattr(host, "self_talk_character_select", None)
+    if select is None:
+        return
+    new_cid = select.currentData()
+    if not new_cid:
+        return
+    new_cid = self_talk_mod.normalize_character_id(new_cid)
+    prev_cid = _current_self_talk_character_id(host)
+    drafts = _tray_self_talk_drafts(host)
+    if prev_cid and prev_cid != new_cid:
+        drafts[prev_cid] = _current_editor_self_talk_values(host)
+    host._self_talk_character_id = new_cid
+    texts, image_dir = _tray_self_talk_values_for(host, new_cid)
+    _set_self_talk_editor(host, texts, image_dir)
     refresh_self_talk_preset_banner(host)
 
 
 def build_self_talk_preset_banner(host, parent: QWidget) -> QWidget:
     """构建「互动 · 自言自语」顶部的角色预设状态卡片（复用 settingsCard 令牌）。"""
     char_id = _current_self_talk_character_id(host)
-    display_name = catalog.character_display_name(char_id)
     card = QFrame(parent)
     card.setObjectName("settingsCard")
+    if _self_talk_scope(host) == "tray":
+        global_map = _global_self_talk_map(host)
+        chars = _self_talk_character_ids(host)
+        current_char = self_talk_mod.normalize_character_id(
+            host.config.get("character", catalog.DEFAULT_CHARACTER))
+        initial_cid = current_char if current_char in chars else (chars[0] if chars else current_char)
+        host._self_talk_character_id = initial_cid
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+
+        title_label = QLabel("托盘设置 · 按角色管理自言自语", card)
+        title_label.setObjectName("settingLabel")
+        title_label.setWordWrap(True)
+        guide_label = QLabel(
+            "可在此分别编辑所有已下载/导入角色的自言自语；"
+            "若只想单独调整某一只桌宠，请右键该桌宠打开设置。", card)
+        guide_label.setObjectName("settingHint")
+        guide_label.setWordWrap(True)
+        layout.addWidget(title_label)
+        layout.addWidget(guide_label)
+
+        select = ModernSelect(card, width=300)
+        select.setObjectName("selfTalkCharacterSelect")
+        select.setAccessibleName("选择要编辑自言自语的角色")
+        for cid in chars:
+            select.addItem(_tray_character_label(cid, global_map), cid)
+        select.setCurrentData(initial_cid)
+        layout.addWidget(select, 0, Qt.AlignmentFlag.AlignLeft)
+
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        bottom.setSpacing(10)
+        hint_label = QLabel("", card)
+        hint_label.setObjectName("settingHint")
+        hint_label.setWordWrap(True)
+        bottom.addWidget(hint_label, 1)
+        reset_btn = QPushButton("恢复该角色默认", card)
+        reset_btn.setObjectName("resetSelfTalkPresetButton")
+        reset_btn.setAccessibleName("恢复该角色自言自语默认预设")
+        reset_btn.clicked.connect(lambda: reset_self_talk_to_character_preset(host))
+        bottom.addWidget(reset_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(bottom)
+
+        host.self_talk_preset_hint_label = hint_label
+        host.self_talk_reset_preset_btn = reset_btn
+        host.self_talk_character_select = select
+        host._tray_self_talk_drafts = {}
+        host._tray_self_talk_dirty = set()
+        host._tray_self_talk_loading = False
+        select.currentIndexChanged.connect(
+            lambda _index: _on_tray_self_talk_character_changed(host, _index))
+        host.texts_edit.textChanged.connect(lambda: _on_self_talk_editor_changed(host))
+        host.self_talk_image_dir_picker.edit.textChanged.connect(
+            lambda _text: _on_self_talk_editor_changed(host))
+        host._tray_self_talk_drafts[initial_cid] = _tray_self_talk_values_for(host, initial_cid)
+        texts, image_dir = host._tray_self_talk_drafts[initial_cid]
+        _set_self_talk_editor(host, texts, image_dir)
+        refresh_self_talk_preset_banner(host)
+        return card
+
+    display_name = (catalog.character_display_name(char_id) or "").strip()
+    char_label = char_id if (not display_name or display_name == char_id) else f"{display_name} ({char_id})"
+    slot_id = str(getattr(host.config, "instance_id", "") or "")
+    slot_suffix = f" · {slot_id}" if slot_id.startswith("slot-") else ""
     layout = QHBoxLayout(card)
     layout.setContentsMargins(14, 12, 14, 12)
     layout.setSpacing(12)
@@ -870,7 +1063,8 @@ def build_self_talk_preset_banner(host, parent: QWidget) -> QWidget:
     text_col = QVBoxLayout()
     text_col.setContentsMargins(0, 0, 0, 0)
     text_col.setSpacing(4)
-    title_label = QLabel(f"当前桌宠角色：{display_name}", card)
+    title_label = QLabel(
+        f"单宠设置 · 当前桌宠角色：{char_label}{slot_suffix}", card)
     title_label.setObjectName("settingLabel")
     title_label.setWordWrap(True)
     hint_label = QLabel("", card)
@@ -888,27 +1082,110 @@ def build_self_talk_preset_banner(host, parent: QWidget) -> QWidget:
 
     host.self_talk_preset_hint_label = hint_label
     host.self_talk_reset_preset_btn = reset_btn
-    host.texts_edit.textChanged.connect(lambda: refresh_self_talk_preset_banner(host))
+    host.self_talk_character_select = None
+    host._tray_self_talk_loading = False
+    host.texts_edit.textChanged.connect(lambda: _on_self_talk_editor_changed(host))
     host.self_talk_image_dir_picker.edit.textChanged.connect(
-        lambda _text: refresh_self_talk_preset_banner(host)
+        lambda _text: _on_self_talk_editor_changed(host)
     )
     refresh_self_talk_preset_banner(host)
     return card
 
 
+_SLOT_FILE_RE = re.compile(r"^config-slot-(\d+)\.json$")
+
+
+def _sync_slot_profiles_for_character(host, char_id: str, global_map: dict) -> None:
+    """把托盘全局角色覆写投影进所有同角色已有 slot 档案（清旧单宠覆写）。"""
+    from . import pet_profiles
+
+    config_dir = getattr(host.config, "dir", None)
+    if config_dir is None:
+        return
+    try:
+        paths = sorted(Path(config_dir).glob("config-slot-*.json"))
+    except OSError:
+        return
+    for path in paths:
+        match = _SLOT_FILE_RE.match(path.name)
+        if match is None:
+            continue
+        slot = int(match.group(1))
+        try:
+            profile = pet_profiles.read_slot_profile(config_dir, slot)
+        except Exception:
+            continue
+        if not profile.exists or profile.status != "ok":
+            continue
+        data = profile.data if isinstance(profile.data, dict) else {}
+        slot_char = self_talk_mod.normalize_character_id(
+            data.get("character", catalog.DEFAULT_CHARACTER))
+        if slot_char != char_id:
+            continue
+        by_char = self_talk_mod.normalize_self_talk_map(data.get("self_talk_by_character", {}))
+        by_char.pop(char_id, None)
+        eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+            char_id, by_char, global_by_character=global_map)
+        pet_profiles.write_profile_settings(
+            config_dir, slot,
+            {"self_talk_by_character": by_char,
+             "self_talk_texts": eff_texts,
+             "self_talk_image_dir": eff_img_dir})
+
+
+def _tray_save_self_talk_settings(host) -> None:
+    char_id = _current_self_talk_character_id(host)
+    drafts = _tray_self_talk_drafts(host)
+    dirty = _tray_self_talk_dirty(host)
+    drafts[char_id] = _current_editor_self_talk_values(host)
+    updated_global = _global_self_talk_map(host)
+    for target in sorted(dirty):
+        entry = drafts.get(target)
+        if entry is None:
+            if target != char_id:
+                continue
+            entry = drafts[char_id]
+        texts, image_dir = entry
+        updated_global, _, _ = self_talk_mod.update_global_character_override(
+            updated_global, target, texts=list(texts), image_dir=image_dir)
+    if dirty:
+        host.config.set("global_self_talk_by_character", updated_global)
+    main_global = self_talk_mod.normalize_self_talk_map(
+        host.config.get("global_self_talk_by_character", updated_global))
+    for target in sorted(dirty):
+        _sync_slot_profiles_for_character(host, target, main_global)
+    current_char = self_talk_mod.normalize_character_id(
+        host.config.get("character", catalog.DEFAULT_CHARACTER))
+    for target in sorted(dirty):
+        if current_char != target:
+            continue
+        by_char = self_talk_mod.normalize_self_talk_map(
+            host.config.get("self_talk_by_character", {}))
+        by_char.pop(target, None)
+        host.config.set("self_talk_by_character", by_char)
+
+
 def save_self_talk_settings(host) -> None:
-    """按方案 A 写回自言自语设置：未改动的角色保持跟随预设态，改动的只落本宠。"""
+    """托盘写全局按角色并刷新同角色 slot；单宠只写当前宠的单宠覆写。"""
+    if _self_talk_scope(host) == "tray":
+        _tray_save_self_talk_settings(host)
+        return
     char_id = _current_self_talk_character_id(host)
     texts, image_dir = _current_editor_self_talk_values(host)
-    by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
-        host.config.get("self_talk_by_character", {}),
-        char_id,
-        texts=texts,
-        image_dir=image_dir,
-    )
+    base_texts, base_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+        char_id, None, global_by_character=_global_self_talk_map(host))
+    by_char = self_talk_mod.normalize_self_talk_map(
+        host.config.get("self_talk_by_character", {}))
+    entry: dict = {}
+    if texts and texts != base_texts:
+        entry["texts"] = texts
+    if image_dir != base_image_dir:
+        entry["image_dir"] = image_dir
+    if entry:
+        by_char[char_id] = entry
+    else:
+        by_char.pop(char_id, None)
     host.config.set("self_talk_by_character", by_char)
-    host.config.set("self_talk_texts", eff_texts)
-    host.config.set("self_talk_image_dir", eff_image_dir)
 
 
 # ------------------------------------------------------------ 概率设置（行为 / 碰撞）

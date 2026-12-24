@@ -74,7 +74,8 @@ class _AutoCloseDialog(QDialog):
 
     captured: dict = {}
 
-    def __init__(self, config, parent=None, *, include_ai=True, standalone=False, chat_build_capable=None):
+    def __init__(self, config, parent=None, *, include_ai=True, standalone=False,
+                 chat_build_capable=None, settings_scope="pet"):
         super().__init__(parent)
         type(self).captured = {
             "config": config,
@@ -82,6 +83,7 @@ class _AutoCloseDialog(QDialog):
             "parent": parent,
             "include_ai": include_ai,
             "standalone": standalone,
+            "settings_scope": settings_scope,
         }
 
     def show(self) -> None:  # noqa: N802 - Qt API
@@ -424,7 +426,7 @@ def test_launch_settings_process_uses_source_command(tmp_path, monkeypatch):
     assert shell._launch_settings_process() is True
     program, arguments, workdir = calls[0]
     assert program == sys.executable
-    assert arguments == ["-m", "pet", "--settings"]
+    assert arguments == ["-m", "pet", "--settings", "--settings-scope", "tray"]
     assert Path(workdir) == Path(app_mod.__file__).resolve().parent.parent
 
 

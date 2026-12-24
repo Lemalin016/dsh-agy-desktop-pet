@@ -349,7 +349,11 @@ def clean_self_talk_by_character(value: Any) -> dict[str, dict[str, Any]]:
     return cleaned
 
 
-def migrate_legacy_self_talk(raw: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+def migrate_legacy_self_talk(
+    raw: Mapping[str, Any],
+    *,
+    global_by_character: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     """把旧版平铺 ``self_talk_texts`` / ``self_talk_image_dir`` 迁移到 ``self_talk_by_character``。
 
     用户拍板口径 #3：老用户手改的内容只按「手改了大肥鱼（``dsh1``）」保留，
@@ -368,13 +372,27 @@ def migrate_legacy_self_talk(raw: Mapping[str, Any]) -> dict[str, dict[str, Any]
         entry = dict(by_char.get(raw_char, {}))
         char_default_texts = default_texts_for(raw_char)
         char_default_img = default_image_dir_for(raw_char)
+        global_entry = (
+            clean_self_talk_by_character(global_by_character).get(raw_char, {})
+            if global_by_character is not None else {}
+        )
+        global_texts = global_entry.get("texts", char_default_texts)
+        global_img = global_entry.get("image_dir", char_default_img)
         if "texts" not in entry and "self_talk_texts" in raw:
             texts = clean_texts(raw.get("self_talk_texts"))
-            if texts and texts != char_default_texts and (raw_char == dsh_id or not is_legacy_dsh_texts(texts)):
+            from_global_projection = (
+                global_by_character is not None and texts == global_texts
+            )
+            if (texts and not from_global_projection and texts != char_default_texts
+                    and (raw_char == dsh_id or not is_legacy_dsh_texts(texts))):
                 entry["texts"] = texts
         if "image_dir" not in entry and "self_talk_image_dir" in raw and raw.get("self_talk_image_dir") is not None:
             img_dir = normalize_image_dir(raw.get("self_talk_image_dir"))
-            if img_dir != char_default_img and (raw_char == dsh_id or not is_legacy_dsh_image_dir(img_dir)):
+            from_global_projection = (
+                global_by_character is not None and img_dir == global_img
+            )
+            if (not from_global_projection and img_dir != char_default_img
+                    and (raw_char == dsh_id or not is_legacy_dsh_image_dir(img_dir))):
                 entry["image_dir"] = img_dir
         if entry:
             by_char[raw_char] = entry
@@ -401,23 +419,80 @@ def migrate_legacy_self_talk(raw: Mapping[str, Any]) -> dict[str, dict[str, Any]
     return by_char
 
 
-def resolve_effective_self_talk(
+def normalize_self_talk_map(value: Any) -> dict[str, dict[str, Any]]:
+    """``clean_self_talk_by_character`` 的公开同义入口（全局/单宠映射共用）。"""
+    return clean_self_talk_by_character(value)
+
+
+def has_character_override(by_character: Any, character_id: str | None) -> bool:
+    """该角色映射里是否存在非空覆写条目。"""
+    cid = normalize_character_id(character_id)
+    return bool(clean_self_talk_by_character(by_character).get(cid))
+
+
+def character_override_entry(by_character: Any, character_id: str | None) -> dict[str, Any]:
+    """返回该角色在映射中的覆写条目副本（缺省 ``{}``）。"""
+    cid = normalize_character_id(character_id)
+    entry = clean_self_talk_by_character(by_character).get(cid)
+    return dict(entry) if isinstance(entry, Mapping) else {}
+
+
+def effective_self_talk_entry(
     character_id: str | None,
-    by_character: Mapping[str, Any] | None,
-) -> tuple[list[str], str, bool, bool]:
-    """计算指定角色在当前覆写映射下的有效 ``(texts, image_dir, texts_custom, image_dir_custom)``。"""
+    by_character: Mapping[str, Any] | None = None,
+    global_by_character: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """四级优先级解析：单宠 > 全局按角色 > 角色包/内置预设（逐字段回退）。"""
     cid = normalize_character_id(character_id)
     preset = preset_for_character(cid)
-    cleaned = clean_self_talk_by_character(by_character)
-    entry = cleaned.get(cid, {})
+    single_entry = clean_self_talk_by_character(by_character).get(cid, {})
+    global_entry = clean_self_talk_by_character(global_by_character).get(cid, {})
 
-    texts_custom = "texts" in entry and bool(entry["texts"])
-    texts = list(entry["texts"]) if texts_custom else list(preset["texts"])
+    if "texts" in single_entry:
+        texts = list(single_entry["texts"])
+        texts_custom = True
+    elif "texts" in global_entry:
+        texts = list(global_entry["texts"])
+        texts_custom = True
+    else:
+        texts = list(preset["texts"])
+        texts_custom = False
 
-    image_dir_custom = "image_dir" in entry
-    image_dir = str(entry["image_dir"]) if image_dir_custom else str(preset["image_dir"])
+    if "image_dir" in single_entry:
+        image_dir = str(single_entry["image_dir"])
+        image_dir_custom = True
+    elif "image_dir" in global_entry:
+        image_dir = str(global_entry["image_dir"])
+        image_dir_custom = True
+    else:
+        image_dir = str(preset["image_dir"])
+        image_dir_custom = False
 
-    return texts, image_dir, texts_custom, image_dir_custom
+    return {
+        "texts": texts,
+        "image_dir": image_dir,
+        "texts_custom": texts_custom,
+        "image_dir_custom": image_dir_custom,
+    }
+
+
+def resolve_effective_self_talk(
+    character_id: str | None,
+    by_character: Mapping[str, Any] | None = None,
+    global_by_character: Mapping[str, Any] | None = None,
+) -> tuple[list[str], str, bool, bool]:
+    """计算有效 ``(texts, image_dir, texts_custom, image_dir_custom)``。
+
+    优先级：单宠 ``by_character[cid]`` → 全局 ``global_by_character[cid]`` →
+    角色包 manifest/character.json + ``self_talk_images/`` → 内置预设。
+    """
+    resolved = effective_self_talk_entry(character_id, by_character, global_by_character)
+    return (
+        resolved["texts"],
+        resolved["image_dir"],
+        resolved["texts_custom"],
+        resolved["image_dir_custom"],
+    )
 
 
 def update_character_override(
@@ -454,3 +529,16 @@ def update_character_override(
 
     eff_texts, eff_image_dir, _, _ = resolve_effective_self_talk(cid, updated)
     return updated, eff_texts, eff_image_dir
+
+
+def update_global_character_override(
+    global_by_character: Mapping[str, Any] | None,
+    character_id: str | None,
+    *,
+    texts: Any = _UNSET,
+    image_dir: Any = _UNSET,
+) -> tuple[dict[str, dict[str, Any]], list[str], str]:
+    """更新托盘全局按角色覆写；与角色默认预设一致时自动移除该角色键。"""
+    return update_character_override(
+        global_by_character, character_id, texts=texts, image_dir=image_dir,
+    )

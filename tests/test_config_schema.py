@@ -157,6 +157,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "ry",
         "scale",
         "screen_name",
+        "global_self_talk_by_character",
         "self_talk_bubble_style",
         "self_talk_by_character",
         "self_talk_duration_seconds",

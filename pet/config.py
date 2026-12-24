@@ -1033,7 +1033,7 @@ def _has_click_sound_pack(raw: dict) -> bool:
             and str(pack.get("kind") or "").strip().lower() in {"builtin", "file", "folder"})
 
 
-def _migrate_pet_profile_values(data: dict, raw: dict) -> None:
+def _migrate_pet_profile_values(data: dict, raw: dict, global_by_character=None) -> None:
     if _pet_profile_version(raw) < 2:
         data["scale"] = catalog.DEFAULT_SCALE
     if not _has_click_sound_pack(raw):
@@ -1041,10 +1041,11 @@ def _migrate_pet_profile_values(data: dict, raw: dict) -> None:
         data["click_sound_pack"] = (
             {"kind": "file", "id": "custom", "path": old_path}
             if old_path else _default_click_sound_pack())
-    data["self_talk_by_character"] = self_talk_mod.migrate_legacy_self_talk(raw)
+    data["self_talk_by_character"] = self_talk_mod.migrate_legacy_self_talk(
+        raw, global_by_character=global_by_character)
 
 
-def _normalize_pet_profile_values(data: dict) -> None:
+def _normalize_pet_profile_values(data: dict, global_by_character=None) -> None:
     from . import physics as physics_mod
 
     data["scale"] = _float_or_default(data.get("scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)
@@ -1061,8 +1062,10 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["self_talk_enabled"] = bool(data.get("self_talk_enabled", False))
     data["self_talk_speak_enabled"] = _bool_or_default(data.get("self_talk_speak_enabled"), False)
     by_char = self_talk_mod.clean_self_talk_by_character(data.get("self_talk_by_character"))
+    global_map = (global_by_character if global_by_character is not None
+                  else data.get("global_self_talk_by_character"))
     eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-        data.get("character"), by_char
+        data.get("character"), by_char, global_by_character=global_map
     )
     data["self_talk_by_character"] = by_char
     data["self_talk_texts"] = eff_texts
@@ -1090,7 +1093,7 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["ffmpeg_recycle_minutes"] = 0 if recycle <= 0 else int(max(2.0, recycle))
 
 
-def normalize_pet_profile_snapshot(raw: Any) -> dict:
+def normalize_pet_profile_snapshot(raw: Any, *, global_by_character=None) -> dict:
     """纯每宠快照迁移与清洗；返回独立数据，不读盘、不构造 Config。"""
     from .pet_profiles import PER_PET_KEYS
 
@@ -1099,8 +1102,8 @@ def normalize_pet_profile_snapshot(raw: Any) -> dict:
     data = {key: defaults[key] for key in PER_PET_KEYS}
     data.update({key: copy.deepcopy(value) for key, value in raw.items()
                  if key in PER_PET_KEYS and (value is not None or key in _NULL_ACCEPTING_KEYS)})
-    _migrate_pet_profile_values(data, raw)
-    _normalize_pet_profile_values(data)
+    _migrate_pet_profile_values(data, raw, global_by_character=global_by_character)
+    _normalize_pet_profile_values(data, global_by_character=global_by_character)
     return data
 
 
@@ -1176,6 +1179,7 @@ class Config:
             "bubble_text_scale": 100,  # 气泡文字显示尺寸百分比（50~300，100 = 默认；气泡与字号一起放大）
             "self_talk_texts": list(DEFAULT_SELF_TALK_TEXTS),
             "self_talk_by_character": {},
+            "global_self_talk_by_character": {},
             "self_talk_image_dir": self_talk_mod.default_image_dir_for(catalog.DEFAULT_CHARACTER),
             "self_talk_bubble_style": DEFAULT_SELF_TALK_BUBBLE_STYLE,
             # Existing event wording: legacy is deliberately the default.
@@ -1622,6 +1626,7 @@ class Config:
             "self_talk_max_interval",
             "self_talk_texts",
             "self_talk_by_character",
+            "global_self_talk_by_character",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -2078,6 +2083,8 @@ class Config:
             self.data["dialogue_phrases"] = self._clean_phrase_events(raw_phrases)
         # 旧占位符迁移（{source}→{failureType} 等；新配置幂等 no-op）
         self._migrate_dialogue_phrase_fields(self.data.get("dialogue_phrases"))
+        self.data["global_self_talk_by_character"] = self_talk_mod.normalize_self_talk_map(
+            self.data.get("global_self_talk_by_character"))
         _normalize_pet_profile_values(self.data)
         self.data["animation_gap_seconds"] = _float_or_default(self.data.get("animation_gap_seconds"), DEFAULT_ANIMATION_GAP_SECONDS, 0.0, 3600.0)
         # 行为概率随动：四键经 normalize_behavior_probs 保证 0..100 整数且总和 100；
@@ -2376,35 +2383,52 @@ class Config:
 
     def set(self, key, value):
         if key == "self_talk_texts":
-            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+            by_char, _, _ = self_talk_mod.update_character_override(
                 self.data.get("self_talk_by_character"),
                 self.data.get("character"),
                 texts=value,
             )
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character"))
             self.data["self_talk_by_character"] = by_char
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "self_talk_image_dir":
-            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+            by_char, _, _ = self_talk_mod.update_character_override(
                 self.data.get("self_talk_by_character"),
                 self.data.get("character"),
                 image_dir=value,
             )
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character"))
             self.data["self_talk_by_character"] = by_char
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "self_talk_by_character":
             by_char = self_talk_mod.clean_self_talk_by_character(value)
             eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                self.data.get("character"), by_char
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character")
             )
             self.data["self_talk_by_character"] = by_char
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        elif key == "global_self_talk_by_character":
+            global_map = self_talk_mod.normalize_self_talk_map(value)
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), self.data.get("self_talk_by_character"),
+                global_by_character=global_map
+            )
+            self.data["global_self_talk_by_character"] = global_map
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "character":
             self.data[key] = value
             eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                value, self.data.get("self_talk_by_character")
+                value, self.data.get("self_talk_by_character"),
+                global_by_character=self.data.get("global_self_talk_by_character")
             )
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
@@ -2430,6 +2454,7 @@ class Config:
             "self_talk_max_interval",
             "self_talk_texts",
             "self_talk_by_character",
+            "global_self_talk_by_character",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -2632,7 +2657,9 @@ class Config:
                         if not migration.ok:
                             raise cwl.JsonStateError(str(migration))
                         if not target.exists():
-                            values = normalize_pet_profile_snapshot(original)
+                            values = normalize_pet_profile_snapshot(
+                                original,
+                                global_by_character=original.get("global_self_talk_by_character"))
                             result = pet_profiles.write_profile_settings(
                                 self.dir, 0, {key: values[key] for key in pet_profiles.PER_PET_KEYS})
                             if not result.ok:

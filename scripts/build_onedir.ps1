@@ -140,8 +140,10 @@ if ($nodeExe) {
     Write-Host "[bridge] node not found - smoke skipped (PR gate covers it)" -ForegroundColor Yellow
 }
 
-# GIF builds ship assets/characters_gif (webm dir must NOT be bundled, else runtime prefers webm)
-$datas = if ($isGif) { 'assets/characters_gif;assets/characters_gif' } else { 'assets/characters;assets/characters' }
+# GIF builds ship assets/characters_gif (webm dir must NOT be bundled, else runtime prefers webm).
+# Externalized-asset builds (no built-in assets/characters tree in repo) omit the directory instead of failing PyInstaller.
+$charAssetDir = if ($isGif) { 'assets/characters_gif' } else { 'assets/characters' }
+$charData = if (Test-Path $charAssetDir) { @('--add-data', "$charAssetDir;$charAssetDir") } else { @() }
 # no-chat 变体只排 chat 子系统本体（2026-10-17 起不再排 keyring）：
 # 语音报时设置页与它的收费 TTS 后端（MiMo / 豆包都要 API Key）在四个变体里都在，
 # 少了 keyring 的变体只能把 Key 留在**写它的那个进程**的内存里——而设置页跑在独立
@@ -258,9 +260,16 @@ if ($running) {
 }
 
 if (-not $SkipBuild) {
-    Write-Host "[0/3] Generating app icon..." -ForegroundColor Cyan
-    python scripts\make_icon.py
-    if ($LASTEXITCODE -ne 0) { throw "make_icon failed: $LASTEXITCODE" }
+    $hasIdleWebm = (Test-Path 'assets\characters') -and [bool](Get-ChildItem -Path 'assets\characters' -Filter '*.webm' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($hasIdleWebm) {
+        Write-Host "[0/3] Generating app icon..." -ForegroundColor Cyan
+        python scripts\make_icon.py
+        if ($LASTEXITCODE -ne 0) { throw "make_icon failed: $LASTEXITCODE" }
+    } elseif (Test-Path 'assets\icon.ico') {
+        Write-Host "[0/3] Reusing committed assets\icon.ico (no built-in character webm)" -ForegroundColor Yellow
+    } else {
+        throw "assets\icon.ico missing and no built-in character webm available to regenerate it"
+    }
 
     # 素材硬门（2026-10-08）：帧序列产物 assets\characters\<角色>\frameseq\ 是刻意
     # 不入库的派生产物（.gitignore），只在构建机的素材源里存在。worktree / 新克隆
@@ -394,7 +403,7 @@ if (-not $SkipBuild) {
         --collect-all tzdata `
         --collect-all psutil `
         @keyringCollect `
-        --add-data $datas `
+        @charData `
         --add-data "assets\big_blue_fat_fish;assets\big_blue_fat_fish" `
         --add-data "pet\persona_presets;pet\persona_presets" `
         --add-data "pet\self_talk_presets;pet\self_talk_presets" `

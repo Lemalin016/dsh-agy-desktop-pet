@@ -135,9 +135,12 @@ CMD_APPLY_SETTINGS_RESET = "apply_settings_reset"
 #: OverlayShell 已接子 slot；slot0 明确失败结束而非无限阻塞队列。
 #: AppShell 的档案 reset 消费仍属后续整合，不把新命令误当旧 reset。
 CMD_PROFILE_RESET = "profile_reset"
+#: 卸载角色包前请主进程退出正在使用该角色的全部桌宠（含主宠/子宠）。
+#: 与 slot 指令不同，这条按**角色 id** 定位（``character`` 必填，``target`` 可为空）。
+CMD_EXIT_CHARACTER = "exit_character"
 KNOWN_COMMANDS = frozenset(
     {CMD_EXIT_SPAWNED_PETS, CMD_EXIT_ALL_PETS, CMD_APPLY_SETTINGS_RESET,
-     CMD_PROFILE_RESET})
+     CMD_PROFILE_RESET, CMD_EXIT_CHARACTER})
 
 
 # 指令保鲜窗口：超过即视为"写下时主进程不在跑"。
@@ -337,7 +340,8 @@ def _normalize_target(target) -> int | None:
 
 
 def write_command(config_dir: Path | str, command: str, *, target=None,
-                  now: float | None = None, issuer_pid: int | None = None) -> bool:
+                  now: float | None = None, issuer_pid: int | None = None,
+                  character: str | None = None) -> bool:
     """原子写一条指令（tmp + ``os.replace``）。返回是否落盘成功。
 
     写失败只返回 False + 留日志，不抛：调用方是设置页按钮回调，环境不可写
@@ -351,6 +355,14 @@ def write_command(config_dir: Path | str, command: str, *, target=None,
     if target is not None and clean_target is None:
         logger.warning("指令通道：拒绝写入非法 target %r", target)
         return False
+    if character is not None and not isinstance(character, str):
+        logger.warning("指令通道：拒绝写入非法 character %r", character)
+        return False
+    clean_character = (character.strip()
+                       if isinstance(character, str) else None) or None
+    if name == CMD_EXIT_CHARACTER and clean_character is None:
+        logger.warning("指令通道：exit_character 必须带非空 character")
+        return False
     path = command_path(config_dir)
     payload = {
         "version": COMMAND_VERSION,
@@ -359,6 +371,8 @@ def write_command(config_dir: Path | str, command: str, *, target=None,
         "issued_at": time.time() if now is None else float(now),
         "issuer_pid": os.getpid() if issuer_pid is None else int(issuer_pid),
     }
+    if clean_character is not None:
+        payload["character"] = clean_character
     try:
         with cwl.config_write_lock(config_dir):
             entries = _load_entries(path, now=payload["issued_at"], max_age_s=DEFAULT_MAX_AGE_S)
@@ -424,13 +438,26 @@ def _parse(raw: str, *, now: float, max_age_s: float) -> dict | None:
     if target is not None and _normalize_target(target) is None:
         logger.warning("指令通道：指令 target 非法 (%r)，已跳过", target)
         return None
-    return {
+    raw_character = data.get("character")
+    if raw_character is not None and (
+            not isinstance(raw_character, str) or not raw_character.strip()):
+        logger.warning("指令通道：指令 character 非法 (%r)，已跳过", raw_character)
+        return None
+    character = (raw_character.strip()
+                 if isinstance(raw_character, str) else None) or None
+    if name == CMD_EXIT_CHARACTER and character is None:
+        logger.warning("指令通道：exit_character 缺少合法 character，已跳过")
+        return None
+    parsed = {
         "version": COMMAND_VERSION,
         "command": str(name),
         "target": _normalize_target(target),
         "issued_at": issued_at,
         "issuer_pid": data.get("issuer_pid"),
     }
+    if character is not None:
+        parsed["character"] = character
+    return parsed
 
 
 def _load_entries(path, *, now, max_age_s):

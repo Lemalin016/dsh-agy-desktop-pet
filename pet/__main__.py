@@ -25,7 +25,8 @@ def _chat_available() -> bool:
 
 
 def _exec_settings(app, config, *, include_ai: bool = True, initial_page: str = "",
-                   chat_build_capable: bool | None = None) -> int:
+                   chat_build_capable: bool | None = None,
+                   settings_scope: str = "pet") -> int:
     """独立设置进程主体：锁 + 独立对话框 + 事件循环。
 
     单独拆一层是为了让测试能注入最小 QApplication/临时 Config，不必真的跑
@@ -48,7 +49,8 @@ def _exec_settings(app, config, *, include_ai: bool = True, initial_page: str = 
     # parent=None + standalone=True：没有桌宠窗口可依附，试听/避让由
     # pet.settings_standalone 提供进程内最小宿主。
     dialog_kwargs = {"include_ai": include_ai, "standalone": True,
-                     "chat_build_capable": chat_build_capable}
+                     "chat_build_capable": chat_build_capable,
+                     "settings_scope": settings_scope}
     if initial_page:
         dialog_kwargs["initial_page"] = initial_page
     dialog = ModernSettingsDialog(config, parent=None, **dialog_kwargs)
@@ -89,6 +91,19 @@ def _settings_page(argv) -> str:
     if index + 1 >= len(argv):
         return ""
     return str(argv[index + 1] or "").strip()
+
+
+def _settings_scope(argv) -> str:
+    """解析 ``--settings-scope <tray|pet>``；缺失时按是否带 ``--instance`` 判定。"""
+    fallback = "pet" if _settings_instance_id(argv) else "tray"
+    try:
+        index = argv.index("--settings-scope")
+    except ValueError:
+        return fallback
+    if index + 1 >= len(argv):
+        return fallback
+    scope = str(argv[index + 1] or "").strip().lower()
+    return scope if scope in ("tray", "pet") else fallback
 
 
 def _run_settings(config=None) -> int:
@@ -134,6 +149,7 @@ def _run_settings(config=None) -> int:
         app, config, include_ai=_chat_available() and _feature_activation.is_active("chat"),
         initial_page=_settings_page(sys.argv),
         chat_build_capable=_chat_available(),
+        settings_scope=_settings_scope(sys.argv),
     )
 
 

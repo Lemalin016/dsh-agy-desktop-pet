@@ -47,7 +47,7 @@ class ResolveSlotAgentSourceTests(unittest.TestCase):
         self.assertEqual(resolve_slot_agent_source("gemini", " None "), "none")
 
     def test_auto_gemini_maps_to_agy(self) -> None:
-        for cid in ("gemini", "Gemini", "cat_gemini", "GEMINI-pro", "gemini_cat"):
+        for cid in ("gemini", "Gemini", " GEMINI "):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "agy", cid)
         self.assertEqual(resolve_slot_agent_source("gemini"), "agy")
 
@@ -56,7 +56,10 @@ class ResolveSlotAgentSourceTests(unittest.TestCase):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "dsh", cid)
 
     def test_auto_others_map_to_any(self) -> None:
-        for cid in ("", "other", "dsh2", "dsh12", "cat", "fish"):
+        for cid in (
+            "", "other", "dsh2", "dsh12", "cat", "fish",
+            "gemini2", "cat_gemini", "GEMINI-pro", "gemini_cat",
+        ):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "any", cid)
 
     def test_unknown_configured_source_maps_to_any(self) -> None:

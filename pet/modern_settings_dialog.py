@@ -274,8 +274,10 @@ class ModernSettingsDialog(QDialog):
 
     def __init__(self, config, parent=None, *, include_ai: bool = True,
                  standalone: bool = False, initial_page: str | None = None,
-                 chat_build_capable: bool | None = None):
+                 chat_build_capable: bool | None = None,
+                 settings_scope: str = "pet"):
         super().__init__(parent)
+        self.settings_scope = "tray" if str(settings_scope or "").strip().lower() == "tray" else "pet"
         # slot 设置页（含 #271 起的主宠页 = slot0 页）：非 per-slot 键直读**主**配置
         #（而不是 slot 文件里的无效快照），保存时按同一分流写回。
         # 见 pet/settings_slot_config.py 的模块 docstring。
@@ -1896,11 +1898,10 @@ class ModernSettingsDialog(QDialog):
                 ]
             ),
         )
-        # 「角色与素材」：角色包清单与分件下载（内容本体在 pet/character_packs_page.py，
-        # 本文件有硬行数预算，只许接线）。放最后一张标签页：进「桌宠」域默认仍是
-        # 「显示与音乐」，不把素材清单顶到最前面。
-        from .character_packs_page import build_content as _build_packs_content
-        pet.addTab("character_packs", "角色与素材", _build_packs_content(self))
+        # 「角色与素材」：懒构造（本体在 pet/character_packs_page.py，本文件有行数预算）。
+        # 默认不立即扫描/构建；首次切到该标签或 initial_page 命中时才构造。
+        from .character_packs_page import add_lazy_packs_tab as _add_packs_tab
+        _add_packs_tab(self, pet)
         # 「互动」域（2026-09-22 分页）：整页在本模块构建（settings_interaction，
         # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
         # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。

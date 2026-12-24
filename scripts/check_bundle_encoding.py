@@ -278,9 +278,15 @@ def check_bundle(
             + ", ".join(bad_texts)
         )
 
-    missing_files = verify_chinese_filenames(root, filename_needles)
-    if missing_files:
-        errors.append("包内缺少中文名素材文件: " + ", ".join(missing_files))
+    has_builtin_chars = any(
+        (base / "assets" / sub).is_dir()
+        for base in (root, root / "_internal")
+        for sub in ("characters", "characters_gif")
+    )
+    if has_builtin_chars or filename_needles != EXPECTED_FILENAME_NEEDLES:
+        missing_files = verify_chinese_filenames(root, filename_needles)
+        if missing_files:
+            errors.append("包内缺少中文名素材文件: " + ", ".join(missing_files))
 
     return errors
 

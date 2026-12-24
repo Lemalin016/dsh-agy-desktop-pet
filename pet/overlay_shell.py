@@ -741,10 +741,11 @@ class _SettingsIdentity:
     这里不建 Config、不碰磁盘。
     """
 
-    __slots__ = ("config",)
+    __slots__ = ("config", "settings_scope")
 
-    def __init__(self, instance_id: str) -> None:
+    def __init__(self, instance_id: str, *, scope: str | None = None) -> None:
         self.config = _SettingsIdentityConfig(instance_id)
+        self.settings_scope = scope or "pet"
 
 
 def _screen_name(screen) -> str:
@@ -4929,7 +4930,7 @@ class OverlayShell(QObject):
 
         def _open_settings_from_tray():
             target = self.sprite if self.sprite is not None else tray_focus_sprite
-            self.open_settings_for(target)
+            self.open_settings_for(target, scope="tray")
 
         add_tray_action(menu, "显示 / 隐藏", self._toggle_pet_visible)
         add_tray_action(menu, "回到右下角", _go_default_corner_from_tray)
@@ -6301,6 +6302,11 @@ class OverlayShell(QObject):
                         seed = {key: copy.deepcopy(defaults[key])
                                 for key in pet_profiles.PER_PET_SETTING_KEYS}
                         seed["character"] = character_id
+                        seed = normalize_pet_profile_snapshot(
+                            seed,
+                            global_by_character=self._config.get(
+                                "global_self_talk_by_character", {}),
+                        )
                         if not self._config.get("spawn_inherit_size", True):
                             seed["scale"] = self._config.get(
                                 "spawn_scale", catalog.DEFAULT_SCALE)
@@ -6308,7 +6314,10 @@ class OverlayShell(QObject):
                             seed["scale"] = catalog.DEFAULT_SCALE
                     else:
                         source = normalize_pet_profile_snapshot(
-                            pet_profiles.read_slot_profile(config_dir, 0).data)
+                            pet_profiles.read_slot_profile(config_dir, 0).data,
+                            global_by_character=self._config.get(
+                                "global_self_talk_by_character", {}),
+                        )
                         seed = {key: copy.deepcopy(source[key])
                                 for key in pet_profiles.PER_PET_SETTING_KEYS}
                         if not self._config.get("spawn_inherit_size", True):
@@ -6351,10 +6360,17 @@ class OverlayShell(QObject):
                         seed["scale"] = float(live_scale)
                 memory[slot] = slot_data = seed
             elif character_id is not None:
+                from .config import normalize_pet_profile_snapshot
+
                 defaults = pet_profiles.per_pet_defaults()
                 seed = {key: copy.deepcopy(defaults[key])
                         for key in pet_profiles.PER_PET_SETTING_KEYS}
                 seed["character"] = character_id
+                seed = normalize_pet_profile_snapshot(
+                    seed,
+                    global_by_character=self._config.get(
+                        "global_self_talk_by_character", {}),
+                )
                 if not self._config.get("spawn_inherit_size", True):
                     seed["scale"] = self._config.get(
                         "spawn_scale", catalog.DEFAULT_SCALE)
@@ -6807,6 +6823,58 @@ class OverlayShell(QObject):
             return True
         return False
 
+    def _exit_character_sprites(self, character_id: str) -> int:
+        """退出全部正在使用 ``character_id`` 的活 sprite（含主宠与子宠）。
+
+        同时比对配置角色与实际加载素材库绑定的角色 ID，避免“配置里是 dsh、
+        实际回退加载了 dsh1”这类漂移导致漏退。
+        """
+        cid = str(character_id or "").strip()
+        if not cid:
+            return 0
+
+        def _library_character_ids(sprite) -> set[str]:
+            libs = []
+            if sprite is self.sprite:
+                libs.append(getattr(self, "lib", None))
+            spawned_libs = getattr(self, "_spawned_libs", None)
+            if isinstance(spawned_libs, dict):
+                libs.append(spawned_libs.get(sprite))
+            libs.append(getattr(sprite, "library", None))
+            out: set[str] = set()
+            for lib in libs:
+                if lib is None:
+                    continue
+                for attr in ("character_id", "character"):
+                    try:
+                        raw = getattr(lib, attr, None)
+                    except Exception:  # noqa: BLE001 - 单个库属性读取失败不阻断
+                        continue
+                    text = str(raw or "").strip()
+                    if text:
+                        out.add(text)
+            return out
+
+        targets = []
+        for sprite in list(self._all_sprites()):
+            try:
+                config_cid = str(self._sprite_character_id(sprite) or "").strip()
+                if config_cid == cid or cid in _library_character_ids(sprite):
+                    targets.append(sprite)
+            except Exception:  # noqa: BLE001 - 单只读配置失败不阻断其它
+                logging.debug("overlay: 读取 sprite 角色失败", exc_info=True)
+        count = 0
+        for sprite in targets:
+            try:
+                if self.exit_pet(sprite):
+                    count += 1
+            except Exception:  # noqa: BLE001
+                logging.exception(
+                    "overlay: 退出角色 %s 的桌宠失败", cid)
+        # 退出路径（_remove_spawned_sprite / _exit_main_pet）已逐个
+        # shutdown 素材库（释放 clip 文件句柄）并摘掉各自菜单缩略图缓存。
+        return count
+
     def _exit_main_pet(self) -> bool:
         """关闭slot0的呈现资源，保留其档案、共享服务与所有子身份。"""
         if self.sprite is None:
@@ -6842,6 +6910,7 @@ class OverlayShell(QObject):
         self._self_talk_enabled = False
         self._remembered_active = [n for n in self._remembered_active if n != 0]
         self._delete_runtime_marker()
+        self._drop_menu_icon_cache_for(old_lib)
         self._shutdown_library(old_lib, "slot0")
         self._persist_active_slots()
         self._refresh_tray_menu()
@@ -6894,12 +6963,14 @@ class OverlayShell(QObject):
 
     # ---------------------------------------------------------------- D12 指令通道
     def _install_settings_command_watch(self) -> None:
-        """装 D12 指令消费：config 目录 watcher + 3s 轮询兜底（不新起线程）。
+        """装 D12 指令消费：config 目录 watcher + 0.8s 轮询兜底（不新起线程）。
 
         「独立设置进程写指令文件 → 主进程消费」的消费侧，机制与 app.py
         ``_install_config_watcher`` 同款：QFileSystemWatcher 盯目录（原子
         ``os.replace`` 会在目录里产生事件）+ QTimer 轮询兜底（网络盘/换 inode
-        等场景可能漏事件，轮询是保底；与 ``_settings_watch_timer`` 同 3s 节奏）。
+        等场景可能漏事件，轮询是保底；0.8s 周期保证 Windows watcher 漏事件时
+        指令仍能在 0.8s 内被消费，slot 配置签名检查每 4 拍（约 3.2s）一次，
+        不增加 slot 文件的 stat 频率）。
         无 config 目录（假配置对象 / 目录不可建）时整条链不装——与
         ``_spawn_config_dir()`` 的既有防御一致，绝不在测试替身上抛。
         """
@@ -6919,7 +6990,8 @@ class OverlayShell(QObject):
             logging.warning("overlay: 无法监视配置目录，指令通道退化为轮询: %s",
                             config_dir)
         self._command_watcher = watcher
-        self._command_timer.setInterval(3000)
+        self._command_timer.setInterval(800)
+        self._command_poll_count = 0
         self._command_timer.timeout.connect(self._on_settings_command_poll)
         self._command_timer.start()
         # 启动即消费：设置进程可能在主进程起来之前就写下了指令（保鲜窗口内有效）
@@ -6981,9 +7053,12 @@ class OverlayShell(QObject):
                 self._slot_signature_cache.pop(slot, None)
 
     def _on_settings_command_poll(self) -> None:
-        """既有 3s 兜底轮询：指令消费 + 子宠 slot 设置变更检查（同为事件兜底）。"""
+        """0.8s 兜底轮询：每拍消费指令；每 4 拍（约 3.2s）检查子宠 slot 设置变更。"""
         self._consume_settings_command()
-        self._refresh_slot_settings_if_changed()
+        count = int(getattr(self, "_command_poll_count", 0)) + 1
+        self._command_poll_count = count
+        if count % 4 == 0:
+            self._refresh_slot_settings_if_changed()
 
     def _consume_settings_command(self) -> None:
         """消费一条设置进程指令（幂等；无指令 = 空转）。
@@ -7014,6 +7089,16 @@ class OverlayShell(QObject):
                 self.apply_settings_reset(target)
             elif name == overlay_settings_command.CMD_EXIT_ALL_PETS:
                 self.exit_all_pets()
+            elif name == overlay_settings_command.CMD_EXIT_CHARACTER:
+                character = str(command.get("character") or "").strip()
+                if not character:
+                    logging.warning(
+                        "overlay: exit_character 缺少 character，失败结束")
+                else:
+                    exited = self._exit_character_sprites(character)
+                    logging.info(
+                        "overlay: exit_character %s 已退出 %d 只",
+                        character, exited)
             elif target is None:
                 self.clear_spawned_pets()
             else:
@@ -7070,7 +7155,7 @@ class OverlayShell(QObject):
             return main_id
         return slot_manager.slot_to_instance_id(int(slot))
 
-    def open_settings_for(self, sprite=None) -> bool:
+    def open_settings_for(self, sprite=None, *, scope: str | None = None) -> bool:
         """按被点 sprite 的 config 身份打开设置页（D13 落点）。
 
         返回 True = 已交给独立设置进程（与 ``AppShell.open_settings_process``
@@ -7084,7 +7169,8 @@ class OverlayShell(QObject):
                          "open_settings_process", None)
         if not callable(opener):
             return False
-        if bool(opener(_SettingsIdentity(self.sprite_instance_id(sprite)))):
+        if bool(opener(_SettingsIdentity(self.sprite_instance_id(sprite),
+                                         scope=scope))):
             return True
         self._notify_settings_unavailable()
         return False

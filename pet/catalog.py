@@ -456,13 +456,129 @@ def load_character_manifest(character_id: str, asset_dir: Path | str | None = No
     return None
 
 
+def _read_small_json_object(path: Path) -> dict | None:
+    """轻量读取一个小 JSON 对象；缺失/损坏/非对象一律返回 None（不抛异常）。"""
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:          # noqa: BLE001 - 显示名是展示兜底，读取失败静默
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _display_name_from_json(path: Path) -> str:
+    data = _read_small_json_object(path)
+    if not isinstance(data, dict):
+        return ''
+    return str(data.get('name', '') or '').strip()
+
+
+def _display_character_roots() -> list[Path]:
+    """显示名查找的角色根目录：外置（含用户目录）在前，内置在后。
+
+    与 catalog 现有角色解析口径一致，按 external_character_dirs()（已覆盖
+    user_characters_dir()）+ 内置 webm/gif 根的顺序；不遍历素材、不校验 core。
+    """
+    roots: list[Path] = []
+    candidates: list[Path] = []
+    try:
+        candidates.extend(external_character_dirs())
+    except Exception:          # noqa: BLE001
+        pass
+    try:
+        candidates.append(user_characters_dir())
+    except Exception:          # noqa: BLE001
+        pass
+    try:
+        candidates.append(characters_dir())
+        candidates.append(characters_gif_dir())
+    except Exception:          # noqa: BLE001
+        pass
+    for raw in candidates:
+        try:
+            path = Path(raw)
+        except Exception:      # noqa: BLE001
+            continue
+        if path not in roots:
+            roots.append(path)
+    return roots
+
+
+def _display_pack_dir(char_dir: Path) -> Path | None:
+    """定位角色的活动版本目录（active.json 指针或单一版本目录）。
+
+    只读 active.json 并做最少的存在性检查；**不调用 core_gaps / load_index**，
+    避免为了一个显示名去遍历全部帧素材。找不到返回 None。
+    """
+    try:
+        doc = _read_small_json_object(char_dir / ACTIVE_NAME)
+        if isinstance(doc, dict):
+            use = doc.get('use')
+            if (isinstance(use, str) and use and use not in ('.', '..')
+                    and '/' not in use and '\\' not in use):
+                target = char_dir / use
+                if (target / 'character.json').is_file():
+                    return target
+        try:
+            versions = [
+                child for child in char_dir.iterdir()
+                if child.is_dir() and (child / 'character.json').is_file()
+            ]
+        except OSError:
+            versions = []
+        if len(versions) == 1:
+            return versions[0]
+        if not versions and (char_dir / 'character.json').is_file():
+            return char_dir
+    except Exception:          # noqa: BLE001
+        return None
+    return None
+
+
+def _display_manifest_paths(character_id: str, roots: list[Path]) -> list[Path]:
+    """manifest.json 候选路径：活动/单一版本包在前，videos/角色根兜底在后。"""
+    paths: list[Path] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+
+    for root in roots:
+        char_dir = root / character_id
+        pack = _display_pack_dir(char_dir)
+        if pack is not None:
+            add(pack / MANIFEST_FILENAME)
+            add(char_dir / MANIFEST_FILENAME)
+    for root in roots:
+        char_dir = root / character_id
+        add(char_dir / 'videos' / MANIFEST_FILENAME)
+        add(char_dir / MANIFEST_FILENAME)
+    return paths
+
+
 def character_display_name(character_id: str) -> str:
-    """角色显示名：manifest.json 的 name 字段优先，缺省回退目录 id。"""
-    manifest = load_character_manifest(character_id)
-    if isinstance(manifest, dict):
-        name = str(manifest.get('name', '') or '').strip()
-        if name:
-            return name
+    """角色显示名：manifest.json 的 name 优先，其次活动版本 character.json。
+
+    回退只读少量 JSON（manifest / active.json / character.json），不做
+    core_gaps 全目录校验；都无非空 name 或读取失败时返回 character_id。
+    """
+    try:
+        roots = _display_character_roots()
+        for path in _display_manifest_paths(character_id, roots):
+            name = _display_name_from_json(path)
+            if name:
+                return name
+        for root in roots:
+            pack = _display_pack_dir(root / character_id)
+            if pack is None:
+                continue
+            return _display_name_from_json(pack / 'character.json') or character_id
+    except Exception:          # noqa: BLE001 - 显示名绝不抛异常
+        pass
     return character_id
 
 

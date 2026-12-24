@@ -33,6 +33,7 @@ __all__ = [
     "bicker_probability",
     "pick_collision_mood",
     "FISH_CHARACTER_IDS",
+    "CAT_CHARACTER_IDS",
     "CAT_MARKER",
     "COLLISION_BUBBLE_DELAY_MS",
     "DEFAULT_COLLISION_COOLDOWN_SECS",
@@ -46,6 +47,7 @@ __all__ = [
 
 # 角色归类（与 resolve_slot_agent_source 的 auto 规则同源）
 FISH_CHARACTER_IDS = frozenset({"dsh", "dsh1"})
+CAT_CHARACTER_IDS = frozenset({"gemini"})
 CAT_MARKER = "gemini"
 
 # 冷却与气泡时序默认值
@@ -245,7 +247,7 @@ def _is_fish_character(character_id: Any) -> bool:
 
 
 def _is_cat_character(character_id: Any) -> bool:
-    return CAT_MARKER in _normalize_id(character_id)
+    return _normalize_id(character_id) in CAT_CHARACTER_IDS
 
 
 def _character_label(character_id: Any) -> str:
@@ -373,7 +375,7 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
 
     - ``configured_source`` 为 ``"dsh"`` / ``"agy"`` / ``"none"`` 时直接返回
       （做去空白、小写归一，但返回值一定是这三个规范字面量）；
-    - 为 ``"auto"`` 时按角色 id 推断：含 ``gemini`` → ``"agy"``；
+    - 为 ``"auto"`` 时按角色 id 推断：精确为 ``gemini`` → ``"agy"``；
       ``dsh`` / ``dsh1`` → ``"dsh"``；其余 → ``"any"``；
     - 其余未知配置值按 ``"any"`` 处理（不绑定到任何状态源）。
     """
@@ -383,7 +385,7 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
     if configured != "auto":
         return "any"
     cid = _normalize_id(character_id)
-    if CAT_MARKER in cid:
+    if cid in CAT_CHARACTER_IDS:
         return "agy"
     if cid in FISH_CHARACTER_IDS:
         return "dsh"
