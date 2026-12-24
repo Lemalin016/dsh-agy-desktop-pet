@@ -739,8 +739,10 @@ class TestCacheKey:
         assert re.fullmatch(r"[a-z0-9._-]+", slug), slug
 
     def test_cli_prints_same_key_as_library(self):
-        # 真素材树（assets/characters 已入库，CI 上也在）跑真命令，与库内同源比对
+        # 真素材树（本机素材在位时）跑真命令，与库内同源比对；素材已外置，干净检出的 CI 跳过
         characters = ROOT / "assets" / "characters"
+        if not characters.is_dir():
+            pytest.skip("本机没有 assets/characters 素材树（素材已外置，干净检出不含该目录）")
         result = subprocess.run(
             [sys.executable, str(PREPARE_SCRIPT), "--print-cache-key"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -748,6 +750,19 @@ class TestCacheKey:
         )
         assert result.returncode == 0, result.stderr
         printed = result.stdout.strip().splitlines()
+        assert len(printed) == 1, printed
+        assert printed[0] == PREPARE.cache_key(characters)
+
+    def test_cli_main_print_cache_key_matches_library_on_synthetic_tree(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # 干净检出无 assets/characters 时仍覆盖 CLI --print-cache-key 分支与库同源
+        characters = tmp_path / "assets" / "characters"
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
+        monkeypatch.setattr(PREPARE, "DEFAULT_CHARACTERS_DIR", str(characters))
+        rc = PREPARE.main(["--print-cache-key", "--characters-dir", str(characters)])
+        assert rc == 0
+        printed = capsys.readouterr().out.strip().splitlines()
         assert len(printed) == 1, printed
         assert printed[0] == PREPARE.cache_key(characters)
 
