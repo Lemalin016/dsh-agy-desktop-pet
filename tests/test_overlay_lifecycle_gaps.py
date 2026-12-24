@@ -244,14 +244,15 @@ def test_about_to_quit_shuts_down_main_library(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_about_to_quit_shuts_down_real_main_library_and_closes_clips(tmp_path):
+def test_about_to_quit_shuts_down_real_main_library_and_closes_clips(
+    tmp_path, synthetic_dsh1_env
+):
     """真库口径：退出后主库 ``_shutdown`` 为真、已建 clip 已 close。"""
     from pet.library import MovieLibrary
 
     shell, _lib = _make_persistent_shell(tmp_path)
-    lib = MovieLibrary(prewarm_enabled=False)     # 真库：走真实 shutdown 收口
+    lib = MovieLibrary(character_id="dsh1", prewarm_enabled=False)
     clip = _RecordingClip()
-    lib._movies.clear()                           # 只留本用例的替身 clip（不动真素材）
     lib._movies["idle1"] = clip
     shell.lib = lib
     shell.sprite.library = lib

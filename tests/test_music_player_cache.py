@@ -138,7 +138,7 @@ def _build_full_menu(monkeypatch, pet) -> QMenu:
     from pet.context_menus import shared
 
     monkeypatch.setattr(shared.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["dsh1"])
     _qapp()
     menu = QMenu()
     populate_context_menu(menu, pet)

@@ -16,7 +16,7 @@
 ```text
 assets/
 └── characters/
-    └── shenshen/
+    └── dsh1/
         ├── manifest.json
         └── videos/
             ├── idle/
@@ -92,7 +92,7 @@ python encode_thumbs.py
    ```
 
 2. 保持几何约定与播放器一致：画布 **640×360**、24fps、**VP9 alpha 透明**；角色脚底对齐画布 y=330（`catalog.py` 中 `FEET_Y=330`、落地偏移 `PAD=30`），这样桌宠窗口的脚底落地对齐才准确。
-3. 命名保持稳定、避免重复；可参考 `assets/characters/shenshen/videos/` 现有 106 段动画的组织方式。
+3. 命名保持稳定、避免重复；可参考 `assets/characters/dsh1/videos/` 现有 106 段动画的组织方式。
 4. 如需 GIF 变体，运行 `python scripts/convert_to_gif.py --force --clean` 同步生成。
 
 > 不想重新打包？把做好的透明 WebM 按「切换角色」的外部角色目录结构直接放入 `characters/<角色ID>/videos/`，右键菜单即可热加载新角色（用户侧步骤见 [`../README.md`](../README.md) 的「热加载新角色：文件怎么放」）。

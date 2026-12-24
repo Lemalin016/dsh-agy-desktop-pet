@@ -17,7 +17,7 @@ def _write_pack(root: Path, cid: str, folder: str, *, clips=3, broken=False) -> 
         (d / "character.json").write_text("{ not json", encoding="utf-8")
         return d
     doc = {
-        "schema": 1, "id": cid, "name": "深深", "canvas": [640, 360], "fps": 24.0,
+        "schema": 1, "id": cid, "name": "大肥鱼", "canvas": [640, 360], "fps": 24.0,
         "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core"],
         "clips": [{"name": f"c{i}", "category": "idle", "dir": f"anim/idle/c{i}",
@@ -33,12 +33,12 @@ def test_installed_packs_empty(tmp_path):
 
 
 def test_installed_packs_reads_summary(tmp_path):
-    _write_pack(tmp_path, "shenshen", "2.0.0-base-640x360", clips=3)
+    _write_pack(tmp_path, "dsh1", "2.0.0-base-640x360", clips=3)
     rows = page.installed_packs(tmp_path)
     assert len(rows) == 1
     r = rows[0]
-    assert r["id"] == "shenshen"
-    assert r["name"] == "深深"
+    assert r["id"] == "dsh1"
+    assert r["name"] == "大肥鱼"
     assert r["canvas"] == [640, 360]
     assert r["clips"] == 3
     assert r["parts"] == {"core": 3}
@@ -46,7 +46,7 @@ def test_installed_packs_reads_summary(tmp_path):
 
 
 def test_installed_packs_skips_broken_index(tmp_path):
-    _write_pack(tmp_path, "shenshen", "1.0.0-base-640x360", broken=True)
+    _write_pack(tmp_path, "dsh1", "1.0.0-base-640x360", broken=True)
     _write_pack(tmp_path, "other", "1.0.0-base-640x360", clips=2)
     rows = page.installed_packs(tmp_path)
     assert [r["id"] for r in rows] == ["other"], "坏包只跳过自己，不掀翻列表"
@@ -77,7 +77,7 @@ def test_build_content_without_registry_shows_hint(tmp_path, monkeypatch, qapp):
     """默认清单地址始终存在（jsdelivr 镜像组），页面先显示后台拉取占位，不许空白。"""
     monkeypatch.setenv("PET_PACK_DIR", str(tmp_path))
     monkeypatch.delenv("PET_PACK_REGISTRY", raising=False)
-    _write_pack(tmp_path, "shenshen", "2.0.0-base-640x360")
+    _write_pack(tmp_path, "dsh1", "2.0.0-base-640x360")
     from PySide6.QtWidgets import QLabel
 
     w = page.build_content(None)
@@ -164,7 +164,7 @@ def test_use_pack_activates_restart_scoped(tmp_path, monkeypatch):
     from pet import character_packs_page as page
 
     chars = tmp_path / "chars"
-    good = chars / "shenshen" / "1.0.0-base-640x360"
+    good = chars / "dsh1" / "1.0.0-base-640x360"
     # core 闭包五类各一段（激活闸门要求必需动作闭包）
     clips = []
     for name, cat in (("待机", "idle"), ("走路", "move"), ("转身", "turn"),
@@ -180,20 +180,20 @@ def test_use_pack_activates_restart_scoped(tmp_path, monkeypatch):
                       "frames": 1, "key_every": 12, "part": "core",
                       "content_sha": "a" * 64, "bytes": 1})
     (good / "character.json").write_text(json.dumps({
-        "schema": 1, "id": "shenshen", "name": "深深", "canvas": [640, 360],
+        "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [640, 360],
         "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core"], "clips": clips}, ensure_ascii=False), encoding="utf-8")
 
     assert page.use_pack(good) is True, "完整包应可激活"
     assert (good.parent / "active.json").is_file(), "指针必须写出来"
 
-    bad = chars / "shenshen" / "2.0.0-base-640x360"
+    bad = chars / "dsh1" / "2.0.0-base-640x360"
     bd = bad / "anim" / "random" / "新段"
     bd.mkdir(parents=True)
     (bd / "f_0001.webp").write_bytes(b"x")
     (bd / "meta.json").write_text('{"fps": 24.0, "frames": 1}', encoding="utf-8")
     (bad / "character.json").write_text(json.dumps({
-        "schema": 1, "id": "shenshen", "name": "深深", "canvas": [640, 360],
+        "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [640, 360],
         "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["extra"],
         "clips": [{"name": "新段", "category": "random", "dir": "anim/random/新段",
@@ -215,7 +215,7 @@ def test_installed_packs_marks_active_one(tmp_path):
         clips = []
         for cname, cat in (("待机", "idle"), ("走路", "move"), ("转身", "turn"),
                            ("点击", "click"), ("拖拽", "drag")):
-            d = root / "shenshen" / ver / "anim" / cat / cname
+            d = root / "dsh1" / ver / "anim" / cat / cname
             d.mkdir(parents=True)
             (d / "f_0001.webp").write_bytes(b"x")
             (d / "meta.json").write_text(_json.dumps(
@@ -225,15 +225,15 @@ def test_installed_packs_marks_active_one(tmp_path):
             clips.append({"name": cname, "category": cat, "dir": f"anim/{cat}/{cname}",
                           "frames": 1, "key_every": 12, "part": "core",
                           "content_sha": "a" * 64, "bytes": 1})
-        (root / "shenshen" / ver / "character.json").write_text(_json.dumps({
-            "schema": 1, "id": "shenshen", "name": name, "canvas": [640, 360],
+        (root / "dsh1" / ver / "character.json").write_text(_json.dumps({
+            "schema": 1, "id": "dsh1", "name": name, "canvas": [640, 360],
             "fps": 24.0, "pipeline": "unblend-white-v6",
             "format": "lossless-frame-v1", "parts": ["core"],
             "clips": clips}), encoding="utf-8")
 
     rows = page.installed_packs(root)
     assert all(r["active"] is False for r in rows), "没有指针时谁都不是活动包"
-    assert cp.set_active(root / "shenshen" / "1.0.0-base-640x360") is True
+    assert cp.set_active(root / "dsh1" / "1.0.0-base-640x360") is True
     rows = page.installed_packs(root)
     active = [r["folder"] for r in rows if r["active"]]
     assert active == ["1.0.0-base-640x360"], "活动包应是指针指向的旧版本，不是最高版"
@@ -245,7 +245,7 @@ def test_download_section_loaded_builds_rows_without_crash(tmp_path, monkeypatch
     from pet import pack_download as pd
 
     monkeypatch.setenv("PET_PACK_DIR", str(tmp_path))
-    pack = pd.Pack(id="shenshen", name="深深", variant="base", version="2.0.0",
+    pack = pd.Pack(id="dsh1", name="大肥鱼", variant="base", version="2.0.0",
                    canvas=(640, 360), pipeline="unblend-white-v6",
                    format="lossless-frame-v1", app_min="0",
                    parts=(pd.Part(name="core", urls=("https://cdn.jsdelivr.net/x",),
@@ -287,7 +287,7 @@ def test_installed_part_names_requires_clips_on_disk(tmp_path):
     d = target / "anim" / "idle" / "c"
     d.mkdir(parents=True)
     (target / "character.json").write_text(_json.dumps({
-        "schema": 1, "id": "shenshen", "canvas": [640, 360], "fps": 24.0,
+        "schema": 1, "id": "dsh1", "canvas": [640, 360], "fps": 24.0,
         "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core"],
         "clips": [{"name": "c", "category": "idle", "dir": "anim/idle/c",
@@ -303,12 +303,12 @@ def test_parse_part_filename():
     from pet.character_packs_page import _parse_part_filename
     from pathlib import Path as _P
 
-    assert _parse_part_filename(_P("shenshen-2.0.0-base-640x360.extra3.zip")) == \
-        ("shenshen", "2.0.0-base-640x360")
-    assert _parse_part_filename(_P("shenshen-3.1.0-winter-1280x720.core.zip")) == \
-        ("shenshen", "3.1.0-winter-1280x720")
-    for bad in ("random.zip", "shenshen.zip", "a-b-c.zip.part",
-                "shenshen-2.0.0-base-640x360.extra3.zip.bak"):
+    assert _parse_part_filename(_P("dsh1-2.0.0-base-640x360.extra3.zip")) == \
+        ("dsh1", "2.0.0-base-640x360")
+    assert _parse_part_filename(_P("dsh1-3.1.0-winter-1280x720.core.zip")) == \
+        ("dsh1", "3.1.0-winter-1280x720")
+    for bad in ("random.zip", "dsh1.zip", "a-b-c.zip.part",
+                "dsh1-2.0.0-base-640x360.extra3.zip.bak"):
         assert _parse_part_filename(_P(bad)) is None, bad
 
 
@@ -323,7 +323,7 @@ def test_registry_falls_through_on_structurally_invalid_json(monkeypatch):
         if "bad" in url:
             return '{"schema": 99, "packs": []}'          # 合法 JSON，结构不合法
         return json.dumps({"schema": 1, "packs": [{
-            "id": "shenshen", "variant": "base", "version": "2.0.0",
+            "id": "dsh1", "variant": "base", "version": "2.0.0",
             "canvas": [640, 360], "pipeline": "unblend-white-v6",
             "format": "lossless-frame-v1",
             "parts": [{"name": "core", "urls": ["https://cdn.jsdelivr.net/x"],
@@ -334,3 +334,32 @@ def test_registry_falls_through_on_structurally_invalid_json(monkeypatch):
                                 "https://cdn.jsdelivr.net/good"])
     assert len(out) == 1, "好源必须被用到"
     assert len(calls) == 2, "结构不合法不许就此放弃镜像组"
+
+
+def test_default_registry_points_to_hunmer_aboutme_pets():
+    urls = page.registry_urls()
+    assert urls
+    assert all("hunmer/aboutme-pets" in u and u.endswith("/pets.json") for u in urls)
+
+
+def test_registry_parts_parses_aboutme_pets_json(monkeypatch):
+    from pet import aboutme_download as aboutme
+
+    payload = json.dumps({
+        "schemaVersion": 1,
+        "pets": [{
+            "id": "claude-pet",
+            "name": "Claude 动作包",
+            "manifest": "pets/claude/manifest.json",
+            "actions": "pets/claude/actions.json",
+        }],
+    })
+    monkeypatch.setattr(page, "_fetch_registry_text", lambda _url: payload)
+    out = page._registry_parts(["https://cdn.jsdelivr.net/gh/hunmer/aboutme-pets@main/pets.json"])
+    assert len(out) == 2
+    (pack0, part0), (pack1, part1) = out
+    assert pack0.id == "claude" and pack0.variant == "aboutme"
+    assert pack0.folder_name() == "1.0.0-aboutme-640x360"
+    assert part0.name == "core" and part1.name == "extra1"
+    assert aboutme.is_aboutme_part(part0) and aboutme.is_aboutme_part(part1)
+    assert any("raw.githubusercontent.com/hunmer/aboutme-pets/main/pets/claude/manifest.json" in u for u in part0.urls)

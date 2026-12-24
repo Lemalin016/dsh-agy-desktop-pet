@@ -21,26 +21,17 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QVBoxLayout, QWidget)
 
+from . import aboutme_download as aboutme
 from . import pack_download as pd
 from .settings_widgets import CollapsibleGroup, SettingsSection
-from .updater import REPO, _trusted_https_url
+from .updater import _trusted_https_url
 
 ENV_REGISTRY = "PET_PACK_REGISTRY"
 
-#: 官方角色包清单地址（按序尝试）。清单随仓库 main 分支更新——**发新素材包不需要
-#: 用户更新应用**（这是清单不内置的原因）。``PET_PACK_REGISTRY`` 环境变量仍可
-#: 整体覆盖（测试/自建源）。
-#:
-#: 链路设计（实机踩出来的）：jsdelivr 三镜像优先（国内拉小文件快，但新清单要等
-#: main 合并 + 缓存刷新，且偶发不可达）；**Release 资产地址兜底**（首次发布后就
-#: 永远存在，jsdelivr 404/不可达时用户不至于看到空页）。主清单以 main 为准，
-#: Release 副本由发布脚本同步（见 docs/PACK-PUBLISHING.md §3）。
-DEFAULT_REGISTRY_URLS: tuple[str, ...] = (
-    f"https://cdn.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://fastly.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://gcore.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://github.com/{REPO}/releases/download/assets-v1/packs-index.json",
-)
+#: 官方角色包清单地址（按序尝试）：优先指向 ``hunmer/aboutme-pets`` 的
+#: ``pets.json`` 多镜像（与 ``aboutme_download.ABOUTME_REGISTRY_URLS`` 同源）。
+#: ``PET_PACK_REGISTRY`` 环境变量仍可整体覆盖（测试/自建源）。
+DEFAULT_REGISTRY_URLS: tuple[str, ...] = aboutme.ABOUTME_REGISTRY_URLS
 
 
 def registry_urls() -> list[str]:
@@ -122,38 +113,57 @@ def characters_root() -> Path:
 def installed_packs(root: Path | str | None = None) -> list[dict]:
     """扫描已安装角色包：``<root>/<id>/<version>-<variant>-<WxH>/character.json``。
 
+    ``root`` 为空时依次扫描 ``characters_root()`` 与 ``catalog.external_character_dirs()``
+    （目录与 ``(id, folder)`` 按优先级去重，兼容改名前的老目录）。
     返回按 id/版本排序的字典列表；索引读不出的目录跳过（不让一条坏包掀翻列表）。
     """
-    base = Path(root) if root is not None else characters_root()
+    if root is not None:
+        roots = [Path(root)]
+    else:
+        from .catalog import external_character_dirs
+        seen_roots: set[Path] = set()
+        roots = []
+        for candidate in (characters_root(), *external_character_dirs()):
+            resolved = candidate.resolve(strict=False)
+            if resolved not in seen_roots:
+                seen_roots.add(resolved)
+                roots.append(candidate)
     out: list[dict] = []
-    if not base.is_dir():
-        return out
-    for index_path in sorted(base.glob("*/*/character.json")):
-        try:
-            index = json.loads(index_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    seen_packs: set[tuple[str, str]] = set()
+    for base in roots:
+        if not base.is_dir():
             continue
-        if not isinstance(index, dict):
-            continue
-        folder = index_path.parent
-        clips = index.get("clips") or []
-        parts: dict[str, int] = {}
-        total_bytes = 0
-        for clip in clips:
-            part = str(clip.get("part") or "core")
-            parts[part] = parts.get(part, 0) + 1
-            total_bytes += int(clip.get("bytes") or 0)
-        out.append({
-            "id": str(index.get("id") or folder.parent.name),
-            "name": str(index.get("name") or index.get("id") or folder.parent.name),
-            "folder": folder.name,
-            "path": folder,
-            "canvas": index.get("canvas") or [0, 0],
-            "pipeline": index.get("pipeline") or "",
-            "clips": len(clips),
-            "parts": parts,
-            "bytes": total_bytes,
-        })
+        for index_path in sorted(base.glob("*/*/character.json")):
+            try:
+                index = json.loads(index_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(index, dict):
+                continue
+            folder = index_path.parent
+            cid = str(index.get("id") or folder.parent.name)
+            key = (cid, folder.name)
+            if key in seen_packs:
+                continue
+            seen_packs.add(key)
+            clips = index.get("clips") or []
+            parts: dict[str, int] = {}
+            total_bytes = 0
+            for clip in clips:
+                part = str(clip.get("part") or "core")
+                parts[part] = parts.get(part, 0) + 1
+                total_bytes += int(clip.get("bytes") or 0)
+            out.append({
+                "id": cid,
+                "name": str(index.get("name") or index.get("id") or folder.parent.name),
+                "folder": folder.name,
+                "path": folder,
+                "canvas": index.get("canvas") or [0, 0],
+                "pipeline": index.get("pipeline") or "",
+                "clips": len(clips),
+                "parts": parts,
+                "bytes": total_bytes,
+            })
     # 「当前使用」= active.json 指针指向的那套（不是版本号最高的那套）
     for row in out:
         row["active"] = _is_active(row["path"])
@@ -205,7 +215,7 @@ def _parse_part_filename(path: Path) -> tuple[str, str] | None:
     """从分件文件名解析 ``(角色 id, 版本目录名)``。
 
     发布门产物的命名是 ``<id>-<version>-<variant>-<WxH>.<part>.zip``
-    （``shenshen-2.0.0-base-640x360.extra3.zip``）。用户手动下载的文件叫别的
+    （``dsh1-1.0.0-aboutme-640x360.extra1.zip``）。用户手动下载的文件叫别的
     名字就拒掉（版本目录名没法猜——猜错了装成"另一个包"）。
     """
     m = re.match(r"^([A-Za-z0-9_-]+)-([0-9][A-Za-z0-9._-]*)-([A-Za-z0-9_-]+)-(\d+x\d+)\.[A-Za-z0-9_-]+\.zip$",
@@ -250,7 +260,7 @@ class _LocalInstaller(QWidget):
         if parsed is None:
             self._status.setText(
                 "文件名需为 <角色>-<版本>-<变体>-<宽x高>.<分件>.zip 格式"
-                "（与发布页一致，例如 shenshen-2.0.0-base-640x360.extra3.zip）")
+                "（与发布页一致，例如 dsh1-1.0.0-aboutme-640x360.extra1.zip）")
             return
         cid, folder = parsed
         self._btn.setEnabled(False)
@@ -522,6 +532,15 @@ class _Downloader(QWidget):
 
         def work() -> None:
             try:
+                if aboutme.is_aboutme_part(self._part):
+                    info = aboutme.download_and_install_aboutme_part(
+                        self._part, self._target,
+                        progress=lambda got, total: (
+                            self.progressed.emit(
+                                f"下载并切片 {got}/{total} 段（{got * 100 // max(1, total)}%）"),
+                            self.progress_value.emit(got, total)))
+                    self.done.emit(f"已安装 {info['clips']} 段，重启后生效", True)
+                    return
                 # 磁盘不足预检（终审：几百 MB 的东西下到一半才发现放不下是最差的
                 # 失败方式）。压缩包 + 解包余量（webp 已压缩，解包≈下载体积）按 2 倍算。
                 probe = self._target
@@ -604,7 +623,12 @@ def _registry_parts(urls) -> list[tuple[pd.Pack, pd.Part]]:
         try:
             data = json.loads(_fetch_registry_text(url))
             out: list[tuple[pd.Pack, pd.Part]] = []
-            for pack in pd.parse_registry(data):
+            packs = (
+                aboutme.parse_aboutme_registry(data)
+                if aboutme.is_aboutme_registry(data)
+                else pd.parse_registry(data)
+            )
+            for pack in packs:
                 for part in pack.parts:
                     out.append((pack, part))
             return out

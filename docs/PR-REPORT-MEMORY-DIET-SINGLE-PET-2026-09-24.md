@@ -67,7 +67,7 @@ D0/T6 的"常开化"是刻意的，它们不是内存大头。）
 （**绝不写真实配置目录**）；单宠 = 删除 `overlay-active-pets.json`（缺文件即"首次运行语义 = 只有主宠"），
 3 宠 = 原样保留。真配置要点：`chat.enabled=true`、`dynamic_island.enabled=true`、
 `agent_link.dsh+opencode=true`、`proactive_screen=false`、`voice_chime=false`、`music=false`、
-`media_prewarm=balanced`、`first_frame_cache_max_mb=8`、`character=shenshen`（106 段素材，热集 11 段已帧序列化）。
+`media_prewarm=balanced`、`first_frame_cache_max_mb=8`、`character=dsh1`（106 段素材，热集 11 段已帧序列化）。
 **流程**：冷启动 → 不交互 → 采样到 N 秒 → 主动退出；"稳态"= 最后 60s 统计量。
 **样本量**：每个口径每次运行 ≥ 30 个采样点（2s 间隔），同标签 A/B 各 1 次运行；`-mode trace` 另有 9 个快照。
 
@@ -399,7 +399,7 @@ $ .venv/Scripts/python.exe tools/mem_run.py --label abl-periphery --seconds 180 
 | 全屏合成面瘦身（缩小 overlay 窗口 / 按需 `setMask`） | **不做（受文件范围限制）** | 这是 +43MB 差价里最大的一块（`2560×1440×4=14.7MB`×1~2 份缓冲 + 合成开销），但 `overlay_window.py` 是只读参考、`overlay_shell.py` 在禁改名单 |
 | `SetProcessWorkingSetSize` / `EmptyWorkingSet` / `malloc_trim` | **禁止** | 用户明令；这些只压 WS 数字不改真实占用 |
 | 改报表口径（只换指标不换行为） | **禁止** | 同上；本报告所有 WS 都由同一个 2s 采样器给出，before/after 命令字面相同 |
-| 首跑 25 reader 风暴错峰（provision 转换期间预热让路） | **未完成** | 属于"首跑一次性峰值 560MB"专项，与本次稳态目标不同轴；本次实测的部署产物里热集 11 段已帧序列化（`_internal/assets/characters/shenshen/frameseq` 12 个目录），跑批不会触发供给，故没有把它算进本次数字（见「未完成项」） |
+| 首跑 25 reader 风暴错峰（provision 转换期间预热让路） | **未完成** | 属于"首跑一次性峰值 560MB"专项，与本次稳态目标不同轴；本次实测的部署产物里热集 11 段已帧序列化（`_internal/assets/characters/dsh1/frameseq` 12 个目录），跑批不会触发供给，故没有把它算进本次数字（见「未完成项」） |
 
 ---
 

@@ -139,7 +139,7 @@ cpu+mem 共用，0 订阅即停），网络槽沿用既有线程未新增；④ 
 **用户可见行为确认**（computer-use 实机截图，wt-island 工作区 `python -m pet`，读真实
 `%APPDATA%/dsh-pet-standalone/config.json`）：
 
-1. 基线：`p1-baseline-name-time-175px.png`（175×44：头像 + shenshen + 13:55 + 状态点）。
+1. 基线：`p1-baseline-name-time-175px.png`（175×44：头像 + dsh1 + 13:55 + 状态点）。
 2. 配置写入 `island_metrics=["cpu","mem","network"]` 重启：
    `p1-segments-before-envelope-fix-508px.png`（508×44 五段：名字 + **14:06** + CPU 28% +
    内存 72% + ↓2K ↑19K 54ms，时间与网络共存——#172 接管缺陷消除）。

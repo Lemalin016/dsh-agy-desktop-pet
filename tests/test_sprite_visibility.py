@@ -167,7 +167,7 @@ def test_tray_menu_has_per_sprite_visibility_toggle(tmp_path):
         menu = shell._tray_menu
         assert menu is not None
         sub = next(a.menu() for a in menu.actions()
-                   if a.text().startswith("小肥鱼"))
+                   if a.text() == "dsh1 [slot-3]")
         action = next(a for a in sub.actions() if a.text() == "显示这只")
         assert action.isCheckable() is True
         assert action.isChecked() is True

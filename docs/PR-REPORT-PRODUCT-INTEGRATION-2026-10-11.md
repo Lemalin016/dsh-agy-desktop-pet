@@ -584,8 +584,8 @@ info → 丢弃，不报错、不回退、不写回），主配置与 slot 配�
 产品侧零 hook、零 env 判定分支，先起采样线程再 `from pet.app import main`）；真
 `AppShell` / `OverlayShell`（`PET_RENDER_TOPOLOGY=overlay`）、**真窗口 on-screen**（明确从
 环境剔除 `QT_QPA_PLATFORM`）、不打真实 API/chat/DSH。
-环境：Windows / Python 3.13 / PySide6 / 本机 **16 逻辑核** / 素材 `shenshen` 106 段
-（产品日志实证 `素材加载完成：shenshen 106 段动画`、首跑供给"新转 0 / 跳过 0"——测的是
+环境：Windows / Python 3.13 / PySide6 / 本机 **16 逻辑核** / 素材 `dsh1` 106 段
+（产品日志实证 `素材加载完成：dsh1 106 段动画`、首跑供给"新转 0 / 跳过 0"——测的是
 预转素材热路径）。**12 次运行全部正常退出（exit=0），源码 hash 全程一致**：12 份
 before/after manifest 只有一个唯一摘要 `e662111ac61156bb`；`pet/**/*.py` 合并 sha256
 `40058b6fd8ceed1f3d643106752d9d4feb1fb50abb7a46bb49eb1b9cae0268f2`。
@@ -648,8 +648,8 @@ hidden(65–110s)/restored(110–155s)，每格 3 轮。
 | 是否发网络请求 | **netstat 该 pid 无任何连接**；日志无 request/HTTP 行；动作期 IO `read +2.45 MB`，**低于空转 8s 基线 `read +5.47 MB`**（读的是素材），`write +805 B`（日志）⇒ **未发请求** ✅ |
 | 同槽重建后重复 | 托盘重建 slot0（代次 2→3）→ 再执行一次：出泡 → 点泡 → 再次打开 `QuickChatBubble`（hwnd 8785772）✅ |
 | 坏 slot0 fixture | 非法 JSON + `overlay-active-pets.json = {"version":2,"slots":[0]}`：启动日志 `slot0 档案不可信（target-corrupt），已跳过这只桌宠；原文件保留未改：<路径>`；**坏档案 sha256 前后一致**（`df88e283…673a`）⇒ 不覆盖、不清源 ✅；托盘出现诊断入口 **`生成 / 恢复 slot0（档案损坏，见日志）`** ✅ |
-| 修好后免重启恢复 | 不重启，直接点该诊断入口 → 日志 `子肥鱼 slot 配置有变更` / `素材加载完成：shenshen 106 段动画` / **`已生成子肥鱼 (slot=0)`** ⇒ **原地恢复成功** ✅ |
-| 正常退出与重启 | 托盘「退出」→ 日志 `会话结束闸门已置位` / `about_to_quit` / `进入静默退出` ✅；重启（新 pid）→ `素材加载完成：shenshen 106 段动画` ×2、`新转 0` ×3 行、`overlay-active-pets.json` 仍 `[0,1]` ✅；设置保留（`bubble_text_scale=130`、`click_self_talk=True`）✅ |
+| 修好后免重启恢复 | 不重启，直接点该诊断入口 → 日志 `子肥鱼 slot 配置有变更` / `素材加载完成：dsh1 106 段动画` / **`已生成子肥鱼 (slot=0)`** ⇒ **原地恢复成功** ✅ |
+| 正常退出与重启 | 托盘「退出」→ 日志 `会话结束闸门已置位` / `about_to_quit` / `进入静默退出` ✅；重启（新 pid）→ `素材加载完成：dsh1 106 段动画` ×2、`新转 0` ×3 行、`overlay-active-pets.json` 仍 `[0,1]` ✅；设置保留（`bubble_text_scale=130`、`click_self_talk=True`）✅ |
 | 收尾 | 本轮我方实例（pid 32572 / 20988 / 30668 / 设置进程）**全部正常退出、无残留**；未用 taskkill、未强杀、未按名字杀进程；用户 6812 未受影响 |
 
 ### 5.2 本机**不可达 / 未能观测**的项（如实登记，不用沉默代替结论）
@@ -687,7 +687,7 @@ hidden(65–110s)/restored(110–155s)，每格 3 轮。
 | 架构红线 | `tests/test_architecture.py` | 内含退役守卫（文件不存在 / 零退役符号 / 退役键只许出现在迁移函数），逐批复跑通过 |
 | DSH 中途挂载批 | `pytest tests/test_dsh_mid_attach_done.py tests/test_dsh_state.py` + 相关集 | 相关 **407 passed / 1 skipped**；独立复核该两文件 **50 passed / exit 0 / 36.46 s** |
 | 单宠关闭入口批 | 相关 277 + 202；单宠关闭 + 设置路由 + frameseq 门相关集 | **104 passed / exit 0 / 8.08 s** |
-| 三端 CI 最小闭环 | `pytest tests/test_ci_workflows.py tests/test_frameseq_bundle_gate.py`（实现前红：31 failed / 11 passed + collection error） | 实现后 42 + 58 passed；相关集 215 passed；再加 requested_regressions / fix_bridge_bundle / voice_chime_service = **481 passed / 1 skipped**；`bash -n` 两个构建脚本 syntax OK；`prepare_frameseq_bundle.py --print-cache-key` 两次一致（0.57 s）；真素材 `check_frameseq_bundle.py` **106 个 clip PASS**；`convert_frameseq.py --character shenshen --include random,events` = **新转 0 / 跳过 106 / 失败 0**（没有重转 379 MiB） |
+| 三端 CI 最小闭环 | `pytest tests/test_ci_workflows.py tests/test_frameseq_bundle_gate.py`（实现前红：31 failed / 11 passed + collection error） | 实现后 42 + 58 passed；相关集 215 passed；再加 requested_regressions / fix_bridge_bundle / voice_chime_service = **481 passed / 1 skipped**；`bash -n` 两个构建脚本 syntax OK；`prepare_frameseq_bundle.py --print-cache-key` 两次一致（0.57 s）；真素材 `check_frameseq_bundle.py` **106 个 clip PASS**；`convert_frameseq.py --character dsh1 --include random,events` = **新转 0 / 跳过 106 / 失败 0**（没有重转 379 MiB） |
 | 先前一轮完整机器门 | 同结构 | 6262 + 30 = **6292 passed / 13 skipped / 0 failed**（较早，已被上表取代） |
 | GUI 实机 | 见 §5.1 | 失败出口三条路径、子泡点击、坏档案、正常退出/重启全部实测通过 |
 | 本报告自身 | `pytest tests/test_pr_report_discipline.py`、设置文案 lint、`test_product_copy_has_no_external_brand_reference`、本报告链接自检、`git diff --check` | 见 §6.3 |

@@ -337,6 +337,9 @@ def _idle_scene(*, frames=241, frame_s=FRAME_S_24, interval=INTERVAL_24, lag=0.0
     c = BehaviorController(
         BOUNDS, rng=ScriptedRng(rolls=rolls, ints=ints, choices=choices))
     c.predict_enabled = False
+    # 本组用例按墙钟到点/圈末收口断言：默认 4.5s 早退会在 241/481 帧
+    # （~10s）素材半途触发 _roll_next，显式关闭以隔离待机收尾状态机语义。
+    c.set_idle_early_exit_seconds(0.0)
     feed = IdleFeed(interval=interval, lag=lag, end_marker=end_marker)
     runner = Runner(c, sprite, feed, dt=dt)
     runner.step()                     # 首 tick：进待机 + 起播
@@ -706,6 +709,7 @@ def test_real_webmclip_idle_loop_end_parks_and_rearms_without_new_process(
     sprite = PetSprite(lib, pos=QPointF(800, 400), facing="left", scale=0.5)
     c = BehaviorController(BOUNDS, rng=ScriptedRng(rolls=(0.0, 0.0)))
     c.predict_enabled = False
+    c.set_idle_early_exit_seconds(0.0)             # 显式关闭早退（隔离配置默认）
     try:
         c.tick([sprite], 0.05)                        # 进待机并起播（真实 WebMClip.start）
         assert sprite._clip_name == "idle1"

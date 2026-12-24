@@ -162,7 +162,7 @@ Config.context_menu_template
    ```text
    [probe] real config = C:\Users\me\AppData\Roaming\dsh-pet-standalone\config.json exists=True
    [real-config] context_menu_template = "modern"      ← 设置里就是新版
-   [real-config] character = "shenshen"
+   [real-config] character = "dsh1"
    [real-config] music_lyric_enabled = false
    [real-config] quick_launch_apps = [{"name": "默认浏览器", "path": "", "kind": "default_browser"}]
    ```

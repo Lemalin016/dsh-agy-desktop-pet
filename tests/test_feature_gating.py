@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
@@ -53,6 +54,7 @@ def test_petapp_enabled_default_services_still_constructed(tmp_path):
     assert shell._decode_hub is not None
 
 
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_petapp_start_disabled_services_stay_stopped(tmp_path, monkeypatch):
     import pet.app as app_mod
     from pet.app import AppShell

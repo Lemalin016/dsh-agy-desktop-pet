@@ -109,7 +109,7 @@ def test_tray_character_check_follows_the_slot_role(shell_with_slot_role, monkey
     """托盘「切换角色」勾选态标当前身份；素材只有随包一只时可注入第二只 id。"""
     shell = shell_with_slot_role
     monkeypatch.setattr(
-        catalog, "list_available_characters", lambda: ["shenshen", "other"])
+        catalog, "list_available_characters", lambda: ["dsh1", "other"])
 
     tray = shell._build_tray(_TrayWin())
     menu = tray.contextMenu()

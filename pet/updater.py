@@ -23,21 +23,26 @@ from typing import Callable
 from . import __version__
 
 APP_VERSION = __version__
-REPO = 'MerZlin/dsh-pet-indesktop'
+REPO = 'Lemalin016/dsh-agy-desktop-pet'
+UPSTREAM_REPO = 'MerZlin/dsh-pet-indesktop'
 RELEASE_API = f'https://api.github.com/repos/{REPO}/releases/latest'
 REPO_URL = f'https://github.com/{REPO}'
-QUARK_PAN_URL = 'https://pan.quark.cn/s/68fc681ae486'
+RELEASES_URL = f'{REPO_URL}/releases'
+ASSETS_REPO = 'hunmer/aboutme-pets'
+# 兼容旧菜单导入名；不再指向上游作者遗留的夸克网盘外链。
+QUARK_PAN_URL = RELEASES_URL
 _UPDATE_JSON_URLS = (
     f'https://cdn.jsdelivr.net/gh/{REPO}@main/update.json',
     f'https://fastly.jsdelivr.net/gh/{REPO}@main/update.json',
     f'https://gcore.jsdelivr.net/gh/{REPO}@main/update.json',
 )
-_USER_AGENT = 'dsh-pet-standalone-updater'
+_USER_AGENT = 'dsh-agy-desktop-pet-updater'
 _TRUSTED_ASSET_HOSTS = {
     'github.com',
     'objects.githubusercontent.com',
     'github-releases.githubusercontent.com',
     'release-assets.githubusercontent.com',
+    'raw.githubusercontent.com',
     'cdn.jsdelivr.net',
     'fastly.jsdelivr.net',
     'gcore.jsdelivr.net',
@@ -93,8 +98,17 @@ def _trusted_https_url(url: str) -> bool:
         return False
     host = parsed.hostname.lower().rstrip('.')
     if host in _TRUSTED_ASSET_HOSTS:
-        if host.endswith('github.com') and host == 'github.com':
-            return f'/{REPO}/' in parsed.path or parsed.path.startswith(f'/{REPO}/releases/')
+        if host == 'github.com':
+            path = parsed.path
+            return any(
+                path == f'/{r}' or path.startswith(f'/{r}/')
+                for r in (REPO, UPSTREAM_REPO, ASSETS_REPO)
+            )
+        if host == 'raw.githubusercontent.com':
+            return any(
+                parsed.path.startswith(f'/{r}/')
+                for r in (REPO, ASSETS_REPO)
+            )
         return True
     return False
 
@@ -209,13 +223,17 @@ def select_windows_installer(release: dict, *, include_chat: bool = True) -> dic
     """按当前 Windows 构建变体选择 Inno Setup 安装包。"""
     if os.name != 'nt' or not isinstance(release, dict):
         return None
-    wanted = 'dsh-pet-standalone-webm-chat-setup.exe' if include_chat else 'dsh-pet-standalone-webm-setup.exe'
-    details = (release.get('asset_details') or {}).get(wanted)
-    if details is not None:
-        return details
-    url = (release.get('assets') or {}).get(wanted)
-    if url:
-        return _asset_details(wanted, url)
+    wanted_names = (
+        'dsh-agy-desktop-pet-webm-chat-setup.exe' if include_chat else 'dsh-agy-desktop-pet-webm-setup.exe',
+        'dsh-pet-standalone-webm-chat-setup.exe' if include_chat else 'dsh-pet-standalone-webm-setup.exe',
+    )
+    for wanted in wanted_names:
+        details = (release.get('asset_details') or {}).get(wanted)
+        if details is not None:
+            return details
+        url = (release.get('assets') or {}).get(wanted)
+        if url:
+            return _asset_details(wanted, url)
     return None
 
 

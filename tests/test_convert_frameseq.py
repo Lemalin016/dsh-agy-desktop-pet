@@ -38,7 +38,7 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None,
 # PNG 压 VP9 会丢 alpha（8.1 实测），必须用真素材。用 idle 而非 random：
 # random/工作状态-垂头叹气冒汗.webm 实测整帧不透明，验不了 alpha
 REAL_WEBM = (Path(__file__).resolve().parent.parent
-             / "assets" / "characters" / "shenshen" / "videos"
+             / "assets" / "characters" / "dsh1" / "videos"
              / "idle" / "待机呼吸休闲.webm")
 
 

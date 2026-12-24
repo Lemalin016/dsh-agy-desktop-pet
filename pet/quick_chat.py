@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .catalog import DEFAULT_CHARACTER
 from .speech_bubble import BUBBLE_STYLE_PRESETS
 from .speech_bubble_text import truncate_bubble_text
 
@@ -75,7 +76,7 @@ class QuickChatBubble(QFrame):
         self._preset = BUBBLE_STYLE_PRESETS.get(style_id, BUBBLE_STYLE_PRESETS["classic_top"])
         self._tail_up = False
 
-        self.character_id = str(config.get("character", "shenshen"))
+        self.character_id = str(config.get("character", DEFAULT_CHARACTER))
         self.settings = config.chat_settings()
         self.prompt_builder = PromptBuilder(Path(__file__).resolve().parent.parent / "assets" / "characters")
         self.store = SessionStore(config.dir, "" if str(getattr(config, "instance_id", "")) == "slot-0" else str(getattr(config, "instance_id", "")))

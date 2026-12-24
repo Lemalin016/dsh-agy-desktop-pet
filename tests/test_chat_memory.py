@@ -175,10 +175,10 @@ def test_memory_file_is_never_listed_or_renamed_as_session(tmp_path):
     当损坏会话改名成 .corrupt-<ts>.json，记忆文件直接消失（真实缺陷路径）。"""
     from pet.chat.session_store import SessionStore
 
-    path = memory_path(tmp_path, "", "shenshen")
+    path = memory_path(tmp_path, "", "dsh1")
     ChatMemory(path).add("我不吃辣")
     store = SessionStore(tmp_path, "")
-    assert store.list("shenshen") == []
+    assert store.list("dsh1") == []
     assert path.exists()  # 没被当损坏会话改名
     assert list(path.parent.glob("memory.corrupt-*.json")) == []
 
@@ -480,12 +480,12 @@ def test_render_injection_prefers_high_hits():
 
 
 def test_injection_text_disabled_is_empty(tmp_path):
-    path = memory_path(tmp_path, "", "shenshen")
+    path = memory_path(tmp_path, "", "dsh1")
     mem = ChatMemory(path, clock=_clock())
     mem.add("我不吃辣", layer="user")
     mem.add("周三有课")  # fact：不再恒注，留给第二轮起的按需命中
-    assert injection_text(False, tmp_path, "", "shenshen") == ""
-    section = injection_text(True, tmp_path, "", "shenshen")
+    assert injection_text(False, tmp_path, "", "dsh1") == ""
+    section = injection_text(True, tmp_path, "", "dsh1")
     assert "我不吃辣" in section
     assert "周三有课" not in section
     assert injection_text(True, tmp_path, "", "别的角色") == ""  # 按角色隔离
@@ -530,7 +530,7 @@ def _modern_window(tmp_path, monkeypatch):
     from pet.chat.widgets import ChatWindow
 
     _qapp()
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     sent = []
     monkeypatch.setattr(window.service, "send", lambda *a, **k: sent.append(a))
     return window, sent
@@ -565,7 +565,7 @@ def test_remember_command_empty_text_gives_hint(tmp_path, monkeypatch):
         window.input.setPlainText("记住：")
         window.send_message()
         assert sent == []
-        assert not (window.store.root / "shenshen" / "memory.json").exists()
+        assert not (window.store.root / "dsh1" / "memory.json").exists()
         assert window._bubbles[-1].role == "assistant"
         assert window._bubbles[-1].content  # 有提示气泡
     finally:
@@ -607,7 +607,7 @@ def test_legacy_window_remember_command_and_pin(tmp_path, monkeypatch):
     from pet.chat.legacy_widgets import ChatWindow
 
     _qapp()
-    window = ChatWindow(Config(tmp_path), "shenshen")
+    window = ChatWindow(Config(tmp_path), "dsh1")
     sent = []
     monkeypatch.setattr(window.service, "send", lambda *a, **k: sent.append(a))
     try:

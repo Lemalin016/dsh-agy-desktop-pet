@@ -8,7 +8,7 @@
 1. :meth:`DualPetInteractionEngine.on_collision` —— 两只桌宠真碰撞时，
    按无序槽位对 ``(min(slot_a, slot_b), max(slot_a, slot_b))`` 冷却节流，
     返回两条有序气泡指令（第二只延迟 900ms）。其中大肥鱼
-    （``shenshen`` / ``dsh`` / ``dsh1``）↔ 极其猫（``gemini``）与通用角色对
+    （``dsh`` / ``dsh1``）↔ 哈基米（``gemini``）与通用角色对
     各自拆分为贴贴池、互怼池、抢鼠标专属互怼池；按 ``impact_speed``（真实
     口径为 ``CollisionEvent.j``）与 ``context`` 选择语气，追逐鼠标时恒为互怼。
 2. :meth:`DualPetInteractionEngine.on_agent_event` —— DSH / AGY 任一状态源
@@ -45,7 +45,7 @@ __all__ = [
 ]
 
 # 角色归类（与 resolve_slot_agent_source 的 auto 规则同源）
-FISH_CHARACTER_IDS = frozenset({"shenshen", "dsh", "dsh1"})
+FISH_CHARACTER_IDS = frozenset({"dsh", "dsh1"})
 CAT_MARKER = "gemini"
 
 # 冷却与气泡时序默认值
@@ -374,7 +374,7 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
     - ``configured_source`` 为 ``"dsh"`` / ``"agy"`` / ``"none"`` 时直接返回
       （做去空白、小写归一，但返回值一定是这三个规范字面量）；
     - 为 ``"auto"`` 时按角色 id 推断：含 ``gemini`` → ``"agy"``；
-      ``shenshen`` / ``dsh`` / ``dsh1`` → ``"dsh"``；其余 → ``"any"``；
+      ``dsh`` / ``dsh1`` → ``"dsh"``；其余 → ``"any"``；
     - 其余未知配置值按 ``"any"`` 处理（不绑定到任何状态源）。
     """
     configured = _normalize_id(configured_source)

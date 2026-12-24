@@ -416,7 +416,7 @@ def _modern_window(tmp_path, pet=None, notifier=None):
     _qapp()
     cfg = Config(tmp_path)
     cfg.set("chat_memory_extract_interval", 1)
-    return ChatWindow(cfg, "shenshen", pet_window=pet, notifier=notifier)
+    return ChatWindow(cfg, "dsh1", pet_window=pet, notifier=notifier)
 
 
 def _reply_landed(window) -> bool:
@@ -438,11 +438,11 @@ def test_finished_path_not_blocked_by_extraction(tmp_path):
         _pump_until(app, lambda: _reply_landed(window))
         assert window.service.busy is False
         assert window.session.messages[-1].content == "那今晚吃点清淡的吧。"
-        assert not (window.store.root / "shenshen" / "memory.json").exists()
+        assert not (window.store.root / "dsh1" / "memory.json").exists()
         # 放行提炼 → 落 auto 条目
         scripted.extract_release.set()
         _join_extract_threads()
-        entries = ChatMemory(window.store.root / "shenshen" / "memory.json").load()
+        entries = ChatMemory(window.store.root / "dsh1" / "memory.json").load()
         assert [e["text"] for e in entries] == ["我不吃辣"]
         assert entries[0]["source"] == "auto"
     finally:

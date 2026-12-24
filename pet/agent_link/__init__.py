@@ -3153,6 +3153,7 @@ def other_instances_use_agent(config, agent_key: str) -> bool:
     try:
         candidates.append(config_dir / "config.json")
         candidates.extend(config_dir.glob("config-*.json"))
+        candidates.extend(config_dir.parent.glob("dsh-agy-desktop-pet*/config*.json"))
         candidates.extend(config_dir.parent.glob("dsh-pet-standalone*/config*.json"))
     except OSError:
         pass
@@ -3882,6 +3883,7 @@ class AgentLinkManager(QObject):
                 important=True,
                 source_agent="dsh",
             )
+            self._notify_presentation_agent_state("dsh", "approval")
 
     def _island_state_for(self, to_state: str) -> str:
         """收敛态 → 灵动岛状态：把「硬失败回合的假 success」翻译成 error。
@@ -4695,6 +4697,7 @@ class AgentLinkManager(QObject):
                                    owner=self._record_writer_owner(record),
                                    request_id=request_id,
                                    session_id=fields.get("agentId") or fields.get("sessionId"))
+        self._notify_presentation_agent_state(agent_key, "approval")
 
     def _on_cordis_resolved(self, agent_key: str, payload: dict) -> None:
         """cordis 请求结束：与审批/问题同一份收尾摄入（来源 + 会话 + 同字段身份）。
@@ -5360,6 +5363,16 @@ class AgentLinkManager(QObject):
                         return
                     except TypeError:
                         continue
+        # 分步降级：先只去掉 source_agent，保留 priority/alert_type/metadata
+        # 重试——接受富元数据但不接 source_agent 的旧窗口/桩仍必须拿到提醒分类
+        # 与优先级（硬失败提醒穿透免打扰就靠它们，不能跟着 source_agent 一起丢）。
+        if "source_agent" in kwargs:
+            without_source = {k: v for k, v in kwargs.items() if k != "source_agent"}
+            try:
+                win.show_alert(text, **without_source)
+                return
+            except TypeError:
+                pass
         legacy = dict(kwargs)
         for key in ("priority", "alert_type", "metadata", "source_agent"):
             legacy.pop(key, None)

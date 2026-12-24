@@ -51,26 +51,26 @@ def _force_win(monkeypatch):
 
 def test_windows_autostart_variants_do_not_affect_each_other(monkeypatch):
     fake = _force_win(monkeypatch)
-    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-pet-standalone-webm")
+    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-agy-desktop-pet-webm")
 
     assert autostart_mod.enable() is True
-    assert "dsh-pet-standalone-webm" in fake.values
+    assert "dsh-agy-desktop-pet-webm" in fake.values
     assert autostart_mod.is_enabled() is True
 
     # 切到 Chat 变体再开启：不应清掉无 Chat 版的自启
-    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-pet-standalone-webm-chat")
+    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-agy-desktop-pet-webm-chat")
     assert autostart_mod.enable() is True
-    assert "dsh-pet-standalone-webm" in fake.values
-    assert "dsh-pet-standalone-webm-chat" in fake.values
+    assert "dsh-agy-desktop-pet-webm" in fake.values
+    assert "dsh-agy-desktop-pet-webm-chat" in fake.values
 
     # 关闭 Chat 版：无 Chat 版必须保留
     assert autostart_mod.disable() is True
-    assert "dsh-pet-standalone-webm-chat" not in fake.values
-    assert "dsh-pet-standalone-webm" in fake.values
+    assert "dsh-agy-desktop-pet-webm-chat" not in fake.values
+    assert "dsh-agy-desktop-pet-webm" in fake.values
 
     # is_enabled 只认当前变体自己的值
     assert autostart_mod.is_enabled() is False
-    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-pet-standalone-webm")
+    monkeypatch.setattr(autostart_mod, "VALUE_NAME", "dsh-agy-desktop-pet-webm")
     assert autostart_mod.is_enabled() is True
 
 
@@ -84,19 +84,27 @@ def test_cleanup_stale_entries_removes_only_missing_paths(monkeypatch, tmp_path)
     missing_exe = missing_dir / "dsh-pet.exe"
 
     fake.values = {
-        "dsh-pet-standalone-webm": (
+        "dsh-agy-desktop-pet-webm": (
             f'cmd /c start "" /D "{existing_dir}" "{existing_exe}"'
+        ),
+        "dsh-agy-desktop-pet-webm-chat": (
+            f'cmd /c start "" /D "{missing_dir}" "{missing_exe}"'
         ),
         "dsh-pet-standalone-webm-chat": (
             f'cmd /c start "" /D "{missing_dir}" "{missing_exe}"'
+        ),
+        "dsh-pet-standalone-webm": (
+            f'cmd /c start "" /D "{existing_dir}" "{existing_exe}"'
         ),
     }
 
     removed = autostart_mod.cleanup_stale_entries()
 
-    assert removed == 1
-    assert "dsh-pet-standalone-webm" in fake.values
+    assert removed == 2
+    assert "dsh-agy-desktop-pet-webm" in fake.values
+    assert "dsh-agy-desktop-pet-webm-chat" not in fake.values
     assert "dsh-pet-standalone-webm-chat" not in fake.values
+    assert "dsh-pet-standalone-webm" in fake.values
 
 
 def _force_linux(monkeypatch, tmp_path: Path):

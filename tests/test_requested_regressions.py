@@ -67,7 +67,7 @@ def test_modern_chat_header_uses_current_pet_image(tmp_path):
             assert size == 34
             return avatar
 
-    window = ChatWindow(Config(tmp_path), "shenshen", pet_window=Pet())
+    window = ChatWindow(Config(tmp_path), "dsh1", pet_window=Pet())
     assert window.avatar_label.text() == ""
     assert not window.avatar_label.pixmap().isNull()
     window.close()
@@ -724,7 +724,7 @@ def test_new_session_title_converts_utc_creation_time_to_local(monkeypatch):
         time.tzset()
     try:
         created = datetime(2026, 8, 27, 1, 5, tzinfo=timezone.utc).isoformat()
-        session = ChatSession("id", "shenshen", "provider", "", created_at=created)
+        session = ChatSession("id", "dsh1", "provider", "", created_at=created)
         assert _short_title(session) == "新会话 · 09:05"
     finally:
         if previous_tz is None:
@@ -745,7 +745,7 @@ def test_chat_window_left_edge_drag_resizes(tmp_path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    win = ChatWindow(Config(tmp_path), "shenshen")
+    win = ChatWindow(Config(tmp_path), "dsh1")
     win.resize(960, 700)
     before_w = win.width()
 
@@ -784,7 +784,7 @@ def test_chat_window_edge_resize_clamps_position_with_size(tmp_path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    win = ChatWindow(Config(tmp_path), "shenshen")
+    win = ChatWindow(Config(tmp_path), "dsh1")
     win.resize(960, 700)
     min_w, min_h = win.minimumWidth(), win.minimumHeight()
     start_right = win.x() + win.width()
@@ -841,7 +841,7 @@ def test_chat_window_edge_hover_shows_resize_cursor(tmp_path):
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    win = ChatWindow(Config(tmp_path), "shenshen")
+    win = ChatWindow(Config(tmp_path), "dsh1")
     win.resize(960, 700)
 
     def hover(x: float, y: float) -> None:

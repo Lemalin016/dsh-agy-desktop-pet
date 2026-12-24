@@ -677,7 +677,32 @@ def build_speed_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:
     return submenu
 
 
-def build_character_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:
+def _pet_character_display_name(pet) -> str:
+    """当前宠物角色的显示名（优先 cfg 的 character_display_name）。"""
+    try:
+        cfg = pet.cfg
+        cid = str(cfg.get("character", catalog.DEFAULT_CHARACTER)
+                  or catalog.DEFAULT_CHARACTER)
+        display = getattr(cfg, "character_display_name", None)
+        if callable(display):
+            name = display(cid)
+            if name:
+                return str(name)
+        alias_fn = getattr(cfg, "character_alias", None)
+        alias = alias_fn(cid) if callable(alias_fn) else ""
+        return str(alias or catalog.character_display_name(cid))
+    except Exception:
+        return catalog.character_display_name(catalog.DEFAULT_CHARACTER)
+
+
+def build_character_menu(menu: QMenu, pet, *, icons: bool = True):
+    if not getattr(pet, "can_switch_character", True):
+        rename = getattr(pet, "rename_character", None)
+        if callable(rename):
+            return add_action(
+                menu, "重命名当前角色…", "character" if icons else None,
+                rename, close_on_trigger=True)
+        return None
     submenu = add_submenu(menu, "切换角色", "character" if icons else None)
     group = QActionGroup(submenu)
     group.setExclusive(True)
@@ -1072,24 +1097,35 @@ def add_spawn_pet(menu: QMenu, pet):
         icon = pet_avatar_menu_icon(menu, pet)
     else:
         icon = QIcon()
-    action = menu.addAction(icon, "生小肥鱼")
+    action = menu.addAction(icon, f"再来一只{_pet_character_display_name(pet)}")
     action.setProperty("closeOnTrigger", True)
     connect_action(action, callback)
     return action
 
 
 def add_clear_spawned_pets(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单快捷入口：退出所有小肥鱼（slot-N），设置与数据保留。"""
+    """右键菜单快捷入口：退出其他同类桌宠，设置与数据保留。"""
     callback = getattr(pet, "on_clear_spawned_pets", None)
     if callback is None:
         return None
-    return add_action(
+    name = _pet_character_display_name(pet)
+    action = add_action(
         menu,
-        "退出子肥鱼",
+        f"退出其他{name}",
         "clear" if icons else None,
         callback,
         close_on_trigger=True,
     )
+    if hasattr(pet, "other_same_character_count"):
+        count = getattr(pet, "other_same_character_count")
+        try:
+            count = count() if callable(count) else count
+            if count is not None and not isinstance(count, bool) and int(count) <= 0:
+                action.setEnabled(False)
+                action.setToolTip(f"当前没有其他{name}")
+        except (TypeError, ValueError):
+            pass
+    return action
 
 
 def add_golden_spin(menu: QMenu, pet, *, icons: bool = True):

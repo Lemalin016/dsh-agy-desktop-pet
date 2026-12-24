@@ -51,7 +51,7 @@
 
 ## 2. 性能分析
 
-环境：Windows 11，2560×1440 @170Hz 主屏；素材 shenshen 24fps 640×360；
+环境：Windows 11，2560×1440 @170Hz 主屏；素材 dsh1 24fps 640×360；
 PySide6 6.11.2。测量工具：外挂 GetWindowRect 1ms 轮询（`probe_move_cadence.py`）
 + perfstats 内置 jank watchdog（>50ms 分桶）+ 冻结现场采样器。
 

@@ -3,7 +3,7 @@
 一句话：把本机工作树里攒下、且不适合塞进 PR #175（歌词对齐）的一批改动，作为独立
 PR 落地——① 交付证据纪律（三份证据 + 机器化校验）② `build_onedir.ps1` 的 Qt 绑定
 排他（不修则构建被 PyInstaller 直接中止）③ 产物 TTS 自检脚本（对着真产物曾判假红，
-本轮修掉）④ `character_head_box()` 取值函数与 shenshen 的头部框数据。
+本轮修掉）④ `character_head_box()` 取值函数与 dsh1 的头部框数据。
 
 红线/不变量：
 
@@ -27,7 +27,7 @@ PR 落地——① 交付证据纪律（三份证据 + 机器化校验）② `bu
 | `docs/INDEX.md` | +2 / −0 | 按新文档入场规则登记模板与 issue 草稿。 |
 | `docs/issue-draft-主动识屏v420.md` | +66 / −0（新增） | v4.2.0「主动识屏永不触发」的 issue 草稿：`MultiWindowProxy._physics_mode` 返回 `bool` 破坏哨兵语义 → G1 守卫恒真 → 每次 8s tick 静默拦截；附最小修复建议与同版本启动装配缺口。尾部按入场规则补基线声明与互链。 |
 | `pet/catalog.py` | +32 / −0 | 新增 `character_head_box(character_id)`：读 manifest 的 `head_box`（源像素、640×360 画布坐标，范围校验后返回），未声明时按身体框上缘取 `HEAD_FALLBACK_RATIO = 0.45` 兜底；缓存口径沿用 `character_body_box` 的 `lru_cache`。**目的**：边缘探头要「只露头」，锚点必须是头（用整只轮廓会把切面落在胸口，实测真实露出 100%）。 |
-| `assets/characters/shenshen/videos/manifest.json` | +2 / −1 | 声明 `head_box: [185, 60, 436, 195]`；`body_box` 原值不变。 |
+| `assets/characters/dsh1/videos/manifest.json` | +2 / −1 | 声明 `head_box: [185, 60, 436, 195]`；`body_box` 原值不变。 |
 | `scripts/build_onedir.ps1` | +20 / −0 | 排除其余 Qt 绑定（`PyQt5`/`PyQt6`/`PySide2`）与把绑定拖进来的上游链（matplotlib 家族、IPython/jupyter/zmq/nbformat）。**为什么**：打包机上装了 PyQt5 时，PyInstaller 在收集阶段直接中止（见实机记录 4），而 edge-tts 正是在收集阶段被打断的。 |
 | `scripts/verify_bundle_tts.py` | +257 / −0（新增） | 产物 TTS 自检：打包机算 `import edge_tts` 的导入闭包，产物 exe 的 CArchive→PYZ 与 `_internal/` 两侧取真实清单做包含判定；缺一即非 0 退出。 |
 | `tests/test_verify_bundle_tts.py` | +114 / −0（新增） | 钉住闭包三条过滤（启动期注入不算、运行时合成模块不算、pkgutil 空壳不算）与「真包仍要算」；改前 5 red → 改后 7 green。 |
@@ -46,7 +46,7 @@ PyQt5(148 MB)、IPython(7 MB)、ipykernel(1 MB)、seaborn(3 MB)、zmq(3 MB)—�
 | 问题 | 结论 | 依据（命令 / 数字） |
 |---|---|---|
 | 稳态开销 | **0** | 产品代码唯一改动是 `pet/catalog.py` 新增函数，全仓 grep 只有不入库的 `.scratch/edge-peek-exposure/calib.py` 调用它；没有任何产品路径新增调用。 |
-| 新增路径成本与触发频率 | 冷 0.529 ms / 命中 0.0000 ms | `timeit`（200 次/组，同进程）：`cache_clear()` + `character_head_box('shenshen')` = 0.529 ms/次；命中 `lru_cache` = 0.0000 ms/次。接线后预计每次探头起手 1 次。 |
+| 新增路径成本与触发频率 | 冷 0.529 ms / 命中 0.0000 ms | `timeit`（200 次/组，同进程）：`cache_clear()` + `character_head_box('dsh1')` = 0.529 ms/次；命中 `lru_cache` = 0.0000 ms/次。接线后预计每次探头起手 1 次。 |
 | 有无新的系统调用 / 网络 / 磁盘 / 线程 | **无** | `character_head_box` 只在冷缓存时读一次 `manifest.json`（`load_character_manifest`），之后命中缓存不再读盘；新增文件 `scripts/verify_bundle_tts.py` 是**构建期**脚本，不启动 GUI、不联网、不建线程，读产物 exe 的 CArchive 实测 0.464–0.605 s/次；`build_onedir.ps1` 只多传 20 个 `--exclude-module`。 |
 | 内存有无增长 | 无新增常驻缓存 | `lru_cache` 只缓存一个 4 元组（每角色一条）；自检脚本是秒级短命进程，不进产品进程。 |
 | 产物侧效果 | 新产物 `_internal/` 里**没有** `PyQt5` / `matplotlib` / `IPython` 目录 | `ls -d dist-onedir/*/_internal/{matplotlib,PyQt5,IPython}` 无输出；同时 `edge_tts` 存在。 |

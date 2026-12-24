@@ -103,6 +103,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from . import catalog
 from . import config_write_lock as cwl
 from .config import Config, atomic_replace_with_retry
 
@@ -142,6 +143,7 @@ __all__ = [
     "SlotRangeError",
     "active_set_path",
     "allocate_slot",
+    "allocate_slot_for_character",
     "begin_slot_generation",
     "generation_path",
     "generation_status",
@@ -208,7 +210,8 @@ PER_PET_SETTING_KEYS = frozenset({
     "click_sound_enabled", "click_sound_volume", "click_sound_pack",
     "collision_sound_enabled", "collision_sound_volume",
     # 气泡 / 自言自语族
-    "self_talk_enabled", "self_talk_texts", "self_talk_duration_seconds",
+    "self_talk_enabled", "self_talk_texts", "self_talk_by_character",
+    "self_talk_duration_seconds",
     "self_talk_image_dir", "self_talk_image_scale", "self_talk_image_chance",
     "self_talk_min_interval", "self_talk_max_interval",
     "self_talk_speak_enabled", "self_talk_bubble_style", "bubble_text_scale",
@@ -719,6 +722,39 @@ def allocate_slot(*, active_slots: Iterable = (), max_slot: int = SLOT_MAX) -> i
     count = int(max_slot) - SLOT_MIN + 1
     raise CapacityFullError(
         f"overlay: 身份空间已满（{SLOT_MIN}..{int(max_slot)} 共 {count} 个身份全部活跃）")
+
+
+def allocate_slot_for_character(config_dir: Path | str | None, character_id: str, *,
+                                active_slots: Iterable = (),
+                                max_slot: int = SLOT_MAX) -> int:
+    """按角色分配槽位：优先复活非活跃的同角色旧档，其次取首个空白槽。
+
+    严禁覆盖别宠已存在的档案：损坏档案跳过（既不复活也不覆盖）。``config_dir``
+    为空时退回 :func:`allocate_slot`。
+    """
+    active = set(normalize_slots(active_slots, max_slot=max_slot))
+    target = str(character_id or "").strip() or catalog.DEFAULT_CHARACTER
+    if not config_dir:
+        return allocate_slot(active_slots=active, max_slot=max_slot)
+    first_empty = None
+    for candidate in range(SLOT_MIN, int(max_slot) + 1):
+        if candidate in active:
+            continue
+        profile = read_slot_profile(config_dir, candidate)
+        if profile.exists and profile.status == "ok":
+            slot_char = (str(profile.data.get("character") or "").strip()
+                         or catalog.DEFAULT_CHARACTER)
+            if slot_char == target:
+                return candidate
+        elif not profile.exists and profile.status == "missing":
+            if first_empty is None:
+                first_empty = candidate
+    if first_empty is not None:
+        return first_empty
+    count = int(max_slot) - SLOT_MIN + 1
+    raise CapacityFullError(
+        f"overlay: 没有可分配给角色 {target!r} 的槽位"
+        f"（{SLOT_MIN}..{int(max_slot)} 共 {count} 个身份）")
 
 
 # ------------------------------------------------------------------ 档案读

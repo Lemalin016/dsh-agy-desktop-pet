@@ -12,6 +12,7 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from . import autostart as autostart_mod
 from . import catalog
+from . import self_talk as self_talk_mod
 from .agent_link import AgentLinkManager
 from .music.lyric_controller import (
     LEAD_MAX_SECONDS,
@@ -278,7 +280,7 @@ def build_pet_controls(host) -> None:
         host.scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
     host.scale_combo.setCurrentIndex(host.scale_combo.findData(current_scale))
 
-    # 生小肥鱼尺寸策略：默认继承主肥鱼大小；关闭后使用 spawn_scale 独立选择。
+    # 多宠召唤尺寸策略：默认继承当前桌宠大小；关闭后使用 spawn_scale 独立选择。
     host.spawn_inherit_size_check = ToggleSwitch(host)
     host.spawn_inherit_size_check.setChecked(bool(host.config.get("spawn_inherit_size", True)))
     host.spawn_scale_combo = ModernSelect(host, width=132)
@@ -290,18 +292,8 @@ def build_pet_controls(host) -> None:
     for scale in spawn_scales:
         host.spawn_scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
     host.spawn_scale_combo.setCurrentIndex(host.spawn_scale_combo.findData(current_spawn_scale))
-    host.clear_spawned_pets_btn = QPushButton("一键退出…", host)
+    host.clear_spawned_pets_btn = QPushButton("一键退出", host)
     host.clear_spawned_pets_btn.clicked.connect(host._on_clear_spawned_pets)
-    from .settings_slot_config import is_main_identity
-
-    if not is_main_identity(host.config.instance_id):
-        # 这个动作是**全局**的「退出全部子肥鱼」：只有主身份页能发（子宠页里没有
-        # "子肥鱼"这个对象可管）。判据必须是"主身份"而不是"身份非空"——slot0 从
-        # G1 起有显式 `slot-0` 身份，按非空判会把**主宠自己的页面**也置灰，而
-        # tooltip 让用户"去主肥鱼设置"，用户就在那儿。子宠页的提示必须指向真实
-        # 可达的入口（托盘/右键菜单里有同一条动作），不能指向不存在的地方。
-        host.clear_spawned_pets_btn.setEnabled(False)
-        host.clear_spawned_pets_btn.setToolTip("这是全局操作：请在主肥鱼的设置或托盘菜单里操作")
 
     host.on_top_check = ToggleSwitch(host)
     host.on_top_check.setChecked(bool(host.config.get("on_top", True)))
@@ -565,6 +557,9 @@ def build_pet_controls(host) -> None:
         spin.setDecimals(0)
         spin.setSuffix(" 秒")
         spin.setValue(float(value))
+    host._self_talk_character_id = self_talk_mod.normalize_character_id(
+        host.config.get("character", catalog.DEFAULT_CHARACTER)
+    )
     host.texts_edit = QPlainTextEdit(host)
     host.texts_edit.setMinimumSize(240, 82)
     host.texts_edit.setMaximumHeight(170)
@@ -594,6 +589,8 @@ def build_pet_controls(host) -> None:
     host.click_talk_bindings_btn = QPushButton("编辑…", host)
     host.click_talk_bindings_btn.setObjectName("clickTalkBindingsButton")
     host.click_talk_bindings_btn.clicked.connect(host._open_click_talk_bindings)
+    host.self_talk_preset_hint_label = None
+    host.self_talk_reset_preset_btn = None
 
     # Agent 联动：agent_link 配置（思考文案编辑已移除；后续音效/专属层共用此引用）
     agent_link_cfg = host.config.get("agent_link", {})
@@ -808,6 +805,110 @@ def build_pet_controls(host) -> None:
         host._build_proactive_controls()
 
     _build_probability_controls(host)
+
+
+def _current_self_talk_character_id(host) -> str:
+    return self_talk_mod.normalize_character_id(
+        getattr(host, "_self_talk_character_id", None)
+        or host.config.get("character", catalog.DEFAULT_CHARACTER)
+    )
+
+
+def _current_editor_self_talk_values(host) -> tuple[list[str], str]:
+    texts = self_talk_mod.clean_texts(host.texts_edit.toPlainText().splitlines())
+    image_dir = self_talk_mod.normalize_image_dir(host.self_talk_image_dir_picker.text())
+    return texts, image_dir
+
+
+def refresh_self_talk_preset_banner(host) -> None:
+    """刷新「互动 · 自言自语」顶部角色预设状态提示与恢复按钮可用态。"""
+    hint_label = getattr(host, "self_talk_preset_hint_label", None)
+    reset_btn = getattr(host, "self_talk_reset_preset_btn", None)
+    if hint_label is None or reset_btn is None:
+        return
+    char_id = _current_self_talk_character_id(host)
+    preset = self_talk_mod.preset_for_character(char_id)
+    cur_texts, cur_image_dir = _current_editor_self_talk_values(host)
+    texts_custom = bool(cur_texts) and cur_texts != preset["texts"]
+    image_custom = cur_image_dir != preset["image_dir"]
+    if texts_custom or image_custom:
+        parts = []
+        if texts_custom:
+            parts.append("文案")
+        if image_custom:
+            parts.append("配图目录")
+        hint_label.setText(
+            f"当前桌宠已自定义{'与'.join(parts)}（仅影响本宠的该角色）；"
+            "点击右侧可恢复为该角色默认预设。"
+        )
+        reset_btn.setEnabled(True)
+    else:
+        img_note = "默认使用内置彩蛋图片池" if preset["image_dir"] else "默认仅文本，不含配图"
+        hint_label.setText(f"当前正在跟随该角色默认预设（{img_note}）；修改后仅对本宠生效。")
+        reset_btn.setEnabled(False)
+
+
+def reset_self_talk_to_character_preset(host) -> None:
+    """把当前编辑区的文案与配图目录重置为该角色的默认预设。"""
+    char_id = _current_self_talk_character_id(host)
+    preset = self_talk_mod.preset_for_character(char_id)
+    host.texts_edit.setPlainText("\n".join(preset["texts"]))
+    host.self_talk_image_dir_picker.setText(preset["image_dir"])
+    refresh_self_talk_preset_banner(host)
+
+
+def build_self_talk_preset_banner(host, parent: QWidget) -> QWidget:
+    """构建「互动 · 自言自语」顶部的角色预设状态卡片（复用 settingsCard 令牌）。"""
+    char_id = _current_self_talk_character_id(host)
+    display_name = catalog.character_display_name(char_id)
+    card = QFrame(parent)
+    card.setObjectName("settingsCard")
+    layout = QHBoxLayout(card)
+    layout.setContentsMargins(14, 12, 14, 12)
+    layout.setSpacing(12)
+
+    text_col = QVBoxLayout()
+    text_col.setContentsMargins(0, 0, 0, 0)
+    text_col.setSpacing(4)
+    title_label = QLabel(f"当前桌宠角色：{display_name}", card)
+    title_label.setObjectName("settingLabel")
+    title_label.setWordWrap(True)
+    hint_label = QLabel("", card)
+    hint_label.setObjectName("settingHint")
+    hint_label.setWordWrap(True)
+    text_col.addWidget(title_label)
+    text_col.addWidget(hint_label)
+    layout.addLayout(text_col, 1)
+
+    reset_btn = QPushButton("恢复当前角色默认", card)
+    reset_btn.setObjectName("resetSelfTalkPresetButton")
+    reset_btn.setAccessibleName("恢复当前角色自言自语默认预设")
+    reset_btn.clicked.connect(lambda: reset_self_talk_to_character_preset(host))
+    layout.addWidget(reset_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    host.self_talk_preset_hint_label = hint_label
+    host.self_talk_reset_preset_btn = reset_btn
+    host.texts_edit.textChanged.connect(lambda: refresh_self_talk_preset_banner(host))
+    host.self_talk_image_dir_picker.edit.textChanged.connect(
+        lambda _text: refresh_self_talk_preset_banner(host)
+    )
+    refresh_self_talk_preset_banner(host)
+    return card
+
+
+def save_self_talk_settings(host) -> None:
+    """按方案 A 写回自言自语设置：未改动的角色保持跟随预设态，改动的只落本宠。"""
+    char_id = _current_self_talk_character_id(host)
+    texts, image_dir = _current_editor_self_talk_values(host)
+    by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+        host.config.get("self_talk_by_character", {}),
+        char_id,
+        texts=texts,
+        image_dir=image_dir,
+    )
+    host.config.set("self_talk_by_character", by_char)
+    host.config.set("self_talk_texts", eff_texts)
+    host.config.set("self_talk_image_dir", eff_image_dir)
 
 
 # ------------------------------------------------------------ 概率设置（行为 / 碰撞）

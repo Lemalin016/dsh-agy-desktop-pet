@@ -50,38 +50,38 @@ def test_extra_only_version_never_becomes_active(tmp_path, monkeypatch):
             if c.get("content_sha"):
                 meta["content_sha"] = c["content_sha"]
             (d / "meta.json").write_text(_json.dumps(meta), encoding="utf-8")
-        idx = {"schema": 1, "id": "shenshen", "name": "深深", "canvas": [640, 360],
+        idx = {"schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [640, 360],
                "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
                "parts": ["core", "extra"], "clips": clips}
         (root / "character.json").write_text(_json.dumps(idx, ensure_ascii=False),
                                              encoding="utf-8")
 
-    complete = chars / "shenshen" / "1.0.0-base-640x360"
+    complete = chars / "dsh1" / "1.0.0-base-640x360"
     _write(complete, [{"name": name, "category": cat, "dir": f"anim/{cat}/{name}",
                        "frames": 1, "key_every": 12, "part": "core",
                        "content_sha": _pd.frame_digest(complete / "anim" / cat / name),
                        "bytes": 1}
                       for name, cat in (("待机", "idle"), ("走路", "move"), ("转身", "turn"),
                                         ("点击", "click"), ("拖拽", "drag"))])
-    extra_only = chars / "shenshen" / "2.0.0-base-640x360"
+    extra_only = chars / "dsh1" / "2.0.0-base-640x360"
     _write(extra_only, [{"name": "新动作", "category": "random",
                          "dir": "anim/random/新动作", "frames": 1, "key_every": 12,
                          "part": "extra", "content_sha": "e" * 64, "bytes": 1}])
 
     monkeypatch.setattr(_catalog, "external_character_dirs", lambda: [chars])
-    dirs = _catalog.character_pack_dirs("shenshen")
+    dirs = _catalog.character_pack_dirs("dsh1")
     assert extra_only not in dirs, "core 不闭环的版本不许参与发现"
     assert dirs == [complete]
 
     # 新语义：**装了什么不等于用哪个** —— 没有指针就不激活任何包
-    assert _catalog.resolve_character_video_dir("shenshen") != complete,         "没有 active.json 时不许按版本号自动激活"
+    assert _catalog.resolve_character_video_dir("dsh1") != complete,         "没有 active.json 时不许按版本号自动激活"
     # 指针也不许指到 core 不闭环的版本
     from pet import character_pack as _cp
     assert _cp.set_active(extra_only) is False
-    assert _catalog.resolve_character_video_dir("shenshen") != extra_only
+    assert _catalog.resolve_character_video_dir("dsh1") != extra_only
     # 显式激活完整的那套 → 才生效
     assert _cp.set_active(complete) is True
-    assert _catalog.resolve_character_video_dir("shenshen") == complete
+    assert _catalog.resolve_character_video_dir("dsh1") == complete
 
 
 def test_body_box_scales_hd_pack_to_logical_canvas(tmp_path):
@@ -97,25 +97,25 @@ def test_body_box_scales_hd_pack_to_logical_canvas(tmp_path):
     root = tmp_path / "hd-pack"
     root.mkdir()
     (root / "character.json").write_text(_json.dumps({
-        "schema": 1, "id": "shenshen", "name": "深深", "canvas": [1280, 720],
+        "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [1280, 720],
         "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
         "parts": ["core"],
         "clips": [{"name": "待机", "category": "idle", "dir": "anim/idle/待机",
                    "frames": 1, "key_every": 12, "part": "core",
                    "content_sha": "a" * 64, "bytes": 1}]}), encoding="utf-8")
     (root / "manifest.json").write_text(_json.dumps({
-        "name": "深深", "body_box": [200, 100, 1080, 700],
+        "name": "大肥鱼", "body_box": [200, 100, 1080, 700],
         "head_box": [300, 100, 980, 420]}), encoding="utf-8")
 
-    body = _catalog.character_body_box("shenshen", root)
+    body = _catalog.character_body_box("dsh1", root)
     assert body == (100, 50, 540, 350), f"720p 框应按 0.5 换算: {body}"
-    head = _catalog.character_head_box("shenshen", root)
+    head = _catalog.character_head_box("dsh1", root)
     assert head == (150, 50, 490, 210), f"head_box 同样换算: {head}"
     # 超包画布的框仍判非法
     (root / "manifest.json").write_text(_json.dumps({"body_box": [0, 0, 9999, 9999]}),
                                         encoding="utf-8")
     _catalog._body_box_scaled.cache_clear()
-    assert _catalog.character_body_box("shenshen", root) is None
+    assert _catalog.character_body_box("dsh1", root) is None
 
 
 def test_geometry_is_bound_to_pack_root_not_active_pointer(tmp_path):
@@ -136,7 +136,26 @@ def test_geometry_is_bound_to_pack_root_not_active_pointer(tmp_path):
         root.mkdir()
         (root / "manifest.json").write_text(_json.dumps({"body_box": box}),
                                             encoding="utf-8")
-    assert _catalog.character_body_box("shenshen", root_a) == (10, 10, 100, 100)
-    assert _catalog.character_body_box("shenshen", root_b) == (20, 20, 200, 200)
+    assert _catalog.character_body_box("dsh1", root_a) == (10, 10, 100, 100)
+    assert _catalog.character_body_box("dsh1", root_b) == (20, 20, 200, 200)
     # 再读一次（走缓存）：两根仍然各自正确，互不串
-    assert _catalog.character_body_box("shenshen", root_a) == (10, 10, 100, 100)
+    assert _catalog.character_body_box("dsh1", root_a) == (10, 10, 100, 100)
+
+
+def test_list_available_characters_only_returns_existing_disk_assets(tmp_path, monkeypatch):
+    """磁盘上没有任何内置或外部素材时，不得硬塞幽灵默认角色。"""
+    empty = tmp_path / "empty_builtin"
+    empty.mkdir()
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    monkeypatch.setattr(catalog, "characters_dir", lambda: empty)
+    monkeypatch.setattr(catalog, "characters_gif_dir", lambda: empty)
+    monkeypatch.setattr(catalog, "external_character_dirs", lambda: [ext])
+    assert catalog.list_available_characters() == []
+
+    # 放入外部角色包后仅列出真实存在的角色，且 DEFAULT_CHARACTER 置顶
+    for cid in ("claude", "dsh1", "gemini"):
+        vdir = ext / cid / "1.0.0-aboutme-640x360"
+        vdir.mkdir(parents=True)
+        (vdir / "character.json").write_text("{}", encoding="utf-8")
+    assert catalog.list_available_characters() == ["dsh1", "claude", "gemini"]

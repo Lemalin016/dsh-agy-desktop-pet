@@ -563,8 +563,7 @@ def test_clear_spawned_pets_button_routes_through_shell_callback(
 
 def test_clear_spawned_pets_button_falls_back_without_callback(
         qapp, tmp_path: Path, monkeypatch):
-    """批 E + 4.4a：拿不到 win.on_clear_spawned_pets（无父窗/独立设置进程）时
-    统一走 D12 指令通道——写指令文件由主进程消费，不再直接文件级清理。"""
+    """无父窗/独立设置进程时统一走指令通道：写「退出全部桌宠」指令由主进程消费。"""
     from PySide6.QtWidgets import QMessageBox
 
     from pet import overlay_settings_command as cmd
@@ -581,8 +580,8 @@ def test_clear_spawned_pets_button_falls_back_without_callback(
         dialog._on_clear_spawned_pets()
         command = cmd.read_command(cfg.dir)
         assert command is not None, "回退路径必须写下 D12 指令"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
-        assert command["target"] is None           # 主身份 = 全部子肥鱼
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None           # 全局动作 = 退出全部桌宠
         assert infos == [], "批 I：结果弹窗已移除（结果写日志）"
     finally:
         dialog.deleteLater()
@@ -614,28 +613,31 @@ def test_clear_spawned_pets_targets_all_for_slot0_identity(qapp, tmp_path: Path)
             qapp.processEvents()
         command = cmd.read_command(cfg.dir)
         assert command is not None
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
         assert command["target"] is None, (
-            f"{instance_id!r} 的「一键退出子肥鱼」必须发全局动作（target=None）")
+            f"{instance_id!r} 的「一键退出全部桌宠」必须发全局动作（target=None）")
         cmd.command_path(cfg.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_stays_disabled_with_a_reachable_hint_on_a_child_page(
+def test_clear_spawned_pets_is_enabled_and_writes_exit_all_on_a_child_page(
         qapp, tmp_path: Path):
-    """子宠页：动作仍不可用，但提示必须指向**真实可达**的地方（终审 A04-c）。
+    """子宠页同样可用：方案 B 下统一写 CMD_EXIT_ALL_PETS（target=None）。"""
+    from pet import overlay_settings_command as cmd
 
-    「退出全部子肥鱼」是全局动作，子宠页里没有"子肥鱼"这个对象可管；旧 tooltip
-    "请在主肥鱼的设置里操作"在主宠页自己也被置灰时指向了一个不存在的入口。
-    """
     cfg = Config(tmp_path / "appdata", instance_id="slot-3")
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
         button = dialog.clear_spawned_pets_btn
-        assert button.isEnabled() is False
-        assert "托盘" in button.toolTip(), "提示必须指向真实可达的入口（托盘/右键菜单）"
+        assert button.isEnabled() is True
+        dialog._on_clear_spawned_pets()
+        command = cmd.read_command(cfg.dir)
+        assert command is not None
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None
     finally:
         dialog.deleteLater()
         qapp.processEvents()
+        cmd.command_path(cfg.dir).unlink(missing_ok=True)
 
 
 def test_clear_spawned_pets_row_copy_does_not_promise_data_deletion(qapp, tmp_path: Path):
@@ -682,14 +684,20 @@ def test_clear_spawned_pets_button_fallback_runs_without_dialogs(
         cmd.command_path(cfg.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_button_disabled_for_child_config(qapp, tmp_path):
-    """批 G：子肥鱼（slot-N）的设置对话框禁用「一键退出」按钮——该操作只对
-    主肥鱼开放（子鱼进程执行会把主鱼当子鱼杀掉）。"""
+def test_clear_spawned_pets_button_enabled_for_child_config(qapp, tmp_path):
+    """任意身份（含子宠 slot-N）的设置页都可用「一键退出全部桌宠」。"""
+    from pet import overlay_settings_command as cmd
+
     cfg = Config(tmp_path / "appdata", instance_id="slot-1")
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
-        assert not dialog.clear_spawned_pets_btn.isEnabled()
-        assert dialog.clear_spawned_pets_btn.toolTip()
+        assert dialog.clear_spawned_pets_btn.isEnabled() is True
+        dialog.clear_spawned_pets_btn.click()
+        command = cmd.read_command(cfg.dir)
+        assert command is not None
+        assert command["command"] == cmd.CMD_EXIT_ALL_PETS
+        assert command["target"] is None
     finally:
         dialog.deleteLater()
         qapp.processEvents()
+        cmd.command_path(cfg.dir).unlink(missing_ok=True)

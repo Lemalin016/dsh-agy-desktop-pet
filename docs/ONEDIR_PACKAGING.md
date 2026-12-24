@@ -269,7 +269,7 @@ PresentMon 的 ETW 会话只对管理员或 `Performance Log Users`（SID `S-1-5
 E:\tools\InnoSetup6\ISCC.exe packaging\dsh-pet.iss
 
 # webm
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-webm /DMyAppExeName=dsh-pet-standalone-webm.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm "/DMyAppId={{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}" "/DMyAppDisplay=dsh-pet-standalone (WebM)" packaging\dsh-pet.iss
+E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-webm /DMyAppExeName=dsh-pet-standalone-webm.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm "/DMyAppId={{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17}}" "/DMyAppDisplay=dsh-pet-standalone (WebM)" packaging\dsh-pet.iss
 
 # gif-chat
 E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif-chat /DMyAppExeName=dsh-pet-standalone-gif-chat.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-gif-chat "/DMyAppId={{7FE1EEDD-91DB-4F4B-834D-894DFE782256}}" "/DMyAppDisplay=dsh-pet-standalone (GIF Chat)" packaging\dsh-pet.iss
@@ -419,11 +419,11 @@ summary（`git rev-parse HEAD`、`github.sha`、`python --version`、`node --ver
 工作流在构建前都会跑一次：
 
 ```bash
-python scripts/prepare_frameseq_bundle.py --character shenshen
+python scripts/prepare_frameseq_bundle.py --character dsh1
 ```
 
 顺序是「先验证 → 缺才转 → 转完再验」：素材已完整（缓存命中）直接跳过转换；不完整才跑
-`tools/convert_frameseq.py --character shenshen --include random,events`（`--include`
+`tools/convert_frameseq.py --character dsh1 --include random,events`（`--include`
 不可省：该 CLI 默认只转热集 11 段，而构建门要**全树 106 段**），全量冷转约 28 min。
 两个变体共用这一次素材准备，不重复转。
 

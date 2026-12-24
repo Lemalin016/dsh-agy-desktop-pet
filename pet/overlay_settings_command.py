@@ -121,6 +121,7 @@ COMMAND_VERSION = 1
 # 见 pet/settings_reset_defaults.py）、以及 G1b 新增的**每宠档案恢复默认**
 # （``profile_reset``：偏好/尺寸/角色的运行态同步，**保留位置**）。
 CMD_EXIT_SPAWNED_PETS = "exit_spawned_pets"
+CMD_EXIT_ALL_PETS = "exit_all_pets"
 CMD_APPLY_SETTINGS_RESET = "apply_settings_reset"
 #: G1b：**每宠档案**（slot 作用域）的「恢复默认」运行态同步。
 #:
@@ -135,7 +136,8 @@ CMD_APPLY_SETTINGS_RESET = "apply_settings_reset"
 #: AppShell 的档案 reset 消费仍属后续整合，不把新命令误当旧 reset。
 CMD_PROFILE_RESET = "profile_reset"
 KNOWN_COMMANDS = frozenset(
-    {CMD_EXIT_SPAWNED_PETS, CMD_APPLY_SETTINGS_RESET, CMD_PROFILE_RESET})
+    {CMD_EXIT_SPAWNED_PETS, CMD_EXIT_ALL_PETS, CMD_APPLY_SETTINGS_RESET,
+     CMD_PROFILE_RESET})
 
 
 # 指令保鲜窗口：超过即视为"写下时主进程不在跑"。

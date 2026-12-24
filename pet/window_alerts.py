@@ -592,16 +592,11 @@ def on_speech_bubble_hidden(host) -> None:
             return
 
 
-def read_self_talk_texts(value) -> list[str]:
-    from .window import DEFAULT_SELF_TALK_TEXTS
-    if not isinstance(value, list):
-        return list(DEFAULT_SELF_TALK_TEXTS)
-    texts = []
-    for item in value:
-        text = str(item).strip()[:120]
-        if text and text not in texts:
-            texts.append(text)
-    return texts or list(DEFAULT_SELF_TALK_TEXTS)
+def read_self_talk_texts(value, character_id: str | None = None) -> list[str]:
+    from . import self_talk as self_talk_mod
+
+    cleaned = self_talk_mod.clean_texts(value)
+    return cleaned or self_talk_mod.default_texts_for(character_id)
 
 
 def expression_style_text(host, text: str) -> str:

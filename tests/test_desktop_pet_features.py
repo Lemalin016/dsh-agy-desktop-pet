@@ -667,7 +667,7 @@ def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
     import pet.window as window_mod
 
     class FakeConfig:
-        values = {"character": "shenshen", "on_top": True}
+        values = {"character": "dsh1", "on_top": True}
 
         def get(self, key, default=None):
             return self.values.get(key, default)
@@ -712,7 +712,7 @@ def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["dsh1"])
     pet = FakePet()
     menu = QMenu()
     window_mod._populate_context_menu(menu, pet)
@@ -720,11 +720,13 @@ def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
     direct_actions = [action for action in menu.actions() if not action.isSeparator()]
     assert direct_actions
     controls = next(action.menu() for action in direct_actions if action.text() == "桌宠控制")
-    spawn_action = next(action for action in controls.actions() if action.text() == "生小肥鱼")
+    spawn_action = next(
+        action for action in controls.actions() if action.text().startswith("再来一只"))
     assert not spawn_action.icon().isNull()
     spawn_action.trigger()
     assert pet.spawn_count == 1
-    clear_action = next(action for action in controls.actions() if action.text() == "退出子肥鱼")
+    clear_action = next(
+        action for action in controls.actions() if action.text().startswith("退出其他"))
     assert not clear_action.icon().isNull()
     clear_action.trigger()
     assert pet.clear_count == 1
@@ -745,7 +747,7 @@ def test_context_menu_has_no_template_switch_entry(tmp_path):
 
     class Config:
         def __init__(self):
-            self.values = {"context_menu_template": "legacy", "character": "shenshen"}
+            self.values = {"context_menu_template": "legacy", "character": "dsh1"}
 
         def get(self, key, default=None):
             return self.values.get(key, default)
@@ -834,7 +836,7 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
     class FakeConfig:
         def __init__(self):
             self.values = {
-                "character": "shenshen",
+                "character": "dsh1",
                 "on_top": True,
             }
 
@@ -878,7 +880,7 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["dsh1"])
     opened_urls = []
     monkeypatch.setattr(
         registry_mod.QDesktopServices,
@@ -990,7 +992,7 @@ def test_pure_pet_context_menu_keeps_web_but_hides_harness():
     class FakeConfig:
         def get(self, key, default=None):
             return {
-                "character": "shenshen",
+                "character": "dsh1",
                 "context_menu_appearance": {"theme": "light"},
             }.get(key, default)
 
@@ -1039,7 +1041,7 @@ def test_context_menu_always_applies_the_modern_style():
     class Config:
         def get(self, key, default=None):
             return {
-                "character": "shenshen",
+                "character": "dsh1",
                 # 固定浅色主题，避免断言随系统深色模式翻转
                 "context_menu_appearance": {"theme": "light"},
             }.get(key, default)
@@ -1189,7 +1191,7 @@ def test_modern_menu_starts_with_ojingjing_entry_and_uses_pet_avatar(monkeypatch
             return super().get(key, default)
 
     class Pet:
-        cfg = Config(character="shenshen", on_top=False)
+        cfg = Config(character="dsh1", on_top=False)
         on_open_chat = on_open_modern_settings = None
         idles = turns = moves = clicks = acts = []
         playback_speed = scale = 1.0
@@ -1216,7 +1218,8 @@ def test_modern_menu_starts_with_ojingjing_entry_and_uses_pet_avatar(monkeypatch
     assert entry.findChild(QWidget, "ojingjingAvatar") is not None
     assert entry.findChild(QWidget, "ojingjingClickAccessory") is not None
     controls = next(action.menu() for action in menu.actions() if action.text() == "桌宠控制")
-    spawn = next(action for action in controls.actions() if action.text() == "生小肥鱼")
+    spawn = next(
+        action for action in controls.actions() if action.text().startswith("再来一只"))
     pixmap = spawn.icon().pixmap(18, 18)
     center = pixmap.toImage().pixelColor(pixmap.width() // 2, pixmap.height() // 2)
     assert center.blue() > center.red() + 80
@@ -2024,7 +2027,7 @@ def test_modern_menu_adds_quick_launch_submenu_and_uses_saved_appearance(monkeyp
 
     class Config:
         values = {
-            "character": "shenshen",
+            "character": "dsh1",
             "on_top": True,
             "context_menu_appearance": {"theme": "dark", "density": "spacious", "corner_radius": 16},
             "quick_launch_apps": [
@@ -2206,7 +2209,7 @@ def test_modern_animation_leaf_icons_are_loaded_only_when_category_opens(monkeyp
             return super().get(key, default)
 
     class Pet:
-        cfg = Config(character="shenshen", on_top=False)
+        cfg = Config(character="dsh1", on_top=False)
         on_open_chat = on_open_modern_settings = on_spawn_pet = None
         idles = ["idle-a"]
         turns = ["turn-a"]
@@ -2994,13 +2997,13 @@ def test_dsh_converged_state_wiring_drives_thinking(tmp_path, monkeypatch):
 
 
 def test_external_character_dirs_uses_variant_then_legacy_fallback(tmp_path, monkeypatch):
-    """外部角色目录应优先变体目录，并保留旧 dsh-pet-standalone 目录兜底。"""
+    """外部角色目录应优先新变体目录，并保留旧变体与旧共享目录兜底。"""
     import sys
 
     import pet.catalog as catalog_mod
     from pet import config as config_mod
 
-    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-pet-standalone-webm-chat")
+    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-agy-desktop-pet-webm-chat")
     # 数据目录按平台走 APPDATA / Library/Application Support / XDG_CONFIG_HOME
     if sys.platform == "win32":
         root = tmp_path
@@ -3012,11 +3015,15 @@ def test_external_character_dirs_uses_variant_then_legacy_fallback(tmp_path, mon
         root = tmp_path
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     dirs = catalog_mod.external_character_dirs()
-    variant = root / "dsh-pet-standalone-webm-chat" / "characters"
+    variant = root / "dsh-agy-desktop-pet-webm-chat" / "characters"
+    current = root / "dsh-agy-desktop-pet" / "characters"
+    legacy_variant = root / "dsh-pet-standalone-webm-chat" / "characters"
     legacy = root / "dsh-pet-standalone" / "characters"
     assert variant in dirs
+    assert current in dirs
+    assert legacy_variant in dirs
     assert legacy in dirs
-    assert dirs.index(variant) < dirs.index(legacy)  # 新目录优先
+    assert dirs.index(variant) < dirs.index(current) < dirs.index(legacy_variant) < dirs.index(legacy)  # 新目录优先
 
 
 def test_external_character_dirs_dedupes_base_dir(tmp_path, monkeypatch):
@@ -3026,7 +3033,7 @@ def test_external_character_dirs_dedupes_base_dir(tmp_path, monkeypatch):
     import pet.catalog as catalog_mod
     from pet import config as config_mod
 
-    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-pet-standalone")
+    monkeypatch.setattr(config_mod, "APP_DIR_NAME", "dsh-agy-desktop-pet")
     if sys.platform == "win32":
         root = tmp_path
         monkeypatch.setenv("APPDATA", str(tmp_path))
@@ -3037,7 +3044,7 @@ def test_external_character_dirs_dedupes_base_dir(tmp_path, monkeypatch):
         root = tmp_path
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     dirs = catalog_mod.external_character_dirs()
-    base = root / "dsh-pet-standalone" / "characters"
+    base = root / "dsh-agy-desktop-pet" / "characters"
     assert dirs.count(base) == 1
 def test_self_talk_deleted_external_dir_falls_back_to_text_not_bundled(tmp_path):
     """回归：用户显式配置的外部图片目录被删后，不再回退内置彩蛋池

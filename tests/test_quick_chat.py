@@ -43,7 +43,7 @@ def test_switch_character_moves_session_and_prompt_to_new_character(tmp_path):
 
     bubble = QuickChatBubble(Config(base=tmp_path))
     try:
-        assert bubble.character_id == "shenshen"
+        assert bubble.character_id == "dsh1"
         bubble.switch_character("nova")
         assert bubble.character_id == "nova"
         # 会话按新角色取（旧角色的会话不再沿用）
@@ -68,8 +68,8 @@ def test_switch_character_ignores_empty_and_same_character(tmp_path):
     try:
         session = bubble.session
         bubble.switch_character("")
-        assert bubble.character_id == "shenshen" and bubble.session is session
-        bubble.switch_character("shenshen")
+        assert bubble.character_id == "dsh1" and bubble.session is session
+        bubble.switch_character("dsh1")
         assert bubble.session is session
     finally:
         bubble.close()

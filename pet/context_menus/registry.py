@@ -10,8 +10,14 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMenu, QWidgetAction
 
-from ..config import DEFAULT_MENU_EASTER_EGG
+from .. import catalog
 from .. import features as features_mod
+from ..character_easter_egg import (
+    easter_egg_enabled_for,
+    has_character_easter_egg,
+    resolve_character_easter_egg,
+)
+from ..config import DEFAULT_MENU_EASTER_EGG
 from ..weather.menu import (
     WEATHER_DISABLED_REASON,
     add_show_weather,
@@ -74,7 +80,7 @@ ACTION_LABELS = {
     "size": "大小", "drag_physics": "拖动物理", "no_move": "不移动",
     "on_top": "窗口置顶", "autostart": "开机自启",
     "return_corner": "回到右下角", "hide_pet": "隐藏桌宠",
-    "spawn_pet": "生小肥鱼", "clear_spawned_pets": "退出子肥鱼",
+    "spawn_pet": "再来一只同类", "clear_spawned_pets": "退出其他同类",
     "golden_spin": "黄金回旋", "edge_probe": "边缘探头",
     "music": "音乐", "music_pause": "暂停 / 播放", "music_next": "切歌",
     "music_prev": "上一首",
@@ -263,6 +269,22 @@ def _build_divination_draw(menu, pet):
     return add_action(menu, "抽支签", "todo", pet.on_divination_draw, close_on_trigger=True)
 
 
+def _pet_character_id(pet) -> str:
+    raw = getattr(pet, "character_id", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    cfg = getattr(pet, "cfg", None)
+    getter = getattr(cfg, "get", None)
+    if callable(getter):
+        try:
+            val = getter("character", catalog.DEFAULT_CHARACTER)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        except Exception:
+            pass
+    return catalog.DEFAULT_CHARACTER
+
+
 def _build_check_update(menu, pet):
     return add_action(menu, "检查更新", "update", lambda: pet.on_check_update(pet), close_on_trigger=True)
 
@@ -294,10 +316,16 @@ class MenuActionRegistry:
         self._specs = {
             "ojingjing": MenuActionSpec(
                 lambda menu, pet: add_ojingjing_entry(
-                    menu, pet.cfg.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG)
+                    menu,
+                    resolve_character_easter_egg(
+                        getattr(pet, "cfg", None), _pet_character_id(pet)
+                    ) or DEFAULT_MENU_EASTER_EGG,
                 ),
-                enabled=lambda pet: bool(
-                    pet.cfg.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True)
+                available=lambda pet: has_character_easter_egg(
+                    getattr(pet, "cfg", None), _pet_character_id(pet)
+                ),
+                enabled=lambda pet: easter_egg_enabled_for(
+                    getattr(pet, "cfg", None), _pet_character_id(pet)
                 ),
                 disabled_reason="彩蛋入口已在设置中停用",
             ),

@@ -51,7 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # 缓存 key 的构造版本：语义变了要换（旧 key 不允许被新语义复用）。
 CACHE_KEY_SCHEMA = "frameseq-supply-v1"
 DEFAULT_CHARACTERS_DIR = "assets/characters"
-DEFAULT_CHARACTER = "shenshen"
+DEFAULT_CHARACTER = "dsh1"
 DEFAULT_INCLUDE = "random,events"
 VALIDATOR_REL = "scripts/check_frameseq_bundle.py"
 CONVERTER_REL = "tools/convert_frameseq.py"
@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--characters-dir", default=DEFAULT_CHARACTERS_DIR,
                         help="角色素材根目录（默认 assets/characters，相对当前工作目录）")
     parser.add_argument("--character", default=DEFAULT_CHARACTER,
-                        help="要转换的角色 id（默认 shenshen）")
+                        help="要转换的角色 id（默认 dsh1）")
     parser.add_argument("--include", default=DEFAULT_INCLUDE,
                         help="传给转换器的额外目录（默认 random,events；省略即只转热集 11 段，"
                              "而门要全树 106 段）")

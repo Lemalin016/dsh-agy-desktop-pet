@@ -655,11 +655,13 @@ class TestEventStateNormalization:
 # 3. AgentLinkManager 管理器与生命周期测试
 # ============================================================================
 class TestAgentLinkManager:
-    def test_default_all_disabled(self, tmp_path):
-        """产品默认的 agent_link 形状：开关全关 + 音效配置（减法后无概率门/检测器键）。"""
+    def test_default_all_disabled(self, tmp_path, monkeypatch):
+        """产品默认的 agent_link 形状：仅 agy 默认启用，其余开关全关 + 音效配置（减法后无概率门/检测器键）。"""
+        monkeypatch.setenv("DSH_PET_AGY_EVENTS", str(tmp_path / "agy-events.jsonl"))
         cfg = Config(base=tmp_path)
         assert cfg.data["agent_link"] == {
             "dsh": False,
+            "agy": True,
             "claude": False,
             "cursor": False,
             "opencode": False,
@@ -676,8 +678,16 @@ class TestAgentLinkManager:
         }
 
         mgr = AgentLinkManager(None, cfg)
-        for key, mon in mgr.monitors.items():
-            assert mon.is_running() is False
+        try:
+            assert {key: mon.is_running() for key, mon in mgr.monitors.items()} == {
+                "dsh": False,
+                "claude": False,
+                "cursor": False,
+                "opencode": False,
+                "agy": True,
+            }
+        finally:
+            mgr.shutdown()
 
     def test_removed_agent_link_keys_dropped_on_clean(self, tmp_path):
         """减法退役键（概率门/卡住/行为模式/探索看门狗及旧前身）读入即丢弃，不写回。"""
@@ -1003,6 +1013,7 @@ class TestAgentStateDebounce:
 
 
 class TestAgentMenuRebound:
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_decline_rolls_back_checkbox(self, tmp_path, monkeypatch):
         """用户拒绝授权后，菜单勾选态必须回滚，不允许 UI 骗人。"""
         from PySide6.QtWidgets import QApplication
@@ -1013,7 +1024,7 @@ class TestAgentMenuRebound:
         monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.No)
 
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
         try:
             class FakeAction:
@@ -2182,6 +2193,7 @@ class TestAgentLinkChainingAndActivity:
         mgr._on_agent_activity("dsh", "read")
         assert bubbles[-1] == "正在读取 cat a.py"
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_window_smooth_chaining(self, tmp_path):
         """4. window 侧平滑衔接（用真实 PetWindow + MovieLibrary，offscreen，参考 TestAgentMenuRebound 的构造）：
         win._switch('优雅女仆舞')（一次性动作）后 win.request_link_anim('写代码') →
@@ -2195,7 +2207,7 @@ class TestAgentLinkChainingAndActivity:
 
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
 
         try:
@@ -2233,6 +2245,7 @@ class TestAgentLinkChainingAndActivity:
             win.close()
             win.deleteLater()
 
+    @pytest.mark.usefixtures("synthetic_dsh1_env")
     def test_on_anim_ended_continuation(self, tmp_path):
         """5. _on_anim_ended 联动续播：构造 PetWindow 后，设置 win._link_anim_current='写代码'，
         win._link_next_provider=lambda: '吃Token'，调 win._on_anim_ended('写代码') → anim=='吃Token'；
@@ -2243,7 +2256,7 @@ class TestAgentLinkChainingAndActivity:
 
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
+        lib = MovieLibrary(character_id="dsh1")
         win = PetWindow(lib, cfg)
 
         try:

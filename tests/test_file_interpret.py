@@ -48,7 +48,7 @@ class _FakeWin(QWidget):
     def __init__(self, tmp_path, data: dict | None = None, api_key: str = "sk-x"):
         super().__init__()
         self._data = {
-            "character": "shenshen",
+            "character": "dsh1",
             "file_interpret": {"enabled": True, "progress_interval_seconds": 15.0},
             **(data or {}),
         }
@@ -330,7 +330,7 @@ def test_decline_resolves_alert_without_request(tmp_path):
     assert CONFIRM_ALERT_ID in win.resolved
     assert service.sent == []
     store = SessionStore(tmp_path, "")
-    assert store.list("shenshen") == []
+    assert store.list("dsh1") == []
 
 
 def test_offer_twice_while_running_is_busy_hint(tmp_path):
@@ -380,7 +380,7 @@ def test_confirm_creates_session_sends_and_writes_back(tmp_path):
 
     # 会话落库：user + assistant（AI 对话窗口可见）
     store = SessionStore(tmp_path, "")
-    sessions = store.list("shenshen")
+    sessions = store.list("dsh1")
     assert len(sessions) == 1
     roles = [m.role for m in sessions[0].messages]
     assert roles == ["user", "assistant"]
@@ -410,7 +410,7 @@ def test_confirm_without_api_key_hints_and_skips(tmp_path):
     assert service.sent == []
     assert any("API Key" in b or "API key" in b for b in win.bubbles)
     store = SessionStore(tmp_path, "")
-    assert store.list("shenshen") == []
+    assert store.list("dsh1") == []
     store.flush()
 
 

@@ -22,7 +22,7 @@ AVAILABLE = QRect(0, 0, 1280, 800)
 
 
 def _session(created_at: str = "2026-08-27T01:05:00+00:00", **kwargs) -> ChatSession:
-    return ChatSession("id", "shenshen", "provider", "", created_at=created_at, **kwargs)
+    return ChatSession("id", "dsh1", "provider", "", created_at=created_at, **kwargs)
 
 
 # ---------- _short_title ----------

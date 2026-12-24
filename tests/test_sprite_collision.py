@@ -212,15 +212,17 @@ def test_real_hit_marks_thrown_and_soft_clamps_speed():
 
 
 def test_already_thrown_absorbs_contact_impulse_above_floor():
-    """已 thrown 的成员继续吸收 >= 50px/s 的接触冲量（CONTACT_DV_FLOOR）。"""
+    """已 thrown 的成员继续吸收 >= 50px/s 的接触冲量（CONTACT_DV_FLOOR），
+    即使 dv 未达 HIT_MIN_DV=120；普通成员在 120 以下不吸收、不置 thrown。"""
     world = SpriteCollisionWorld()
     a = FakeSprite(0, 0, vx=0, collision_id="a")
-    b = FakeSprite(90, 0, vx=-150, collision_id="b")  # vn=-150：e=0.82 真撞前…dv≈136<300
+    b = FakeSprite(90, 0, vx=-100, collision_id="b")  # vn=-100：e=0.82 → dv≈91
     b.interaction_state = INTERACTION_THROWN
     world.tick([a, b], 0.016)
-    # b 的 dv ≈ -(1.82)(-150)/2 = 136.5：未达 300 但 >= 50 且已 thrown → 吸收
-    assert b.velocity.x() > -150.0
-    # a 仍是 normal 且 dv < 300 → 不吸收、不置 thrown
+    # b 的 dv = -(1.82)(-100)/2 = 91：未达 HIT_MIN_DV=120 但 >= 50 且已 thrown → 吸收
+    assert b.velocity.x() > -100.0
+    assert math.isclose(b.velocity.x(), -9.0, abs_tol=1e-6)
+    # a 仍是 normal 且 dv=91 < 120 → 不吸收、不置 thrown
     assert a.velocity.x() == 0.0
     assert a.interaction_state == INTERACTION_NORMAL
 

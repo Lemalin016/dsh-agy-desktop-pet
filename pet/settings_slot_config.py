@@ -243,6 +243,46 @@ class SlotRoutedConfig:
         """
         if key in SLOT_ROUTED_KEYS or key in SLOT_LOCAL_KEYS:
             self._slot_values()
+            if key in {"self_talk_texts", "self_talk_image_dir", "self_talk_by_character", "character"}:
+                from . import catalog, self_talk as self_talk_mod
+
+                cur_char = self.get("character", catalog.DEFAULT_CHARACTER)
+                cur_by_char = self.get("self_talk_by_character", {})
+                if key == "self_talk_texts":
+                    by_char, eff_texts, eff_img_dir = self_talk_mod.update_character_override(
+                        cur_by_char, cur_char, texts=value
+                    )
+                    self._pending_slot["self_talk_by_character"] = by_char
+                    self._pending_slot["self_talk_texts"] = eff_texts
+                    self._pending_slot["self_talk_image_dir"] = eff_img_dir
+                    return
+                if key == "self_talk_image_dir":
+                    by_char, eff_texts, eff_img_dir = self_talk_mod.update_character_override(
+                        cur_by_char, cur_char, image_dir=value
+                    )
+                    self._pending_slot["self_talk_by_character"] = by_char
+                    self._pending_slot["self_talk_texts"] = eff_texts
+                    self._pending_slot["self_talk_image_dir"] = eff_img_dir
+                    return
+                if key == "self_talk_by_character":
+                    by_char = self_talk_mod.clean_self_talk_by_character(value)
+                    eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                        cur_char, by_char
+                    )
+                    self._pending_slot["self_talk_by_character"] = by_char
+                    self._pending_slot["self_talk_texts"] = eff_texts
+                    self._pending_slot["self_talk_image_dir"] = eff_img_dir
+                    return
+                if key == "character":
+                    self._pending_slot["character"] = value
+                    cleaned_by_char = self_talk_mod.clean_self_talk_by_character(cur_by_char)
+                    eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                        value, cleaned_by_char
+                    )
+                    self._pending_slot["self_talk_by_character"] = cleaned_by_char
+                    self._pending_slot["self_talk_texts"] = eff_texts
+                    self._pending_slot["self_talk_image_dir"] = eff_img_dir
+                    return
             self._pending_slot[key] = value
             return
         self._pending_main[key] = value

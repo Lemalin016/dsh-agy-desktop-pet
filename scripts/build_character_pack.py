@@ -28,7 +28,7 @@
 
 用法::
 
-    python scripts/build_character_pack.py --character shenshen --version 2.0.0
+    python scripts/build_character_pack.py --character dsh1 --version 2.0.0
     python scripts/build_character_pack.py --version 2.0.0 --url-base https://github.com/.../releases/download/v2.0.0
 """
 from __future__ import annotations
@@ -165,7 +165,7 @@ def write_part(char_dir: Path, clips: list[dict], part: str, target: Path,
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="打角色分件包")
-    ap.add_argument("--character", default="shenshen")
+    ap.add_argument("--character", default="dsh1")
     ap.add_argument("--version", required=True, help="包版本，例如 2.0.0")
     ap.add_argument("--variant", default="base")
     ap.add_argument("--out", default="dist-packs")

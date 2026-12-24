@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Shenshen Pet</string>
+    <string name="app_name">DSH Pet</string>
     <string name="channel_name">Pet status</string>
-    <string name="running">Shenshen is here</string>
+    <string name="running">DSH Pet is here</string>
     <string name="paused">Taking a break</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>

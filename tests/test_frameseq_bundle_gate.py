@@ -163,12 +163,12 @@ def _snapshot(root: Path) -> list[tuple[str, int, int]]:
 class TestGateVerdicts:
     def test_complete_tree_passes(self, tmp_path):
         characters = tmp_path / "characters"
-        for character in ("shenshen", "other"):
+        for character in ("dsh1", "other"):
             for stem in ("待机呼吸休闲", "左转奔跑", "写代码"):
                 _make_clip(characters, character, stem, meta_frames=3, frame_files=3)
         result = _run(characters)
         assert result.returncode == 0, result.stderr
-        assert "shenshen: 3 个 clip" in result.stdout
+        assert "dsh1: 3 个 clip" in result.stdout
         assert "other: 3 个 clip" in result.stdout
         # 摘要要交代世代档（构建日志里能看见以哪一档为基准放行）
         assert GATE.ENCODER_DESC in result.stdout
@@ -177,13 +177,13 @@ class TestGateVerdicts:
     def test_nested_clip_folder_passes(self, tmp_path):
         # events/balance 这类二级目录也在门内（rglob 口径）
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "余额播报", folder="events/balance")
+        _make_clip(characters, "dsh1", "余额播报", folder="events/balance")
         result = _run(characters)
         assert result.returncode == 0, result.stderr
 
     def test_missing_frameseq_subtree_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲", generation=False)
+        _make_clip(characters, "dsh1", "待机呼吸休闲", generation=False)
         result = _run(characters)
         assert result.returncode == 1
         assert "frameseq" in result.stderr
@@ -193,8 +193,8 @@ class TestGateVerdicts:
 
     def test_missing_single_clip_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
-        _, stale_gen = _make_clip(characters, "shenshen", "左转奔跑")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
+        _, stale_gen = _make_clip(characters, "dsh1", "左转奔跑")
         # 只剩旧戳目录（模拟源已换版 / 产物没跟上）：当前戳目录不存在
         for item in stale_gen.iterdir():
             item.unlink()
@@ -207,7 +207,7 @@ class TestGateVerdicts:
 
     def test_stale_encoder_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", encoder=LEGACY_ENCODER)
+        _make_clip(characters, "dsh1", "写代码", encoder=LEGACY_ENCODER)
         result = _run(characters)
         assert result.returncode == 1
         assert "世代" in result.stderr
@@ -216,7 +216,7 @@ class TestGateVerdicts:
 
     def test_stale_unblend_mark_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", unblend=LEGACY_UNBLEND)
+        _make_clip(characters, "dsh1", "写代码", unblend=LEGACY_UNBLEND)
         result = _run(characters)
         assert result.returncode == 1
         assert "世代" in result.stderr
@@ -225,7 +225,7 @@ class TestGateVerdicts:
     def test_superseded_v3_generation_fails(self, tmp_path):
         """刚被取代的 v3 产物：构建期同样判陈旧（磁盘上现存素材正是这一档）。"""
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码",
+        _make_clip(characters, "dsh1", "写代码",
                    encoder=SUPERSEDED_ENCODER, unblend=SUPERSEDED_UNBLEND)
         result = _run(characters)
         assert result.returncode == 1, result.stdout
@@ -237,14 +237,14 @@ class TestGateVerdicts:
 
     def test_corrupt_meta_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", meta="corrupt")
+        _make_clip(characters, "dsh1", "写代码", meta="corrupt")
         result = _run(characters)
         assert result.returncode == 1
         assert "meta.json" in result.stderr
 
     def test_missing_meta_file_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", meta="missing")
+        _make_clip(characters, "dsh1", "写代码", meta="missing")
         result = _run(characters)
         assert result.returncode == 1
         assert "meta.json" in result.stderr
@@ -253,7 +253,7 @@ class TestGateVerdicts:
         # 半成品世代目录（meta 记 24 帧、磁盘只有 3 帧）：运行时采纳闸门会拒收，
         # 用户看到的就是未转换素材——构建门必须拦住
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", meta_frames=24, frame_files=3)
+        _make_clip(characters, "dsh1", "写代码", meta_frames=24, frame_files=3)
         result = _run(characters)
         assert result.returncode == 1
         assert "帧数" in result.stderr
@@ -261,7 +261,7 @@ class TestGateVerdicts:
 
     def test_zero_frame_generation_fails(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", meta_frames=0, frame_files=0)
+        _make_clip(characters, "dsh1", "写代码", meta_frames=0, frame_files=0)
         result = _run(characters)
         assert result.returncode == 1
         assert "帧数" in result.stderr
@@ -274,7 +274,7 @@ class TestGateVerdicts:
     def test_empty_material_tree_fails(self, tmp_path):
         # 素材树在但没有一个 clip：构建环境异常，不许静默放行
         characters = tmp_path / "characters"
-        (characters / "shenshen" / "videos").mkdir(parents=True)
+        (characters / "dsh1" / "videos").mkdir(parents=True)
         result = _run(characters)
         assert result.returncode == 1
         assert "webm" in result.stderr
@@ -282,9 +282,9 @@ class TestGateVerdicts:
     def test_failure_list_capped_at_twenty(self, tmp_path):
         characters = tmp_path / "characters"
         # 先造一段完好的 clip，让 frameseq 子树存在 → 25 段缺产物落到「单段缺产物」类
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
         for index in range(25):
-            _make_clip(characters, "shenshen", f"缺失段{index:02d}", generation=False)
+            _make_clip(characters, "dsh1", f"缺失段{index:02d}", generation=False)
         result = _run(characters)
         assert result.returncode == 1
         listed = [line for line in result.stderr.splitlines() if line.startswith("    - ")]
@@ -323,14 +323,14 @@ class TestSourceIdentity:
     def _clip_with_identity(tmp_path, mutate) -> Path:
         """造一段 clip，再按 ``mutate(digest) -> str | None`` 改写 meta 的源摘要。"""
         characters = tmp_path / "characters"
-        webm, gen = _make_clip(characters, "shenshen", "写代码")
+        webm, gen = _make_clip(characters, "dsh1", "写代码")
         _patch_source_sha(gen, mutate(_sha256(webm)))
         return characters
 
     def test_valid_identity_passes(self, tmp_path):
         # 正例守卫：真实摘要（默认写法）必须放行，新校验不许误伤
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码")
+        _make_clip(characters, "dsh1", "写代码")
         report = GATE.check_bundle(characters)
         assert report.ok, report.problems
         assert _run(characters).returncode == 0
@@ -428,7 +428,7 @@ class TestGenerationHomology:
 
     def test_stamp_is_sha256_prefix(self, tmp_path):
         characters = tmp_path / "characters"
-        webm, gen = _make_clip(characters, "shenshen", "待机呼吸休闲")
+        webm, gen = _make_clip(characters, "dsh1", "待机呼吸休闲")
         assert gen.name.endswith(_sha256(webm)[:GATE.GEN_STAMP_HEX])
 
     def test_source_sha_length_matches_provision(self):
@@ -581,12 +581,12 @@ class TestPrepareDelegation:
 
     @staticmethod
     def _prepare(characters: Path, runner: RecordingRunner, **kwargs):
-        return PREPARE.prepare(characters_dir=characters, character="shenshen",
+        return PREPARE.prepare(characters_dir=characters, character="dsh1",
                               include="random,events", runner=runner, **kwargs)
 
     def test_complete_material_skips_conversion(self, tmp_path, capsys):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
         runner = RecordingRunner(0)
         assert self._prepare(characters, runner) == 0
         assert runner.steps == ["check_frameseq_bundle.py"], "素材已完整不许再转"
@@ -595,7 +595,7 @@ class TestPrepareDelegation:
 
     def test_missing_material_converts_then_revalidates(self, tmp_path):
         characters = tmp_path / "characters"
-        (characters / "shenshen" / "videos").mkdir(parents=True)
+        (characters / "dsh1" / "videos").mkdir(parents=True)
         runner = RecordingRunner(1, 0, 0)
         assert self._prepare(characters, runner) == 0
         assert runner.steps == ["check_frameseq_bundle.py", "convert_frameseq.py",
@@ -604,7 +604,7 @@ class TestPrepareDelegation:
     def test_broken_cache_is_not_blindly_skipped(self, tmp_path):
         # 缓存里是陈旧/半成品产物：验证器判红 → 必须重转 → 再验（再验仍红就判红）
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "写代码", encoder=LEGACY_ENCODER)
+        _make_clip(characters, "dsh1", "写代码", encoder=LEGACY_ENCODER)
         runner = RecordingRunner(1, 0, 1)
         assert self._prepare(characters, runner) == 1
         assert runner.steps == ["check_frameseq_bundle.py", "convert_frameseq.py",
@@ -620,7 +620,7 @@ class TestPrepareDelegation:
 
     def test_force_reconverts_even_when_complete(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
         runner = RecordingRunner(0, 0, 0)
         assert self._prepare(characters, runner, force=True) == 0
         assert runner.steps == ["check_frameseq_bundle.py", "convert_frameseq.py",
@@ -634,7 +634,7 @@ class TestPrepareDelegation:
         self._prepare(characters, runner)
         argv = runner.calls[1]
         assert argv[1] == PREPARE.CONVERTER_REL
-        assert argv[argv.index("--character") + 1] == "shenshen"
+        assert argv[argv.index("--character") + 1] == "dsh1"
         assert argv[argv.index("--include") + 1] == "random,events"
 
     def test_validator_targets_the_same_material_tree(self, tmp_path):
@@ -678,10 +678,10 @@ class TestPrepareConstraints:
 
     def test_validate_only_does_not_write_material_tree(self, tmp_path):
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
         before = _snapshot(characters)
         runner = RecordingRunner(0)   # 假 runner：真实验证器只读，这里断的是入口不写盘
-        PREPARE.prepare(characters_dir=characters, character="shenshen",
+        PREPARE.prepare(characters_dir=characters, character="dsh1",
                         include="random,events", runner=runner)
         assert _snapshot(characters) == before
 
@@ -692,7 +692,7 @@ class TestCacheKey:
     @staticmethod
     def _tree(tmp_path) -> Path:
         characters = tmp_path / "characters"
-        _make_clip(characters, "shenshen", "待机呼吸休闲")
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
         return characters
 
     def test_key_is_stable_and_cache_safe(self, tmp_path):
@@ -704,7 +704,7 @@ class TestCacheKey:
     def test_key_changes_with_source_material(self, tmp_path):
         characters = self._tree(tmp_path)
         before = PREPARE.cache_key(characters)
-        _make_clip(characters, "shenshen", "左转奔跑")
+        _make_clip(characters, "dsh1", "左转奔跑")
         assert PREPARE.cache_key(characters) != before
 
     def test_key_changes_with_encoder_grade(self, tmp_path, monkeypatch):
@@ -721,7 +721,7 @@ class TestCacheKey:
         """key 只看源 webm：把派生帧也算进去会让 key 随产物自变（缓存永不命中）。"""
         characters = self._tree(tmp_path)
         before = PREPARE.cache_key(characters)
-        derived = next((characters / "shenshen" / "frameseq").rglob("f_*.webp"))
+        derived = next((characters / "dsh1" / "frameseq").rglob("f_*.webp"))
         derived.write_bytes(b"rewritten derived frame" * 64)
         assert PREPARE.cache_key(characters) == before
 
@@ -739,8 +739,10 @@ class TestCacheKey:
         assert re.fullmatch(r"[a-z0-9._-]+", slug), slug
 
     def test_cli_prints_same_key_as_library(self):
-        # 真素材树（assets/characters 已入库，CI 上也在）跑真命令，与库内同源比对
+        # 真素材树（本机素材在位时）跑真命令，与库内同源比对；素材已外置，干净检出的 CI 跳过
         characters = ROOT / "assets" / "characters"
+        if not characters.is_dir():
+            pytest.skip("本机没有 assets/characters 素材树（素材已外置，干净检出不含该目录）")
         result = subprocess.run(
             [sys.executable, str(PREPARE_SCRIPT), "--print-cache-key"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -748,6 +750,19 @@ class TestCacheKey:
         )
         assert result.returncode == 0, result.stderr
         printed = result.stdout.strip().splitlines()
+        assert len(printed) == 1, printed
+        assert printed[0] == PREPARE.cache_key(characters)
+
+    def test_cli_main_print_cache_key_matches_library_on_synthetic_tree(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # 干净检出无 assets/characters 时仍覆盖 CLI --print-cache-key 分支与库同源
+        characters = tmp_path / "assets" / "characters"
+        _make_clip(characters, "dsh1", "待机呼吸休闲")
+        monkeypatch.setattr(PREPARE, "DEFAULT_CHARACTERS_DIR", str(characters))
+        rc = PREPARE.main(["--print-cache-key", "--characters-dir", str(characters)])
+        assert rc == 0
+        printed = capsys.readouterr().out.strip().splitlines()
         assert len(printed) == 1, printed
         assert printed[0] == PREPARE.cache_key(characters)
 
@@ -770,11 +785,13 @@ class TestPrepareRealMaterial:
         characters = ROOT / "assets" / "characters"
         if not characters.is_dir():
             pytest.skip("本机没有 assets/characters 素材树")
+        if not (characters / "dsh1").is_dir():
+            pytest.skip("本机没有内置 dsh1 素材目录")
         if not GATE.check_bundle(characters).ok:
             pytest.skip("本机素材树不完整（干净检出的 CI 必然如此）——本机才有真素材")
         result = subprocess.run(
             [sys.executable, str(PREPARE_SCRIPT), "--characters-dir", str(characters),
-             "--character", "shenshen"],
+             "--character", "dsh1"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=str(ROOT), check=False,
             # 子进程输出强制 UTF-8：默认跟随本机 locale（中文 Windows 为 cp936），

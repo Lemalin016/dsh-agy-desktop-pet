@@ -27,7 +27,7 @@ not a package``）就继续构建，产物静默缺 TTS；用户拿到包后点�
   实际踩到的假红见 `_has_packable_source` 与 `import_closure` 的说明。
 
 用法：
-    python scripts/verify_bundle_tts.py --app-dir dist-onedir/dsh-pet-standalone-webm-chat
+    python scripts/verify_bundle_tts.py --app-dir dist-onedir/dsh-agy-desktop-pet-webm-chat
     python scripts/verify_bundle_tts.py --exe <path to exe>
     python scripts/verify_bundle_tts.py --environment
 
@@ -49,6 +49,9 @@ from packaging.version import InvalidVersion, Version
 
 # 底部兜底清单：即使闭包测量退化（例如打包机装了 edge-tts 但 import 抛错被吞），
 # 这些模块也必须在包里。`tabulate` 在列——它是 PYZ-only 的那类依赖。
+# 注：edge-tts 7.4+ 上游移除了 `edge_tts.util`（拆入 `cli`/`network`/`protocol` 等），
+# 这里只列 7.3+ 与 7.4+ 共有的稳定公开子模块 `edge_tts.voices`；各版本的其余子模块
+# 均由 `import_closure()` 按打包机实际安装的 edge-tts 动态纳入。
 #
 # `keyring` 在列（2026-10-17）：语音报时的收费后端（MiMo / 豆包）把 API Key 存系统
 # 钥匙串，而 **no-chat 变体原先把它和 `pet.chat` 一起排除**——用户填了 Key、界面报
@@ -57,7 +60,7 @@ from packaging.version import InvalidVersion, Version
 MINIMUM_MODULES = (
     "edge_tts",
     "edge_tts.communicate",
-    "edge_tts.util",
+    "edge_tts.voices",
     "tabulate",
     "aiohttp",
     "aiohttp.client",

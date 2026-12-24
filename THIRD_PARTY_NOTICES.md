@@ -47,7 +47,7 @@ SOFTWARE.
 
 ---
 
-## 2. Character Animation Assets（深深 / 小鲸鱼 webm 素材）
+## 2. Character Animation Assets（大肥鱼 / 小鲸鱼 webm 素材）
 
 - **Files**: `assets/characters/**`（640×360 / 24fps / VP9-alpha 透明 webm）
 - **Origin / Source Repository**: [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（动作素材做法与素材来源；本项目经整理搬运）

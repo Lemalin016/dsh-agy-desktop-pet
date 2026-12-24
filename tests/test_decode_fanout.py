@@ -26,7 +26,7 @@ from pet.decode_fanout import (
 )
 
 FRAME = bytes(640 * 360 * 4)  # 整帧 RGBA（内容不必唯一：帧身份由 src 标记）
-PATH = "assets/characters/shenshen/videos/idle/待机呼吸休闲.webm"
+PATH = "assets/characters/dsh1/videos/idle/待机呼吸休闲.webm"
 
 
 class _FakeMovie:

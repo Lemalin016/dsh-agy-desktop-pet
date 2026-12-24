@@ -74,7 +74,7 @@ def _registry(**over):
     base = {
         "schema": 1,
         "packs": [{
-            "id": "shenshen", "name": "深深", "variant": "base", "version": "2.0.0",
+            "id": "dsh1", "name": "大肥鱼", "variant": "base", "version": "2.0.0",
             "canvas": [640, 360], "pipeline": "unblend-white-v6",
             "format": "lossless-frame-v1", "app_min": "4.4.0",
             "parts": [{
@@ -93,7 +93,7 @@ def test_parse_registry_ok():
     packs = pd.parse_registry(_registry())
     assert len(packs) == 1
     pack = packs[0]
-    assert pack.id == "shenshen" and pack.variant == "base"
+    assert pack.id == "dsh1" and pack.variant == "base"
     assert pack.folder_name() == "2.0.0-base-640x360"
     assert pack.labels() == ("core",)
     assert pack.parts[0].urls[0].startswith("https://cdn.jsdelivr.net")
@@ -244,7 +244,7 @@ def _build_part_zip(tmp_path, *, clips=2, frames=3, bad_digest=False, size=(32, 
             for f in sorted(d.iterdir()):
                 zf.write(f, f"anim/idle/{name}/{f.name}")
         zf.writestr("part.json", json.dumps({
-            "schema": 1, "id": "shenshen", "name": "深深", "canvas": list(size),
+            "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": list(size),
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["core"], "clips": parts}, ensure_ascii=False))
         zf.writestr("manifest.json", json.dumps({"body_box": [1, 2, 3, 4]}))
@@ -271,7 +271,7 @@ def test_install_part_extracts_and_merges_index(tmp_path):
     assert info["clips"] == len(parts)
     import json
     idx = json.loads((target / "character.json").read_text(encoding="utf-8"))
-    assert idx["id"] == "shenshen"
+    assert idx["id"] == "dsh1"
     assert [c["name"] for c in idx["clips"]] == ["clip0", "clip1"]
     assert (target / "anim/idle/clip0/f_0001.webp").is_file()
     assert (target / "manifest.json").is_file()
@@ -422,7 +422,7 @@ def test_registry_rejects_path_components(bad_id, bad_ver, bad_variant):
 
 def test_registry_accepts_normal_components():
     packs = pd.parse_registry(_registry())
-    assert packs[0].id == "shenshen" and packs[0].variant == "base"
+    assert packs[0].id == "dsh1" and packs[0].variant == "base"
 
 
 # ---------------------------------------------------------------- 安装事务日志 / 启动恢复
@@ -443,7 +443,7 @@ def _placed_clip(target, rel, *, frames=3, sha=None):
 
 
 def _part_doc(*, clips):
-    return {"schema": 1, "id": "shenshen", "name": "深深", "canvas": [640, 360],
+    return {"schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [640, 360],
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["core"], "clips": clips}
 
@@ -661,9 +661,12 @@ def test_lock_is_not_stolen_from_a_live_holder(tmp_path):
 
 def test_registry_allows_same_version_in_two_resolutions():
     """同版本号的 640 与 720 是两条产品线，不是重复包（去重键含分辨率）。"""
-    base = {"schema": 1, "id": "shenshen", "variant": "base", "version": "1.0.0",
+    base = {"schema": 1, "id": "dsh1", "variant": "base", "version": "1.0.0",
             "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
-            "parts": [{"name": "core", "urls": ["https://github.com/MerZlin/dsh-pet-indesktop/releases/download/x/y.zip"],
+            "parts": [{"name": "core", "urls": [
+                "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/x/y.zip",
+                "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/x/y.zip",
+            ],
                        "bytes": 10, "sha256": "a" * 64}]}
     r640 = dict(base, name="640", canvas=[640, 360])
     r720 = dict(base, name="720", canvas=[1280, 720])
@@ -741,7 +744,7 @@ def test_identity_rejects_dir_takeover_by_new_name(tmp_path):
         for f in sorted(d.iterdir()):
             zf.write(f, f"anim/idle/clip0/{f.name}")
         zf.writestr("part.json", _json.dumps({
-            "schema": 1, "id": "shenshen", "name": "深深", "canvas": [32, 24],
+            "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [32, 24],
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["extra"], "clips": [{
                 "name": "新名字", "category": "random", "dir": "anim/idle/clip0",
@@ -793,7 +796,7 @@ def test_zip_with_explicit_dir_entries_installs(tmp_path):
         for f in sorted(d.iterdir()):
             zf.write(f, f"anim/idle/c0/{f.name}")
         zf.writestr("part.json", _json.dumps({
-            "schema": 1, "id": "shenshen", "name": "深深", "canvas": [32, 24],
+            "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [32, 24],
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["core"], "clips": [{
                 "name": "c0", "category": "idle", "dir": "anim/idle/c0",
@@ -821,7 +824,7 @@ def test_identity_rejects_dot_alias_dir_takeover(tmp_path):
         for f in sorted(d.iterdir()):
             zf.write(f, f"anim/idle/clip0/{f.name}")
         zf.writestr("part.json", _json.dumps({
-            "schema": 1, "id": "shenshen", "name": "深深", "canvas": [32, 24],
+            "schema": 1, "id": "dsh1", "name": "大肥鱼", "canvas": [32, 24],
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["extra"], "clips": [{
                 "name": "新名字", "category": "random", "dir": "anim/idle/./clip0",
@@ -850,7 +853,7 @@ def test_part_doc_missing_schema_and_name_still_merges_valid_index(tmp_path):
             zf.write(f, f"anim/idle/c0/{f.name}")
         # 故意不给 schema / name
         zf.writestr("part.json", _json.dumps({
-            "id": "shenshen", "canvas": [32, 24],
+            "id": "dsh1", "canvas": [32, 24],
             "fps": 24.0, "pipeline": "unblend-white-v6", "format": "lossless-frame-v1",
             "parts": ["core"], "clips": [{
                 "name": "c0", "category": "idle", "dir": "anim/idle/c0",
@@ -860,7 +863,7 @@ def test_part_doc_missing_schema_and_name_still_merges_valid_index(tmp_path):
     pd.install_part(zpath, target)
     from pet import character_pack as cp
     index = cp.load_index(target)
-    assert index is not None and index.schema == 1 and index.name == "shenshen"
+    assert index is not None and index.schema == 1 and index.name == "dsh1"
 
 
 def test_place_crash_removes_backupless_sidecar(tmp_path):

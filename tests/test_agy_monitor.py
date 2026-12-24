@@ -16,6 +16,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -223,6 +224,42 @@ class AgyMonitorIncrementalTest(unittest.TestCase):
         self.monitor.stop()
         self.assertFalse(self.monitor.is_running())
 
+    def test_default_path_consumes_legacy_events_alongside_new(self):
+        root = _make_temp_dir()
+        self.addCleanup(shutil.rmtree, root, True)
+        if os.name == "nt":
+            base = root
+            env = {"APPDATA": str(root)}
+        elif sys.platform == "darwin":
+            base = root / "Library" / "Application Support"
+            env = {"HOME": str(root)}
+        else:
+            base = root
+            env = {"XDG_CONFIG_HOME": str(root)}
+        env["DSH_PET_AGY_EVENTS"] = ""
+        new_path = base / agy_monitor.APP_DIR_NAME / agy_monitor.EVENTS_FILE_NAME
+        legacy_path = base / "dsh-pet-standalone-webm-chat" / agy_monitor.EVENTS_FILE_NAME
+        new_path.parent.mkdir(parents=True)
+        legacy_path.parent.mkdir(parents=True)
+        new_path.touch()
+        legacy_path.touch()
+        with mock.patch.dict(os.environ, env, clear=False):
+            monitor = AgyMonitor("agy", base / agy_monitor.APP_DIR_NAME, None)
+            self.addCleanup(monitor.stop)
+            states = []
+            monitor.state_changed.connect(
+                lambda agent, state: states.append((agent, state))
+            )
+            self.assertEqual(monitor.poll(), [])
+            with open(legacy_path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"event": "error"}) + "\n")
+            self.assertEqual(monitor.poll(), ["error"])
+            with open(new_path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"event": "Stop"}) + "\n")
+            self.assertEqual(monitor.poll(), ["success"])
+        self.assertIn(("agy", "error"), states)
+        self.assertIn(("agy", "success"), states)
+
 
 class AgyHookTest(unittest.TestCase):
     def setUp(self):
@@ -397,7 +434,7 @@ class AgyHookTest(unittest.TestCase):
         default = self.hook.resolve_events_path(env={})
         self.assertTrue(default.is_absolute())
         self.assertEqual(default.name, "agy-events.jsonl")
-        self.assertEqual(default.parent.name, "dsh-pet-standalone-webm-chat")
+        self.assertEqual(default.parent.name, "dsh-agy-desktop-pet-webm-chat")
         if agy_monitor is not None:
             self.assertEqual(
                 agy_monitor.resolve_events_path(env={}), default

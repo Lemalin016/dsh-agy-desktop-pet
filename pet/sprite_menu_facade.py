@@ -81,6 +81,8 @@ class SpriteMenuFacade:
     设置入口与「退出这只」就作用在哪一只。不给 = 主 sprite（兼容既有调用面）。
     """
 
+    can_switch_character = False
+
     def __init__(self, shell, sprite=None) -> None:
         self._shell = shell
         self._sprite = sprite
@@ -595,13 +597,23 @@ class SpriteMenuFacade:
         if not ok:
             return
         self.cfg.set_character_alias(cid, name)
+        refresh = getattr(self._shell, "_refresh_tray_menu", None)
+        if callable(refresh):
+            refresh()
         self._bubble(f"角色名：{self.cfg.character_display_name(cid)}")
 
     def on_spawn_pet(self) -> None:
-        self._shell.spawn_pet()
+        self._shell.spawn_pet(source_sprite=self.sprite)
 
     def on_clear_spawned_pets(self) -> None:
-        self._shell.clear_spawned_pets()
+        self._shell.exit_other_same_character_pets(self.sprite)
+
+    @property
+    def other_same_character_count(self) -> int:
+        fn = getattr(self._shell, "other_same_character_count", None)
+        if callable(fn):
+            return fn(self.sprite)
+        return len(getattr(self._shell, "_spawned", ()))
 
     def on_open_settings(self) -> None:
         """打开设置页（D13：按被点 sprite 的 config 身份传给独立设置进程）。"""

@@ -2420,6 +2420,16 @@ class AppShell:
                     return
             logging.info("收到设置进程指令 → slot-%s 已不在活跃清单，跳过", target)
             return
+        if command.get("command") == overlay_settings_command.CMD_EXIT_ALL_PETS:
+            instances = list(self._instances)
+            for inst in instances:
+                if not self._settings_window_releasable(inst):
+                    logging.info("收到设置进程指令 → 退出全部桌宠：用户留在设置页里继续改，本次取消")
+                    return
+            logging.info("收到设置进程指令 → 退出全部桌宠")
+            for inst in instances:
+                self._on_window_exit_requested(inst, defer_heavy_teardown=True)
+            return
         if command.get("command") != overlay_settings_command.CMD_EXIT_SPAWNED_PETS:
             return  # consume 已按白名单过滤，这里只是防御
         target = command.get("target")
@@ -4689,7 +4699,7 @@ class AppShell:
         tray.setContextMenu(menu)
         # 托盘提示同样说实话：默认的通用 tooltip 会让"桌面上什么都没有"看起来像
         # 悬停没反应，而不是"这只宠物当前没有捕获窗"。
-        tray.setToolTip("dsh-pet：没有可显示的桌宠（slot0 未活跃）")
+        tray.setToolTip("DSH-AGY 桌宠：没有可显示的桌宠（slot0 未活跃）")
         tray.show()
         if not QSystemTrayIcon.isSystemTrayAvailable():
             from PySide6.QtWidgets import QWidget, QVBoxLayout, QPushButton
@@ -5148,7 +5158,7 @@ class AppShell:
         menu.addAction('退出', self.request_app_quit)
 
         tray.setContextMenu(menu)
-        tray.setToolTip('dsh-pet 独立桌宠')
+        tray.setToolTip('DSH-AGY 桌宠')
         tray.show()
         # F5：菜单已由新菜单接管后，显式记录所有权并释放被替换的旧菜单
         #（owner 生命周期：强引用保活到替换，旧菜单延迟销毁防泄漏）。
@@ -5283,7 +5293,7 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
         # 一次性迁移判定并冻结本次运行快照；功能页写盘只影响下次启动。
         feature_activation_mod.decide_and_freeze(config)
 
-        logging.info("dsh-pet-standalone 启动 (slot: %s, instance: %s)", slot_id, instance_id)
+        logging.info("dsh-agy-desktop-pet 启动 (slot: %s, instance: %s)", slot_id, instance_id)
         _cleanup_stale_runtime_dirs()
         stale_removed = autostart_mod.cleanup_stale_entries()
         if stale_removed:
@@ -5295,7 +5305,7 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
             controller.start()
         except Exception as exc:
             logging.exception("启动失败")
-            _show_startup_error("dsh-pet-standalone", str(exc))
+            _show_startup_error("dsh-agy-desktop-pet", str(exc))
             return 1
 
         logging.info("进入事件循环")

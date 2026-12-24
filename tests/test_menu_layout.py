@@ -491,7 +491,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         values = {
             "context_menu_layout": None,
             "context_menu_appearance": {"theme": "light"},
-            "character": "shenshen",
+            "character": "dsh1",
             "on_top": True,
             "agent_link": {},
             "music_lyric_enabled": True,
@@ -529,7 +529,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(shared.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["dsh1"])
     menu = QMenu()
 
     populate_context_menu(menu, FakePet())
@@ -592,8 +592,8 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "开机自启",
         "回到右下角",
         "隐藏桌宠",
-        "生小肥鱼",
-        "退出子肥鱼",
+        "再来一只dsh1",
+        "退出其他dsh1",
         "显示本轮消费",
         "黄金回旋",
         "边缘探头",
@@ -2899,7 +2899,7 @@ def _full_menu_pet(values=None):
     class _Pet:
         cfg = _Cfg({
             "context_menu_layout": None,
-            "character": "shenshen",
+            "character": "dsh1",
             "on_top": True,
             "agent_link": {},
             "music_lyric_enabled": True,
@@ -2930,7 +2930,7 @@ def _build_full_menu(monkeypatch, pet):
     from pet.context_menus import shared
 
     monkeypatch.setattr(shared.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["shenshen"])
+    monkeypatch.setattr(catalog, "list_available_characters", lambda: ["dsh1"])
     QApplication.instance() or QApplication([])
     menu = QMenu()
     populate_context_menu(menu, pet)

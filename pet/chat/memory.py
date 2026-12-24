@@ -172,6 +172,7 @@ def render_injection(
     char_limit: int = INJECT_CHAR_LIMIT,
     *,
     include_archived: bool = False,
+    now: datetime | None = None,
 ) -> str:
     """把记忆条目渲染成 system 末尾的「关于用户的记忆」段；无条目 → 空串。
 
@@ -183,7 +184,7 @@ def render_injection(
     if not entries:
         return ""
     limit = max(200, int(char_limit))
-    moment = datetime.now().astimezone()
+    moment = now or datetime.now().astimezone()
 
     def _key(entry: dict[str, Any]) -> tuple:
         return (-int(entry.get("hits", 0) or 0), -_iso_sort_key(entry.get("updated_at")))
@@ -631,7 +632,7 @@ class ChatMemory:
         （``note_recalled`` 去抖窗口内的 ``last_hit_at``）在副本上先行生效。
         """
         entries = self._read_entries_strict()
-        moment = datetime.now().astimezone()
+        moment = self._clock()
         cached = _cached_hits(self.path)
         loaded: list[dict[str, Any]] = []
         for entry in entries or []:

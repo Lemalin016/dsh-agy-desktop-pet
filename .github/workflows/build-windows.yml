@@ -128,8 +128,8 @@ jobs:
       - name: Slim bundled assets to core closure
         shell: bash
         run: |
-          rm -rf assets/characters/shenshen/frameseq/events assets/characters/shenshen/frameseq/random
-          rm -rf assets/characters/shenshen/videos/events assets/characters/shenshen/videos/random
+          rm -rf assets/characters/dsh1/frameseq/events assets/characters/dsh1/frameseq/random
+          rm -rf assets/characters/dsh1/videos/events assets/characters/dsh1/videos/random
 
       - name: Compute frameseq cache key
         id: frameseq-cache
@@ -146,7 +146,7 @@ jobs:
       # 命令的真实退出码原样冒泡。两个变体共用这一次素材准备，不重复转。
       - name: Prepare frameseq material
         shell: bash
-        run: python scripts/prepare_frameseq_bundle.py --character shenshen --include ""
+        run: python scripts/prepare_frameseq_bundle.py --character dsh1 --include ""
 
       # 与上游发布一致：只构建 webm 两个变体（GIF 包体约 800 MB，不发布）
       - name: Build onedir variants
@@ -175,15 +175,15 @@ jobs:
           )
           & ISCC.exe @chat
           if ($LASTEXITCODE -ne 0) { throw "ISCC webm-chat failed" }
-          # webm 用与 webm-chat 不同的 AppId（docs/ONEDIR_PACKAGING.md 记载的
-          # {{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}）：两个安装包共用 AppId 会
+          # webm 用与 webm-chat 不同的 AppId（{{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17}}）：
+          # 两个安装包共用 AppId 会
           # 互装覆盖对方的卸载登记。
           $webm = @(
-            '/DMyAppShortName=dsh-pet-standalone-webm',
-            '/DMyAppExeName=dsh-pet-standalone-webm.exe',
-            '/DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm',
-            '/DMyAppId={{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}',
-            '/DMyAppDisplay=dsh-pet-standalone (WebM)',
+            '/DMyAppShortName=dsh-agy-desktop-pet-webm',
+            '/DMyAppExeName=dsh-agy-desktop-pet-webm.exe',
+            '/DMyAppDir=..\dist-onedir\dsh-agy-desktop-pet-webm',
+            '/DMyAppId={{b7c3e912-4a58-4d61-9f0e-2c8d6a3b5e17}',
+            '/DMyAppDisplay=DSH-AGY Desktop Pet (WebM)',
             "/DMyAppVersion=$version",
             'packaging\dsh-pet.iss'
           )
@@ -200,7 +200,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-pet-standalone-windows-x86_64
+          name: dsh-agy-desktop-pet-windows-x86_64
           path: |
             dist-onedir/*-portable.zip
             dist-onedir/*-setup.exe

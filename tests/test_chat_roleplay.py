@@ -309,7 +309,7 @@ def test_legacy_and_quick_read_roleplay_from_slot_profile(surface, tmp_path, qap
         return request_id or "test-request"
 
     if surface == "legacy":
-        window = ChatWindow(route, "shenshen")
+        window = ChatWindow(route, "dsh1")
         window.service.send = fake_send
         try:
             window._begin_generation("你好")

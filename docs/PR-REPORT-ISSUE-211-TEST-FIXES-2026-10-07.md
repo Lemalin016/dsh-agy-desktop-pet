@@ -92,7 +92,7 @@
    它与本批 4 个文件无关，且已被仓库现状覆盖（`.pytest_cache` / `.ruff_cache` 已在
    `.gitignore` 内）。
 6. **上游报告的归因被实测纠正**：PR 自述把真桌面红归因于"身体框 309×259 装不下"，
-   实测 `catalog.character_body_box('shenshen')` = `(212,60,428,330)` 即 216×270，
+   实测 `catalog.character_body_box('dsh1')` = `(212,60,428,330)` 即 216×270，
    真正机制是构造期初始位置。docstring 按实测重写（保留"为什么"而不是保留结论）。
 
 ## 四、性能分析

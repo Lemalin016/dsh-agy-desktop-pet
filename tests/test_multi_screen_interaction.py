@@ -24,7 +24,7 @@ import pet.catalog as catalog
 from pet import window_placement
 from pet.window import PetWindow
 
-# shenshen manifest 声明的身体框（源像素，640×360 画布，已镜像对称化）
+# dsh1 manifest 声明的身体框（源像素，640×360 画布，已镜像对称化）
 BOX = (212, 60, 428, 330)
 
 TILED_PRIMARY = QRect(0, 0, 1920, 1040)
@@ -78,7 +78,7 @@ class FakePet:
         self._capture_headroom = 0
         self._draw_delta = QPoint(0, 0)
         self._collision_local_bounds = None
-        self.cfg = _Config(character="shenshen")
+        self.cfg = _Config(character="dsh1")
         self._screen = _Screen(avail)
         self._interaction_area = None
         self._physics_mode = None

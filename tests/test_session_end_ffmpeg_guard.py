@@ -289,11 +289,11 @@ def test_library_warm_predicted_refused_when_session_ending(monkeypatch):
     from pet import catalog
     from pet.library import MovieLibrary
 
-    asset_dir = catalog.resolve_character_video_dir("shenshen")
+    asset_dir = catalog.resolve_character_video_dir("dsh1")
     if not asset_dir.is_dir():
         pytest.skip(f"角色素材目录不存在: {asset_dir}")
 
-    lib = MovieLibrary(character_id="shenshen", asset_dir=asset_dir)
+    lib = MovieLibrary(character_id="dsh1", asset_dir=asset_dir)
     try:
         monkeypatch.setattr(lib, "_prewarm_enabled", True)
         warmed: list = []

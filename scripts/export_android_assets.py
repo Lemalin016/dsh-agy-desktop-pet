@@ -143,7 +143,7 @@ def main() -> int:
     from scripts.make_icon import prepare_icon_image
 
     started = time.perf_counter()
-    videos = ROOT / "assets/characters/shenshen/videos"
+    videos = ROOT / "assets/characters/dsh1/videos"
     prepared = {}
     for source in hot_webms(videos):
         directory = clip_out_dir(source, videos, videos.parent / "frameseq")

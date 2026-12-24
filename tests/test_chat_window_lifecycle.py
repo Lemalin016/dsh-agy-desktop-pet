@@ -257,7 +257,7 @@ def test_reopen_keeps_history_paging(tmp_path, kind):
     total, page = 120, 50
     config = Config(base=tmp_path)
     store = SessionStore(config.dir, getattr(config, "instance_id", ""))
-    session = store.create("shenshen", "openai-main", "sys")
+    session = store.create("dsh1", "openai-main", "sys")
     for index in range(total):
         role = "user" if index % 2 == 0 else "assistant"
         session.messages.append(ChatMessage(role, f"历史消息 {index}"))

@@ -615,8 +615,9 @@ class _SpriteSelfTalkHost:
         """（重）读该 sprite 自己那份 self_talk 配置（配置同步边界调用）。"""
         cfg = self.cfg
         self._self_talk_enabled = bool(cfg.get("self_talk_enabled", False))
+        char_id = str(cfg.get("character", catalog.DEFAULT_CHARACTER) or catalog.DEFAULT_CHARACTER)
         self._self_talk_texts = window_alerts.read_self_talk_texts(
-            cfg.get("self_talk_texts"))
+            cfg.get("self_talk_texts"), character_id=char_id)
         self._self_talk_duration_seconds = _clamped_float(
             cfg.get("self_talk_duration_seconds"),
             DEFAULT_SELF_TALK_DURATION_SECONDS, 1.0, 300.0)
@@ -2465,8 +2466,9 @@ class OverlayShell(QObject):
         /配图目录要重启才生效（「改了没反应」会被当成 bug 报回来）。"""
         config = self._sprite_config(self.sprite)
         self._self_talk_enabled = self.sprite is not None and bool(config.get("self_talk_enabled", False))
+        char_id = str(config.get("character", catalog.DEFAULT_CHARACTER) or catalog.DEFAULT_CHARACTER)
         self._self_talk_texts = window_alerts.read_self_talk_texts(
-            config.get("self_talk_texts"))
+            config.get("self_talk_texts"), character_id=char_id)
         self._self_talk_duration_seconds = max(
             1.0, min(300.0, float(config.get(
                 "self_talk_duration_seconds", DEFAULT_SELF_TALK_DURATION_SECONDS))))
@@ -2892,7 +2894,11 @@ class OverlayShell(QObject):
         """Agent 状态进入 approval/error/done → 跨宠响应台词（本地、零 Token）。"""
         source = str(source_agent or "").strip().lower()
         raw_state = str(state or "").strip().lower()
-        norm_state = {"success": "done", "attention": "approval"}.get(raw_state, raw_state)
+        norm_state = {
+            "success": "done",
+            "attention": "approval",
+            "waiting_approval": "approval",
+        }.get(raw_state, raw_state)
         if source not in ("dsh", "agy") or norm_state not in ("approval", "error", "done"):
             return
         engine = getattr(self, "_dual_pet_engine", None)
@@ -4766,7 +4772,7 @@ class OverlayShell(QObject):
             lambda reason: self._toggle_pet_visible()
             if reason == QSystemTrayIcon.ActivationReason.DoubleClick
             else None)
-        tray.setToolTip("dsh-pet (overlay)")
+        tray.setToolTip("DSH-AGY 桌宠 (overlay)")
         # 菜单本体强引用保活（app.py F5 教训：PySide6 wrapper 回收后
         # contextMenu 会命中失效 wrapper）
         self.tray = tray
@@ -4911,15 +4917,36 @@ class OverlayShell(QObject):
         menu.aboutToShow.connect(self._sync_tray_pet_visibility)
         # 本段无一条是纯记账：显隐要动合成窗、归位要动 sprite 位置、生/退桌宠要动
         # sprite 与各自库（还可能冒泡），全按上面的派发契约走。
+        present_sprites = self._all_sprites()
+        tray_focus_sprite = (
+            self.sprite if self.sprite is not None
+            else (present_sprites[0] if present_sprites else None))
+
+        def _go_default_corner_from_tray():
+            target = self.sprite if self.sprite is not None else tray_focus_sprite
+            if target is not None:
+                self._go_default_corner(target)
+
+        def _open_settings_from_tray():
+            target = self.sprite if self.sprite is not None else tray_focus_sprite
+            self.open_settings_for(target)
+
         add_tray_action(menu, "显示 / 隐藏", self._toggle_pet_visible)
-        add_tray_action(menu, "回到右下角",
-                        lambda: self._go_default_corner(self.sprite))
+        add_tray_action(menu, "回到右下角", _go_default_corner_from_tray)
         menu.addSeparator()
-        add_tray_action(menu, "生成 / 恢复 slot0（档案损坏，见日志）"
-                        if self.slot0_profile_diagnosis() and self.sprite is None
-                        else ("生成 / 恢复 slot0" if self.sprite is None else "生小肥鱼"),
-                        self.spawn_pet)
-        add_tray_action(menu, "退出子肥鱼", self.clear_spawned_pets)
+        spawn_menu = menu.addMenu("召唤桌宠")
+        for cid in catalog.list_available_characters():
+            label = self._character_display_name(cid)
+            add_tray_action(spawn_menu, label,
+                            lambda c=cid: self.spawn_pet(character_id=c))
+        diagnosis = self.slot0_profile_diagnosis()
+        if diagnosis and self.sprite is None:
+            diag_act = menu.addAction("slot0 档案损坏（见日志）")
+            diag_act.setEnabled(False)
+            diag_act.setToolTip(diagnosis)
+        exit_all_act = add_tray_action(menu, "退出全部桌宠", self.exit_all_pets)
+        if not present_sprites:
+            exit_all_act.setEnabled(False)
         # tooltip 默认不显示（QMenu 的默认值），而这条关闭入口的 tooltip 正是
         # "档案还在、怎么弄回来"的说明，必须能看见。
         menu.setToolTipsVisible(True)
@@ -4949,17 +4976,13 @@ class OverlayShell(QObject):
                 close = add_tray_action(sub, "退出这只",
                                         lambda s=sprite: self._exit_pet_from_tray(s))
                 close.setToolTip(
-                    "关闭这只桌宠：档案与位置保留，可用托盘「生成 / 恢复 slot0」再恢复；"
-                    "不退出应用。"
-                    if sprite is self.sprite else
-                    "关闭这只桌宠：它自己的档案保留，可用托盘「生小肥鱼」再生成；"
-                    "不影响其它桌宠。")
+                    "关闭这只桌宠：它的档案与位置保留，可用托盘「召唤桌宠」再召回；"
+                    "不退出应用。")
         self._pet_visible_actions = visible_actions
         menu.addSeparator()
         # 与 legacy 托盘同口径：菜单先关、回调延到菜单关闭后执行（原生菜单跟踪
         # 会话里开窗/冒泡会被 AppKit 抑制，见 shared.run_after_menu_closed）。
-        add_tray_action(menu, "桌宠设置",
-                        lambda: self.open_settings_for(self.sprite))
+        add_tray_action(menu, "桌宠设置", _open_settings_from_tray)
         # legacy 托盘两项（app.py:3333-3343）：鼠标穿透的取消入口只有托盘/设置页，
         # 开着时桌宠点不动；开机自启此前只有右键菜单有勾选项。两项都写配置、写系统
         # 登录项，按派发契约走勾选版助手。
@@ -4982,11 +5005,19 @@ class OverlayShell(QObject):
         self._tray_menu = menu
         # QAction wrapper 一并保活：子菜单的 menuAction 挂在父菜单 actions 里，
         # wrapper 被回收会让整棵菜单被 PySide6 判为已删除（app.py:3319 同因）
-        snapshot = list(menu.actions())
-        for act in list(snapshot):
-            sub = act.menu()
-            if sub is not None:
-                snapshot.extend(sub.actions())
+        snapshot = []
+        seen_menus = set()
+        pending_menus = [menu]
+        while pending_menus:
+            current = pending_menus.pop()
+            if id(current) in seen_menus:
+                continue
+            seen_menus.add(id(current))
+            for act in list(current.actions()):
+                snapshot.append(act)
+                sub = act.menu()
+                if sub is not None:
+                    pending_menus.append(sub)
         self._tray_actions = snapshot
         if old is not None and old is not menu:
             old.deleteLater()
@@ -5030,12 +5061,33 @@ class OverlayShell(QObject):
             except RuntimeError:
                 continue  # 菜单已销毁（wrapper 失效）：跳过
 
+    def _character_display_name(self, character_id: str) -> str:
+        """解析角色显示名（优先 config 别名，兼容无该方法的轻量配置替身）。"""
+        cid = str(character_id or catalog.DEFAULT_CHARACTER)
+        display = getattr(self._config, "character_display_name", None)
+        if callable(display):
+            name = display(cid)
+            if name:
+                return str(name)
+        alias_fn = getattr(self._config, "character_alias", None)
+        if callable(alias_fn):
+            alias = alias_fn(cid)
+            if alias:
+                return str(alias)
+        return catalog.character_display_name(cid)
+
     def _pet_entries(self) -> list:
         """托盘逐只条目：(sprite, 标签)。主宠在前 = 活跃清单列表头口径。"""
-        entries = [(self.sprite, "主肥鱼 [slot-0]")] if self.sprite is not None else []
-        for sprite in self._spawned:
-            slot = self._spawned_slots.get(sprite)
-            label = f"小肥鱼 [slot-{slot}]" if slot is not None else "小肥鱼"
+        entries = []
+        for sprite in self._all_sprites():
+            if sprite is self.sprite:
+                slot = 0
+            else:
+                slot = self._spawned_slots.get(sprite)
+            cid = str(self._sprite_config(sprite).get(
+                "character", catalog.DEFAULT_CHARACTER) or catalog.DEFAULT_CHARACTER)
+            name = self._character_display_name(cid)
+            label = f"{name} [slot-{slot}]" if slot is not None else name
             entries.append((sprite, label))
         return entries
 
@@ -6109,7 +6161,8 @@ class OverlayShell(QObject):
         except RuntimeError:                      # 窗口已随进程销毁
             logging.debug("overlay: 恢复窗诊断标签已失效", exc_info=True)
 
-    def spawn_pet(self) -> None:
+    def spawn_pet(self, *, character_id: str | None = None,
+                  source_sprite=None) -> None:
         """生小肥鱼（app.py spawn_pet 进程内路径语义 + D6 无锁身份分配）。
 
         分配 slot 身份 → 建 per-pet 库 + 新 sprite（自主宠向右逐级错开，重叠
@@ -6122,9 +6175,23 @@ class OverlayShell(QObject):
         （2026-10-10 ops D2-新）。
         """
         config_dir = self._spawn_config_dir()
+        resolved_character = character_id
+        if source_sprite is not None:
+            if not resolved_character:
+                resolved_character = str(
+                    self._sprite_config(source_sprite).get(
+                        'character') or catalog.DEFAULT_CHARACTER)
+        elif resolved_character is not None:
+            resolved_character = (str(resolved_character).strip()
+                                  or catalog.DEFAULT_CHARACTER)
         try:
-            slot = overlay_spawn_state.allocate_slot(
-                config_dir, active_slots=self._active_slots())
+            if source_sprite is not None or character_id is not None:
+                slot = overlay_spawn_state.allocate_slot_for_character(
+                    config_dir, resolved_character,
+                    active_slots=self._active_slots())
+            else:
+                slot = overlay_spawn_state.allocate_slot(
+                    config_dir, active_slots=self._active_slots())
         except Exception:
             logging.exception("overlay: 生小肥鱼失败（无可用 slot 身份）")
             # B01：分配兜底后这条路径只剩「128 个身份全活跃」一种可能，但绝不
@@ -6134,7 +6201,14 @@ class OverlayShell(QObject):
                 " 全部占用）", duration_ms=6000)
             return
         try:
-            self._spawn_slot(slot)
+            if source_sprite is not None:
+                self._spawn_slot(
+                    slot, character_id=resolved_character,
+                    source_sprite=source_sprite)
+            elif character_id is not None:
+                self._spawn_slot(slot, character_id=resolved_character)
+            else:
+                self._spawn_slot(slot)
         except Exception as exc:
             logging.exception("overlay: 生小肥鱼失败 (slot=%s)", slot)
             self._notify_spawn_failed(slot, exc)
@@ -6151,10 +6225,12 @@ class OverlayShell(QObject):
         # 无宠期留着的待恢复提醒：有新宠上屏时补回（仍是同一条，不重新入队）
         self._sync_alert_copy()
 
-    def _spawn_slot(self, slot: int) -> None:
+    def _spawn_slot(self, slot: int, *, character_id=None,
+                    source_sprite=None) -> None:
         before = set(self._all_sprites())
         try:
-            self._build_slot_sprite(slot)
+            self._build_slot_sprite(
+                slot, character_id=character_id, source_sprite=source_sprite)
         except Exception:
             for sprite in set(self._all_sprites()) - before:
                 host = self._host_of(sprite)
@@ -6173,7 +6249,8 @@ class OverlayShell(QObject):
                 self._shutdown_library(lib, "failed-spawn")
             raise
 
-    def _build_slot_sprite(self, slot: int) -> None:
+    def _build_slot_sprite(self, slot: int, *, character_id=None,
+                           source_sprite=None) -> None:
         """按 slot 身份建一只子肥鱼（spawn 与重启复活共用路径，不落清单）。
 
         身份几何（rx/ry/facing/scale）与**角色**从 ``config-slot-N.json`` 读；
@@ -6193,12 +6270,50 @@ class OverlayShell(QObject):
                 if not snapshot.profile.exists:
                     from .config import normalize_pet_profile_snapshot
 
-                    source = normalize_pet_profile_snapshot(
-                        pet_profiles.read_slot_profile(config_dir, 0).data)
-                    seed = {key: copy.deepcopy(source[key])
-                            for key in pet_profiles.PER_PET_SETTING_KEYS}
-                    if not self._config.get("spawn_inherit_size", True):
-                        seed["scale"] = self._config.get("spawn_scale", catalog.DEFAULT_SCALE)
+                    if source_sprite is not None:
+                        src_slot = (0 if source_sprite is self.sprite
+                                    else self._spawned_slots.get(source_sprite))
+                        src_view = self._sprite_config(source_sprite)
+                        disk_src = (
+                            pet_profiles.read_slot_profile(config_dir, src_slot).data
+                            if src_slot is not None else {}
+                        )
+                        src_raw = {
+                            key: disk_src.get(
+                                key,
+                                src_view.get(key, pet_profiles.same_source_default(key)),
+                            )
+                            for key in pet_profiles.PER_PET_SETTING_KEYS
+                        }
+                        source = normalize_pet_profile_snapshot(src_raw)
+                        seed = {key: copy.deepcopy(source[key])
+                                for key in pet_profiles.PER_PET_SETTING_KEYS}
+                        seed["character"] = character_id or catalog.DEFAULT_CHARACTER
+                        if not self._config.get("spawn_inherit_size", True):
+                            seed["scale"] = self._config.get(
+                                "spawn_scale", catalog.DEFAULT_SCALE)
+                        else:
+                            live_scale = getattr(source_sprite, "scale", None)
+                            if isinstance(live_scale, (int, float)) and live_scale > 0:
+                                seed["scale"] = float(live_scale)
+                    elif character_id is not None:
+                        defaults = pet_profiles.per_pet_defaults()
+                        seed = {key: copy.deepcopy(defaults[key])
+                                for key in pet_profiles.PER_PET_SETTING_KEYS}
+                        seed["character"] = character_id
+                        if not self._config.get("spawn_inherit_size", True):
+                            seed["scale"] = self._config.get(
+                                "spawn_scale", catalog.DEFAULT_SCALE)
+                        else:
+                            seed["scale"] = catalog.DEFAULT_SCALE
+                    else:
+                        source = normalize_pet_profile_snapshot(
+                            pet_profiles.read_slot_profile(config_dir, 0).data)
+                        seed = {key: copy.deepcopy(source[key])
+                                for key in pet_profiles.PER_PET_SETTING_KEYS}
+                        if not self._config.get("spawn_inherit_size", True):
+                            seed["scale"] = self._config.get(
+                                "spawn_scale", catalog.DEFAULT_SCALE)
                     result = pet_profiles.write_profile_settings(config_dir, slot, seed)
                     if not result.ok:
                         raise RuntimeError(f"slot-{slot}: {result}")
@@ -6213,9 +6328,43 @@ class OverlayShell(QObject):
             memory = getattr(self, "_slot_memory", None)
             if memory is None:
                 self._slot_memory = memory = {}
-            slot_data = memory.setdefault(slot, {
-                key: copy.deepcopy(self._config.get(key, pet_profiles.same_source_default(key)))
-                for key in pet_profiles.PER_PET_SETTING_KEYS})
+            if slot in memory:
+                slot_data = memory[slot]
+            elif source_sprite is not None:
+                from .config import normalize_pet_profile_snapshot
+
+                src_view = self._sprite_config(source_sprite)
+                src_raw = {
+                    key: src_view.get(key, pet_profiles.same_source_default(key))
+                    for key in pet_profiles.PER_PET_SETTING_KEYS
+                }
+                source = normalize_pet_profile_snapshot(src_raw)
+                seed = {key: copy.deepcopy(source[key])
+                        for key in pet_profiles.PER_PET_SETTING_KEYS}
+                seed["character"] = character_id or catalog.DEFAULT_CHARACTER
+                if not self._config.get("spawn_inherit_size", True):
+                    seed["scale"] = self._config.get(
+                        "spawn_scale", catalog.DEFAULT_SCALE)
+                else:
+                    live_scale = getattr(source_sprite, "scale", None)
+                    if isinstance(live_scale, (int, float)) and live_scale > 0:
+                        seed["scale"] = float(live_scale)
+                memory[slot] = slot_data = seed
+            elif character_id is not None:
+                defaults = pet_profiles.per_pet_defaults()
+                seed = {key: copy.deepcopy(defaults[key])
+                        for key in pet_profiles.PER_PET_SETTING_KEYS}
+                seed["character"] = character_id
+                if not self._config.get("spawn_inherit_size", True):
+                    seed["scale"] = self._config.get(
+                        "spawn_scale", catalog.DEFAULT_SCALE)
+                else:
+                    seed["scale"] = catalog.DEFAULT_SCALE
+                memory[slot] = slot_data = seed
+            else:
+                slot_data = memory.setdefault(slot, {
+                    key: copy.deepcopy(self._config.get(key, pet_profiles.same_source_default(key)))
+                    for key in pet_profiles.PER_PET_SETTING_KEYS})
         reader = _SpriteConfig(self, None, snapshot=snapshot, data=slot_data)
         state = overlay_spawn_state._clean_geometry(slot_data)
         lib = self._create_sprite_library(reader._values, slot)
@@ -6323,10 +6472,13 @@ class OverlayShell(QObject):
         默认角色时把值写回它自己的 slot 文件（绝不污染主配置）。
         """
         self._library_fallback_used = False
-        main_character = str(self._sprite_config(self.sprite).get(
-            'character', catalog.DEFAULT_CHARACTER))
-        character = str(slot_data.get("character") or main_character)
-        if character == main_character:
+        main_character = None
+        if self.sprite is not None:
+            main_character = str(self._sprite_config(self.sprite).get(
+                'character', catalog.DEFAULT_CHARACTER))
+        character = str(slot_data.get("character")
+                        or main_character or catalog.DEFAULT_CHARACTER)
+        if main_character is not None and character == main_character:
             lib = self._create_main_library()
             # 主库工厂自带的回退写的是发起方那份配置（slot 0），``slot_data`` 只是
             # 它的副本：不同步的话 ``_profile_character`` 会记着已被回退掉的旧角色，
@@ -6570,6 +6722,58 @@ class OverlayShell(QObject):
         self._persist_active_slots()
         self._refresh_tray_menu()
 
+    def _sprite_character_id(self, sprite) -> str:
+        value = self._sprite_config(sprite).get(
+            "character", catalog.DEFAULT_CHARACTER)
+        return str(value or catalog.DEFAULT_CHARACTER)
+
+    def other_same_character_count(self, source_sprite) -> int:
+        """与 source_sprite 同角色的其它在场桌宠数量（不含它自己）。"""
+        if source_sprite is None:
+            return 0
+        target = self._sprite_character_id(source_sprite)
+        return sum(
+            1 for sprite in self._all_sprites()
+            if sprite is not source_sprite
+            and self._sprite_character_id(sprite) == target)
+
+    def exit_other_same_character_pets(self, source_sprite) -> int:
+        """退出与 source_sprite 同角色的其它桌宠；保留档案，不退出应用。"""
+        if source_sprite is None:
+            return 0
+        target = self._sprite_character_id(source_sprite)
+        targets = [
+            sprite for sprite in self._all_sprites()
+            if sprite is not source_sprite
+            and self._sprite_character_id(sprite) == target
+        ]
+        count = 0
+        for sprite in targets:
+            if sprite is self.sprite:
+                if self._exit_main_pet():
+                    count += 1
+            elif sprite in self._spawned:
+                self._remove_spawned_sprite(sprite)
+                count += 1
+        self._persist_active_slots()
+        self._refresh_tray_menu()
+        return count
+
+    def exit_all_pets(self) -> int:
+        """退出全部桌宠（含主宠）：档案全保留，活跃清单落盘为空，不退出应用。"""
+        count = 0
+        for sprite in list(self._all_sprites()):
+            if sprite is self.sprite:
+                if self._exit_main_pet():
+                    count += 1
+            elif sprite in self._spawned:
+                self._remove_spawned_sprite(sprite)
+                count += 1
+        self._spawned = []
+        self._persist_active_slots()
+        self._refresh_tray_menu()
+        return count
+
     def save_spawned_positions(self) -> None:
         """退出收口：逐只按各自 slot 身份持久化几何（重启复活的位置来源）。"""
         config_dir = self._spawn_config_dir()
@@ -6808,6 +7012,8 @@ class OverlayShell(QObject):
                     logging.info("overlay: profile_reset slot-%s 已同步（位置保留/关闭目标不复活）", target)
             elif name == overlay_settings_command.CMD_APPLY_SETTINGS_RESET:
                 self.apply_settings_reset(target)
+            elif name == overlay_settings_command.CMD_EXIT_ALL_PETS:
+                self.exit_all_pets()
             elif target is None:
                 self.clear_spawned_pets()
             else:
@@ -7368,12 +7574,16 @@ class OverlayShell(QObject):
             self._shutdown_library(new_lib, "character-save-failed")
             return
         target._profile_character = character_id
+        self._sprite_cfg_cache.pop(self.sprite, None)
         old_lib = self.lib
         self.lib = new_lib
         self.sprite.library = new_lib
         self.host_for_sprite(self.sprite).behavior.forget(self.sprite)
         self._clear_menu_icon_cache()
         self._sync_chat_surfaces(character_id)
+        self._load_self_talk_settings()
+        if getattr(self, "_self_talk_timer", None) is not None:
+            self._schedule_self_talk()
         # 换库 = 换 body_box：锚点取材于 ``catalog.character_body_box``（体框变了
         # 但 rect 可能没变，位置扇出只在 old != new 时通知），必须显式刷新一次，
         # 否则同一位置下气泡挂在旧角色的锚点上直到下一次真实位移。
@@ -7486,6 +7696,12 @@ class OverlayShell(QObject):
         sprite.set_pos(QPointF(sprite.pos) + center - QPointF(body.center()))
         if persist:
             self._sprite_cfg_cache.pop(sprite, None)
+        if slot == 0:
+            self._load_self_talk_settings()
+            if getattr(self, "_self_talk_timer", None) is not None:
+                self._schedule_self_talk()
+        else:
+            self._reload_self_talk_hosts([sprite])
         self._clear_menu_icon_cache()
         self._refresh_sprite_bubble_style(sprite)
         self._shutdown_library(old_lib, "子宠旧角色")

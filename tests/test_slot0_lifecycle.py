@@ -47,13 +47,16 @@ def test_tray_close_of_the_only_pet_keeps_process_tray_and_services(tmp_path, mo
     import time
 
     shell, _ = _make_persistent_shell(tmp_path)
+    monkeypatch.setattr(
+        'pet.catalog.list_available_characters', lambda: ['dsh1'])
+    shell._refresh_tray_menu()
     quits: list = []
     monkeypatch.setattr(shell.app, 'quit', lambda *a, **k: quits.append(1))
     try:
         assert shell.sprite is not None, '前提：单宠（slot0）在'
         menu = shell.tray.contextMenu()
         sub = next(a.menu() for a in menu.actions()
-                   if a.text() == '主肥鱼 [slot-0]')
+                   if a.text() == 'dsh1 [slot-0]')
         action = next(a for a in sub.actions() if a.text() == '退出这只')
         action.trigger()
 
@@ -74,8 +77,16 @@ def test_tray_close_of_the_only_pet_keeps_process_tray_and_services(tmp_path, mo
         assert not shell.driver._timer.isActive(), '0 只时宠物驱动停（没像素要上屏）'
         menu = shell.tray.contextMenu()
         labels = [a.text() for a in menu.actions()]
-        assert '生成 / 恢复 slot0' in labels, labels
-        assert not [a for a in menu.actions() if a.menu() is not None], '不许留空逐只菜单'
+        assert '退出全部桌宠' in labels, labels
+        assert not next(a for a in menu.actions()
+                        if a.text() == '退出全部桌宠').isEnabled(), \
+            '0 只时退出全部桌宠必须禁用'
+        spawn_menu = next(a.menu() for a in menu.actions()
+                          if a.text() == '召唤桌宠')
+        assert 'dsh1' in [a.text() for a in spawn_menu.actions()]
+        assert not [a for a in menu.actions()
+                    if a.menu() is not None and a.text() != '召唤桌宠'], \
+            '不许留空逐只菜单'
     finally:
         shell.stop()
 
@@ -118,7 +129,7 @@ def test_capture_empty_zero_restores_only_zero(tmp_path, monkeypatch):
     from pet import overlay_settings_command
 
     cfg = Config(base=tmp_path, instance_id='')
-    profiles.write_profile_settings(cfg.dir, 0, {'character': 'shenshen', 'rx': 0.3})
+    profiles.write_profile_settings(cfg.dir, 0, {'character': 'dsh1', 'rx': 0.3})
     profiles.save_active_set(cfg.dir, [1, 128])
     monkeypatch.setenv('PET_RENDER_TOPOLOGY', 'legacy')
     overlay_settings_command.reset_topology_snapshot()
@@ -216,7 +227,7 @@ def test_late_reply_after_close_touches_nothing_but_presentation(tmp_path):
 
 def test_three_distinct_profiles_close_restore_generate_restart(tmp_path):
     directory = tmp_path / APP_DIR_NAME
-    for slot, role, rx, speed in ((0, 'shenshen', 0.3, 0.5), (1, 'nova', 0.5, 1.5), (2, 'cat', 0.7, 2.0)):
+    for slot, role, rx, speed in ((0, 'dsh1', 0.3, 0.5), (1, 'nova', 0.5, 1.5), (2, 'cat', 0.7, 2.0)):
         profiles.write_profile_settings(directory, slot, {'character': role, 'rx': rx, 'ry': 0.4,
             'scale': 0.4, 'playback_speed': speed})
     profiles.save_active_set(directory, [0, 1, 2])
@@ -225,14 +236,14 @@ def test_three_distinct_profiles_close_restore_generate_restart(tmp_path):
     assert shell.exit_pet(shell.sprite)
     assert all(profiles.slot_profile_path(directory, n).read_bytes() == before[n] for n in before)
     shell.spawn_pet()
-    assert shell._sprite_config(shell.sprite).get('character') == 'shenshen'
+    assert shell._sprite_config(shell.sprite).get('character') == 'dsh1'
     shell.spawn_pet()
     assert shell._spawned_slots[shell._spawned[-1]] == 3
     shell.save_position()
     shell.save_spawned_positions()
     restarted, _ = _make_persistent_shell(tmp_path)
     assert restarted._active_slots() == [0, 1, 2, 3]
-    for n, role, speed in ((0, 'shenshen', 0.5), (1, 'nova', 1.5), (2, 'cat', 2.0)):
+    for n, role, speed in ((0, 'dsh1', 0.5), (1, 'nova', 1.5), (2, 'cat', 2.0)):
         sprite = restarted._sprite_for_slot(n)
         assert restarted._sprite_config(sprite).get('character') == role
         assert sprite.playback_speed == speed
@@ -281,7 +292,7 @@ def test_legacy_profile_reset_keeps_body_anchor_and_reloads_role(tmp_path, monke
     monkeypatch.setattr(shell.instance, '_build_window', build)
     assert shell._apply_legacy_profile(0)
     new = shell.instance.win
-    assert made == ['shenshen']
+    assert made == ['dsh1']
     assert window_placement.virtual_pos(new) + new._stable_body_local_rect().center() == center
     assert new._profile_generation == profiles.slot_generation(cfg.dir, 0)
     new.close()
@@ -681,4 +692,3 @@ def test_capture_restore_refuses_a_corrupt_slot0_instead_of_faking_defaults(tmp_
     assert broken.read_bytes() == before, '坏档案一个字节都不许动'
     assert profiles.load_active_set(directory).slots == (0,), (
         '被拒的动作不许改写活跃集合')
-

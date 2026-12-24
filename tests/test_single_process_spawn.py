@@ -811,7 +811,7 @@ def test_seed_slot_config_follows_main_settings(tmp_path):
     """新 slot 首次多开：配置跟随主设置（剔除每窗状态键，落种含 user_customized=False）。"""
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
-    main_cfg = {"character": "shenshen", "click_sound_enabled": False,
+    main_cfg = {"character": "dsh1", "click_sound_enabled": False,
                 "rx": 0.5, "ry": 0.9, "screen_name": "X", "facing": "left"}
     (config_dir / "config.json").write_text(
         json.dumps(main_cfg), encoding="utf-8")
@@ -820,7 +820,7 @@ def test_seed_slot_config_follows_main_settings(tmp_path):
     seeded = json.loads(
         (config_dir / "config-slot-2.json").read_text(encoding="utf-8"))
     assert seeded["click_sound_enabled"] is False  # 跟随主设置
-    assert seeded["character"] == "shenshen"
+    assert seeded["character"] == "dsh1"
     assert seeded.get("user_customized") is False  # 落种默认不置位
     for k in ("rx", "ry", "screen_name", "facing"):
         assert k not in seeded, f"每窗状态键 {k} 不得继承"
@@ -855,7 +855,7 @@ def test_seed_slot_config_refreshes_non_customized_slot(tmp_path):
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
     (config_dir / "config.json").write_text(
-        json.dumps({"character": "shenshen", "spawn_inherit_size": True}),
+        json.dumps({"character": "dsh1", "spawn_inherit_size": True}),
         encoding="utf-8")
     # 旧存档（无 user_customized 键）按假处理 → 应被刷新成主设置。
     existing = {"character": "other", "custom": 1}
@@ -864,7 +864,7 @@ def test_seed_slot_config_refreshes_non_customized_slot(tmp_path):
     assert slot_manager_mod.seed_slot_config_from_main(config_dir, 3) is True
     refreshed = json.loads(
         (config_dir / "config-slot-3.json").read_text(encoding="utf-8"))
-    assert refreshed["character"] == "shenshen"  # 跟随主设置
+    assert refreshed["character"] == "dsh1"  # 跟随主设置
     assert refreshed.get("user_customized") is False
 
 
@@ -873,7 +873,7 @@ def test_seed_slot_config_preserves_customized_slot(tmp_path):
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
     (config_dir / "config.json").write_text(
-        json.dumps({"character": "shenshen"}), encoding="utf-8")
+        json.dumps({"character": "dsh1"}), encoding="utf-8")
     existing = {"character": "other", "custom": 1, "user_customized": True}
     (config_dir / "config-slot-4.json").write_text(json.dumps(existing), encoding="utf-8")
 
@@ -888,7 +888,7 @@ def test_seed_slot_config_refresh_preserves_slot_position(tmp_path):
     config_dir.mkdir()
     # 主配置的位置键是另一个值；刷新后 slot 应保留自己的位置，不被主配置覆盖。
     (config_dir / "config.json").write_text(json.dumps({
-        "character": "shenshen",
+        "character": "dsh1",
         "rx": 0.1, "ry": 0.2, "screen_name": "MAIN", "facing": "left",
     }), encoding="utf-8")
     existing = {"character": "other",

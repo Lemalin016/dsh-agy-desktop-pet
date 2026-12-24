@@ -429,7 +429,7 @@ def test_probe_body_bounds_allow_the_body_to_leave_the_screen_on_both_sides():
 
     探头要把身体"藏一半出屏"，所以身体钳位区间必须比可用区宽出「一个完整身体」。
     旧算式两侧只加了一个 sbr.width() 却没有减去 sbr.x()：身体框在画布里右偏
-    （shenshen 局部 x=212）时左向只放宽到 -4px，物理上不允许身体离屏超过 4px
+    （dsh1 局部 x=212）时左向只放宽到 -4px，物理上不允许身体离屏超过 4px
     ——那不是"藏半边"，是把身体钉在边缘。这里直接断言区间的契约，不编造症状。
     """
     _qapp()

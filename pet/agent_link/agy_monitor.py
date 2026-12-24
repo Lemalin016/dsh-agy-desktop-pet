@@ -2,10 +2,12 @@
 """Antigravity (AGY) 状态监视器（Wave 0 Chunk A）。
 
 主数据源：本地 JSONL 事件文件
-    - Windows 默认：``%APPDATA%/dsh-pet-standalone-webm-chat/agy-events.jsonl``
-    - macOS 默认：``~/Library/Application Support/dsh-pet-standalone-webm-chat/agy-events.jsonl``
+    - Windows 默认：``%APPDATA%/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl``
+    - macOS 默认：``~/Library/Application Support/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl``
     - 其他平台默认：``$XDG_CONFIG_HOME``（缺省 ``~/.config``）
-      ``/dsh-pet-standalone-webm-chat/agy-events.jsonl``
+      ``/dsh-agy-desktop-pet-webm-chat/agy-events.jsonl``
+    - 未显式覆盖事件路径时，同时只读消费旧版
+      ``dsh-pet-standalone-webm-chat/agy-events.jsonl`` 以兼容旧 hook。
     - 可用构造参数 ``events_path`` 或环境变量 ``DSH_PET_AGY_EVENTS`` 覆盖。
 文件由 ``integrations/agy-pet-bridge/agy_hook.py`` 每行一条紧凑 JSON 追加写入。
 
@@ -47,7 +49,8 @@ from . import BaseAgentMonitor, ByteOffsetTailer
 log = logging.getLogger("dsh-pet-standalone")
 
 AGY_AGENT = "agy"
-APP_DIR_NAME = "dsh-pet-standalone-webm-chat"
+APP_DIR_NAME = "dsh-agy-desktop-pet-webm-chat"
+LEGACY_APP_DIR_NAME = "dsh-pet-standalone-webm-chat"
 EVENTS_FILE_NAME = "agy-events.jsonl"
 ENV_EVENTS_PATH = "DSH_PET_AGY_EVENTS"
 ENV_STATE_URL = "DSH_PET_AGY_STATE_URL"
@@ -76,6 +79,23 @@ def default_config_dir() -> Path:
         return Path.home() / "Library" / "Application Support" / APP_DIR_NAME
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / APP_DIR_NAME
+
+
+def legacy_events_path() -> Path:
+    """旧版默认事件文件路径（未显式覆盖时兼容只读消费）。"""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / LEGACY_APP_DIR_NAME / EVENTS_FILE_NAME
+    if sys.platform == "darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / LEGACY_APP_DIR_NAME
+            / EVENTS_FILE_NAME
+        )
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / LEGACY_APP_DIR_NAME / EVENTS_FILE_NAME
 
 
 def resolve_events_path(
@@ -291,6 +311,9 @@ class AgyMonitor(BaseAgentMonitor):
         self.events_file = resolve_events_path(events_path)
         self.events_dir = self.events_file.parent
         self._tailer = ByteOffsetTailer(self.events_file)
+        self._legacy_tailer = None
+        if not events_path and not str(os.environ.get(ENV_EVENTS_PATH) or "").strip():
+            self._legacy_tailer = ByteOffsetTailer(legacy_events_path())
         # 事件目录是桌宠自己的数据目录（与钩子写入位置一致），启动时创建。
         self._mkdir_on_start = True
         self._poll_lock = threading.RLock()
@@ -314,6 +337,11 @@ class AgyMonitor(BaseAgentMonitor):
         self._aux_last_probe = None
         self._last_state = ""
         self._last_jsonl_event_at = 0.0
+        if (
+            self._legacy_tailer is not None
+            and not (self._worker is not None and self._worker.is_alive())
+        ):
+            self._legacy_tailer.reset()
         try:
             ok = super().start()
         except Exception:
@@ -332,7 +360,10 @@ class AgyMonitor(BaseAgentMonitor):
         emit_gen = self._emit_gen if gen is None else gen
         emitted: list[str] = []
         with self._poll_lock:
-            for line, cursor in self._tailer.read_new_lines_with_cursors():
+            lines = self._tailer.read_new_lines_with_cursors()
+            if self._legacy_tailer is not None:
+                lines.extend(self._legacy_tailer.read_new_lines_with_cursors())
+            for line, cursor in lines:
                 try:
                     data = json.loads(line)
                 except Exception:

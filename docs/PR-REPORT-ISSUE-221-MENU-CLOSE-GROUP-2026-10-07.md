@@ -68,7 +68,7 @@
 
 | 文件 | 增删 | 覆盖 |
 |---|---|---|
-| `tests/test_animation_menu_close_and_group.py`（新） | +453 / −0 | 12 项，**不 mock 菜单**：收起真值表走**真实 Qt 管理的子菜单链**（hover 让 Qt 自己弹子菜单）+ **真实鼠标按下/抬起**；分组断言走真实 `populate_context_menu` 产物 + 本仓 shenshen 素材包**真实清单**。 |
+| `tests/test_animation_menu_close_and_group.py`（新） | +453 / −0 | 12 项，**不 mock 菜单**：收起真值表走**真实 Qt 管理的子菜单链**（hover 让 Qt 自己弹子菜单）+ **真实鼠标按下/抬起**；分组断言走真实 `populate_context_menu` 产物 + 本仓 dsh1 素材包**真实清单**。 |
 | `tests/test_config_schema.py` | +43 / −0 | `RELOAD_WHITELIST_SNAPSHOT` 加键；新增默认值 / 字符串布尔归一 / `set` + 落盘 round trip 三个用例。 |
 | `tests/test_sprite_menu_parity.py` | +81 / −1 | 新增长清单 parity（legacy + modern 两模板，overlay facade 树 vs 真实 `PetWindow` 基准树逐项包含 + 家族结构相等 + 族内叶子带 `closeOnTrigger`）。 |
 
@@ -84,7 +84,7 @@
 
 ### 3.1 分组清单与规则（真实清单，非拍脑袋）
 
-`D:\dsh-pet\_internal\assets\characters\shenshen` 全量 dump（**95 项**，顺序与
+`D:\dsh-pet\_internal\assets\characters\dsh1` 全量 dump（**95 项**，顺序与
 `MovieLibrary._load_all` 的 `sorted(rglob)` + `build_categories` 一致）：
 
 | 组 | 项数 | 成员（示例） |
@@ -136,7 +136,7 @@
 ## 四、性能分析
 
 **方法（可复现）**：卸载/加载两组对照在本机**离屏**（`QT_QPA_PLATFORM=offscreen`）用真实
-`populate_context_menu` 产物测量菜单尺寸；样本是 `D:\dsh-pet\_internal\assets\characters\shenshen`
+`populate_context_menu` 产物测量菜单尺寸；样本是 `D:\dsh-pet\_internal\assets\characters\dsh1`
 的真实素材清单（95 项）。
 环境：Windows / Python 3.13.7 / PySide6 6.11.2。
 
@@ -180,7 +180,7 @@ set DSH_PET_INSTANCE=dev221 && python -m pet
 ```
 
 用 `%APPDATA%/dsh-pet-standalone/config-dev221.json`（首次运行从主配置落种，因此继承
-modern 模板 / shenshen / 菜单外观），**主配置不被改**。展开路径：右键 → 播放动画 →
+modern 模板 / dsh1 / 菜单外观），**主配置不被改**。展开路径：右键 → 播放动画 →
 随机动作 → 应见 7 个子菜单（顺序按成员数降序）；点 `吃 → 吃西瓜` → 三级（含根）菜单必须
 整条消失。
 

@@ -15,7 +15,10 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QW
 from pet.config import Config
 from pet.context_menus.icons import THEMED_ICON_REQUEST
 from pet.modern_settings_dialog import ModernSettingsDialog
-from pet.settings_about import build_author_section
+from pet.settings_about import (
+    AUTHOR_ACCOUNTS, AUTHOR_PROFILES, GITHUB_PROFILE,
+    UPSTREAM_GITHUB_PROFILE, build_author_section,
+)
 from pet.settings_widgets import refresh_settings_icons
 
 app = QApplication.instance() or QApplication([])
@@ -63,17 +66,38 @@ def test_author_section_sits_on_the_updates_page(tmp_path, monkeypatch, include_
         app.processEvents()
         page = dialog.pages.currentWidget()
         before = copy.deepcopy(cfg.data)
-        for platform, handle in [("BiliBili", "@張墨林"), ("BiliBili", "@快乐小咸鱼a"),
-                                 ("抖音", "@Eager"), ("GitHub", "@MerZlin")]:
+        expected_accounts = (
+            ("GitHub（本项目）", "Lemalin016/dsh-agy-desktop-pet"),
+            ("GitHub（上游桌宠基座）", "MerZlin/dsh-pet-indesktop"),
+            ("GitHub（角色动画素材库）", "hunmer/aboutme-pets"),
+            ("GitHub（原始桌宠插件源）", "PC2005-cloud/dsh-pet"),
+            ("GitHub（游戏帧率采集后端）", "GameTechDev/PresentMon"),
+            ("GitHub（本地 OCR 依赖）", "RapidAI/RapidOCR"),
+            ("GitHub（农历节气依赖）", "6tail/lunar-python"),
+        )
+        assert AUTHOR_ACCOUNTS == expected_accounts
+        assert GITHUB_PROFILE == "https://github.com/Lemalin016/dsh-agy-desktop-pet"
+        assert UPSTREAM_GITHUB_PROFILE == "https://github.com/MerZlin/dsh-pet-indesktop"
+        for platform, handle in expected_accounts:
             assert any(label.text() == handle for label in page.findChildren(QLabel))
             button = next(button for button in page.findChildren(QPushButton)
                           if button.accessibleName() == f"复制 {platform} 账号 {handle}")
             QTest.mouseClick(button, Qt.MouseButton.LeftButton)
             assert app.clipboard().text() == handle
-        link = next(button for button in page.findChildren(QPushButton)
-                    if button.accessibleName() == "打开 GitHub 主页")
-        QTest.mouseClick(link, Qt.MouseButton.LeftButton)
-        assert opened == ["https://github.com/MerZlin"]
+            link_name, expected_url = AUTHOR_PROFILES[platform]
+            link = next(button for button in page.findChildren(QPushButton)
+                        if button.accessibleName() == link_name)
+            QTest.mouseClick(link, Qt.MouseButton.LeftButton)
+            assert opened[-1] == expected_url
+        assert opened == [
+            "https://github.com/Lemalin016/dsh-agy-desktop-pet",
+            "https://github.com/MerZlin/dsh-pet-indesktop",
+            "https://github.com/hunmer/aboutme-pets",
+            "https://github.com/PC2005-cloud/dsh-pet",
+            "https://github.com/GameTechDev/PresentMon",
+            "https://github.com/RapidAI/RapidOCR",
+            "https://github.com/6tail/lunar-python",
+        ]
         assert cfg.data == before
     finally:
         app.clipboard().setText(previous_clipboard)

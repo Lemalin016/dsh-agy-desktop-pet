@@ -228,23 +228,23 @@ def test_shell_wires_dpr_bounds_and_default_corner():
     assert sprite.pos_calls[-1] == expected
     assert sprite.pos == expected
     # per-pet 库：经实例 _create_library 按配置角色创建（T3）
-    assert instance.created_character_ids == ["shenshen"]
+    assert instance.created_character_ids == ["dsh1"]
 
 
 def test_shell_library_character_fallback():
     class MissingLibInstance(FakeInstance):
         def _create_library(self, character_id):
             self.created_character_ids.append(character_id)
-            if character_id != "shenshen":
+            if character_id != "dsh1":
                 raise FileNotFoundError(character_id)
             return FakeLibrary()
 
     instance = MissingLibInstance(FakeConfig({"character": "dlc-gone"}))
     shell, _, _ = _make_shell(instance=instance)
-    assert instance.created_character_ids == ["dlc-gone", "shenshen"]
+    assert instance.created_character_ids == ["dlc-gone", "dsh1"]
     # 回退写回的是**这只宠自己的**每宠配置（有 dir 时 = config-slot-0.json），
     # 不再回写全局配置——"character" 是每宠键，单一真值在档案里。
-    assert shell._sprite_config(shell.sprite).get("character") == "shenshen"
+    assert shell._sprite_config(shell.sprite).get("character") == "dsh1"
     assert shell.lib is not None
 
 
@@ -565,7 +565,7 @@ def test_app_start_default_path_does_not_touch_overlay_shell(tmp_path, monkeypat
     shell.start()
 
     assert constructed == []                           # 默认路径不构造 OverlayShell
-    assert ui_calls == ["shenshen"]                    # 旧路径主窗创建照常
+    assert ui_calls == ["dsh1"]                    # 旧路径主窗创建照常
     assert getattr(shell, "_overlay_shell", None) is None
 
 
@@ -831,7 +831,7 @@ def test_closing_slot0_leaves_it_empty_without_promoting_a_child(tmp_path):
     旧语义（子宠提升为主身份、角色接管进主配置）已废除：身份空间稳定，
     没有任何路径能把一只宠的身份"接管"成主身份。
     """
-    shell, instance, child = _make_slot0_close_shell(tmp_path, "shenshen", "nova")
+    shell, instance, child = _make_slot0_close_shell(tmp_path, "dsh1", "nova")
     bubble = _FakeQuickChatBubble()
     shell._quick_chat = bubble
 
@@ -851,7 +851,7 @@ def test_closing_slot0_keeps_its_profile_and_can_be_restored(tmp_path):
     旧"新旧主同角色仍走同一提升入口"的断言随之废除——不提升就没有"接管后的
     主配置"可读，这里改为锁住**档案保留 + 可再生成**这条可逆契约。
     """
-    shell, instance, child = _make_slot0_close_shell(tmp_path, "shenshen", "shenshen")
+    shell, instance, child = _make_slot0_close_shell(tmp_path, "dsh1", "dsh1")
     bubble = _FakeQuickChatBubble()
     shell._quick_chat = bubble
     from pet import pet_profiles
@@ -864,9 +864,9 @@ def test_closing_slot0_keeps_its_profile_and_can_be_restored(tmp_path):
     assert shell.sprite is None
     assert pet_profiles.read_slot_profile(config_dir, 0).data == profile_before, \
         "关闭主宠不动它的档案"
-    assert shell._config.get("character") == "shenshen", "主配置的角色不被改写"
+    assert shell._config.get("character") == "dsh1", "主配置的角色不被改写"
 
     shell.spawn_pet()
     assert shell.sprite is not None, "关闭后可再生成 slot0"
-    assert shell._sprite_config(shell.sprite).get("character") == "shenshen"
+    assert shell._sprite_config(shell.sprite).get("character") == "dsh1"
     assert instance.chat_syncs == [], "重生成不重打招呼（没有提升事件）"

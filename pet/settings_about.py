@@ -12,12 +12,25 @@ from .context_menus.icons import vector_widget_icon
 from .settings_widgets import SettingsSection
 
 AUTHOR_ACCOUNTS = (
-    ("BiliBili", "@張墨林"),
-    ("BiliBili", "@快乐小咸鱼a"),
-    ("抖音", "@Eager"),
-    ("GitHub", "@MerZlin"),
+    ("GitHub（本项目）", "Lemalin016/dsh-agy-desktop-pet"),
+    ("GitHub（上游桌宠基座）", "MerZlin/dsh-pet-indesktop"),
+    ("GitHub（角色动画素材库）", "hunmer/aboutme-pets"),
+    ("GitHub（原始桌宠插件源）", "PC2005-cloud/dsh-pet"),
+    ("GitHub（游戏帧率采集后端）", "GameTechDev/PresentMon"),
+    ("GitHub（本地 OCR 依赖）", "RapidAI/RapidOCR"),
+    ("GitHub（农历节气依赖）", "6tail/lunar-python"),
 )
-GITHUB_PROFILE = "https://github.com/MerZlin"
+GITHUB_PROFILE = "https://github.com/Lemalin016/dsh-agy-desktop-pet"
+UPSTREAM_GITHUB_PROFILE = "https://github.com/MerZlin/dsh-pet-indesktop"
+AUTHOR_PROFILES = {
+    "GitHub（本项目）": ("打开本项目 GitHub 主页", GITHUB_PROFILE),
+    "GitHub（上游桌宠基座）": ("打开上游桌宠基座 GitHub 主页", UPSTREAM_GITHUB_PROFILE),
+    "GitHub（角色动画素材库）": ("打开角色动画素材库 GitHub 主页", "https://github.com/hunmer/aboutme-pets"),
+    "GitHub（原始桌宠插件源）": ("打开原始桌宠插件源 GitHub 主页", "https://github.com/PC2005-cloud/dsh-pet"),
+    "GitHub（游戏帧率采集后端）": ("打开游戏帧率采集后端 GitHub 主页", "https://github.com/GameTechDev/PresentMon"),
+    "GitHub（本地 OCR 依赖）": ("打开本地 OCR 依赖 GitHub 主页", "https://github.com/RapidAI/RapidOCR"),
+    "GitHub（农历节气依赖）": ("打开农历节气依赖 GitHub 主页", "https://github.com/6tail/lunar-python"),
+}
 
 
 def build_author_section(parent: QWidget | None = None) -> SettingsSection:
@@ -67,9 +80,11 @@ def _account_row(platform: str, handle: str) -> QWidget:
     copy = _button(row, "copy", f"复制 {platform} 账号 {handle}")
     copy.clicked.connect(lambda: _copy_account(handle, copy))
     layout.addWidget(copy)
-    if platform == "GitHub":
-        link = _button(row, "external_link", "打开 GitHub 主页")
-        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_PROFILE)))
+    profile = AUTHOR_PROFILES.get(platform)
+    if profile is not None:
+        name, url = profile
+        link = _button(row, "external_link", name)
+        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
         layout.addWidget(link)
     return row
 

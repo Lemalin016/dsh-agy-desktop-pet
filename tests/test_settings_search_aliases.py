@@ -606,14 +606,15 @@ def test_author_rows_are_searchable_and_jump_to_the_update_page(tmp_path, monkey
         rows = dialog._search_rows
         assert any(isinstance(row, AuthorRow) for row in rows), "作者行必须进索引"
 
-        matches = settings_search.find_matches(rows, "bilibili")
+        matches = settings_search.find_matches(rows, "GitHub（本项目）")
         assert matches, "搜平台名要有命中"
         assert all(isinstance(row, AuthorRow) for row in matches)
 
-        handles = settings_search.find_matches(rows, "快乐小咸鱼")
+        handles = settings_search.find_matches(rows, "Lemalin016")
         assert handles, "搜账号名也要有命中"
+        assert all(isinstance(row, AuthorRow) for row in handles)
 
-        dialog._search_settings("bilibili")
+        dialog._search_settings("GitHub（本项目）")
         page = dialog.pages.currentWidget()
         assert page is not None and page.isAncestorOf(matches[0]), (
             "命中项在「更新」页，翻页要跳过去")

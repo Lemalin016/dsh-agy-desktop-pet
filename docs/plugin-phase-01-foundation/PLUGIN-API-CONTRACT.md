@@ -8,8 +8,8 @@
 
 ```json
 {
-  "id": "official.character.shenshen",
-  "name": "深深角色包",
+  "id": "official.character.dsh1",
+  "name": "大肥鱼角色包",
   "version": "1.0.0",
   "kind": "content",
   "api_version": "1",
@@ -18,7 +18,7 @@
   "dependencies": [],
   "capabilities": ["character", "animation", "phrases"],
   "entrypoint": null,
-  "content": {"characters": ["shenshen"]},
+  "content": {"characters": ["dsh1"]},
   "integrity": {"sha256": "...", "signature": "..."}
 }
 ```

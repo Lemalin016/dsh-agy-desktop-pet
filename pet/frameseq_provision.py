@@ -482,7 +482,7 @@ def source_sha256(webm: Path | str) -> str | None:
     继续被当成当前源身份，于是静默播上一版帧（等于伪造身份凭证）。本模块只认内容：
     调用方要么拿到刚刚重算的结果，要么拿到 None（按「无法确定身份」降级）。
 
-    代价（实测，assets/characters/shenshen/videos 的 11 段热集共 5.45MB ≈12ms
+    代价（实测，assets/characters/dsh1/videos 的 11 段热集共 5.45MB ≈12ms
     页缓存热；全量 106 段 53MB ≈百毫秒级，其中 random 独占 45MB）——开销只出现在：
     给待转 clip 命名输出目录、比对「已有世代目录」是否仍属当前源（``plan_clips`` /
     ``rescan_frameseq``，且 ``rescan_frameseq`` 先按目录名筛掉没有世代目录的 clip）。

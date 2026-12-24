@@ -595,3 +595,38 @@ def pytest_runtest_logreport(report):
             _diag_none_sample(report.nodeid)
         except Exception:
             pass  # 取证绝不能让用例变红
+
+
+# ------------------------------------------- Wave 2a 共享媒体夹具（非 autouse）
+# 仅在测试显式请求对应夹具时构建，不影响无关用例；既有夹具与钩子保持原样。
+from pathlib import Path
+
+
+@pytest.fixture(scope="session")
+def synthetic_dsh1_pack_root(tmp_path_factory) -> Path:
+    """构造默认 dsh1 无源帧序列角色包，返回其 external_root（含 dsh1/）。"""
+    from tests._media_fixtures import build_frameseq_character_pack
+
+    root = tmp_path_factory.mktemp("synthetic_dsh1_chars")
+    build_frameseq_character_pack(root)
+    return root
+
+
+@pytest.fixture
+def synthetic_dsh1_env(monkeypatch, synthetic_dsh1_pack_root) -> Path:
+    """把角色发现链指向 session 夹具包根（局部 monkeypatch，非 autouse）。"""
+    from pet import catalog
+
+    monkeypatch.setattr(
+        catalog, "external_character_dirs", lambda: [synthetic_dsh1_pack_root]
+    )
+    return synthetic_dsh1_pack_root
+
+
+@pytest.fixture(scope="session")
+def synthetic_sample_webm(tmp_path_factory) -> Path:
+    """生成 640×360、240 帧@24fps 的真实可解 WebM 样例并返回其路径。"""
+    from tests._media_fixtures import build_synthetic_webm
+
+    out_dir = tmp_path_factory.mktemp("synthetic_webm")
+    return build_synthetic_webm(out_dir / "sample_640x360_24fps.webm")

@@ -21,14 +21,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet.webm_clip import WebMClip
 
-SAMPLE_WEBM = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
 FRAME_BYTES = 640 * 360 * 4  # 921600
 # 可区分长度的单帧 RGBA 字节（内容无需逐帧唯一：帧身份由 src 标记）
 _FRAME = bytes(range(256)) * (FRAME_BYTES // 256)
@@ -174,13 +172,14 @@ class _CountingSink:
 # ---------------------------------------------------------------------------
 # feed 模式：帧序 + natural end → finished
 # ---------------------------------------------------------------------------
-def test_feed_frame_order_and_natural_end_fires_finished(app):
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+def test_feed_frame_order_and_natural_end_fires_finished(app, synthetic_sample_webm):
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     clip._duration = 10.0  # 跳过 meta 探测（feed 模式不触 ffmpeg）
     frame_count = 12
     session = _PacedFeedSession(_FRAME, frame_count=frame_count)
-    feed = _StubFeed("feed-order", str(SAMPLE_WEBM))
+    feed = _StubFeed("feed-order", str(sample_webm))
     feed.complete(session)  # grant 已落定（feed-pending 直接放行）
     clip._feed_source = feed
     srcs: list = []
@@ -243,10 +242,11 @@ def _drain_until_local_frame_zero(clip: WebMClip, timeout: float = 8.0) -> bool:
     return False
 
 
-def test_feed_grant_denied_falls_back_to_local_ffmpeg(app):
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
-    feed = _StubFeed("deny-1", str(SAMPLE_WEBM))
+def test_feed_grant_denied_falls_back_to_local_ffmpeg(app, synthetic_sample_webm):
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
+    feed = _StubFeed("deny-1", str(sample_webm))
     feed.complete(None)  # decode_deny：授权失败
     clip._feed_source = feed
     errors: list = []
@@ -261,10 +261,11 @@ def test_feed_grant_denied_falls_back_to_local_ffmpeg(app):
         app.processEvents()
 
 
-def test_feed_grant_timeout_falls_back_to_local_ffmpeg(app):
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
-    feed = _StubFeed("timeout-1", str(SAMPLE_WEBM))
+def test_feed_grant_timeout_falls_back_to_local_ffmpeg(app, synthetic_sample_webm):
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
+    feed = _StubFeed("timeout-1", str(sample_webm))
     feed.budget_ms = 120  # 缩短订阅预算：feed-pending 有界等待后超时
     clip._feed_source = feed  # 永不 complete → 超时回退
     errors: list = []
@@ -283,12 +284,13 @@ def test_feed_grant_timeout_falls_back_to_local_ffmpeg(app):
         app.processEvents()
 
 
-def test_feed_midstream_abort_falls_back_to_local_ffmpeg(app):
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+def test_feed_midstream_abort_falls_back_to_local_ffmpeg(app, synthetic_sample_webm):
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     clip._duration = 10.0
     session = _PacedFeedSession(_FRAME, frame_count=100)
-    feed = _StubFeed("abort-1", str(SAMPLE_WEBM))
+    feed = _StubFeed("abort-1", str(sample_webm))
     feed.complete(session)  # grant：先流 feed 帧
     clip._feed_source = feed
     srcs: list = []
@@ -329,23 +331,23 @@ class _AbortReasonSession:
         pass
 
 
-def _run_reader_feed_abort(reason: str):
+def _run_reader_feed_abort(reason: str, sample_webm):
     """直接调用 ``clip._reader_feed`` 触发一次 abort 回退判定（零 ffmpeg）。
     返回 (clip, feed, stop_evt, gen)；feed 与 clip 由调用方清理。"""
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     clip._duration = 10.0  # 跳过 meta 探测：feed 模式不触 ffmpeg
     session = _AbortReasonSession(reason)
-    feed = _StubFeed(f"abort-{reason}", str(SAMPLE_WEBM))
+    feed = _StubFeed(f"abort-{reason}", str(sample_webm))
     feed.complete(session)
     stop_evt = threading.Event()
     gen = clip._generation
     return clip, feed, stop_evt, gen
 
 
-def test_feed_handover_abort_logs_info_not_warning(app, caplog):
+def test_feed_handover_abort_logs_info_not_warning(app, caplog, synthetic_sample_webm):
     """F1：handover abort → 打 INFO（设计内行为），不再是 WARNING。"""
-    clip, feed, stop_evt, gen = _run_reader_feed_abort("handover")
+    clip, feed, stop_evt, gen = _run_reader_feed_abort("handover", synthetic_sample_webm)
     try:
         with caplog.at_level(logging.INFO, logger="pet.webm_clip"):
             done = clip._reader_feed(feed, stop_evt, gen)
@@ -361,9 +363,9 @@ def test_feed_handover_abort_logs_info_not_warning(app, caplog):
         app.processEvents()
 
 
-def test_feed_watchdog_abort_still_warns(app, caplog):
+def test_feed_watchdog_abort_still_warns(app, caplog, synthetic_sample_webm):
     """F1：watchdog/stop_all abort → 保留 WARNING（真断流仍是故障信号）。"""
-    clip, feed, stop_evt, gen = _run_reader_feed_abort("watchdog")
+    clip, feed, stop_evt, gen = _run_reader_feed_abort("watchdog", synthetic_sample_webm)
     try:
         with caplog.at_level(logging.WARNING, logger="pet.webm_clip"):
             done = clip._reader_feed(feed, stop_evt, gen)
@@ -379,9 +381,10 @@ def test_feed_watchdog_abort_still_warns(app, caplog):
 # ---------------------------------------------------------------------------
 # 发布 sink：coordinator 本地解码每帧回调恰一次
 # ---------------------------------------------------------------------------
-def test_publish_sink_on_frame_called_exactly_once_per_frame(app):
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+def test_publish_sink_on_frame_called_exactly_once_per_frame(app, synthetic_sample_webm):
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     sink = _CountingSink()
     clip._publish_sink = sink  # coordinator 角色：movie reader 逐帧镜像
     finished: list = []
@@ -407,19 +410,20 @@ def test_publish_sink_on_frame_called_exactly_once_per_frame(app):
 # ---------------------------------------------------------------------------
 # 暂停期背压（feed/共享解码消费端同样不得丢帧）
 # ---------------------------------------------------------------------------
-def test_paused_feed_consumer_backpressures_instead_of_dropping(app):
+def test_paused_feed_consumer_backpressures_instead_of_dropping(app, synthetic_sample_webm):
     """暂停期 feed 消费端必须阻塞入队，不得继续 poll 丢帧。
 
     共享解码路径的丢帧分支改前无条件生效（只看节流 divisor）：订阅者暂停 =
     本地队列写满 = reader 持续 poll 持续丢帧（每帧都已被共享解码解好，丢掉的
     是订阅者自己的播放位置）——恢复后从暂停处续播的承诺同样被破坏。
     """
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     clip._duration = 10.0  # 跳过 meta 探测（feed 模式不触 ffmpeg）
     frame_count = 40
     session = _PacedFeedSession(_FRAME, frame_count=frame_count)
-    feed = _StubFeed("feed-pause", str(SAMPLE_WEBM))
+    feed = _StubFeed("feed-pause", str(sample_webm))
     feed.complete(session)  # grant 已落定（feed-pending 直接放行）
     clip._feed_source = feed
     srcs: list = []
@@ -496,18 +500,19 @@ class _WatchdogFeedSession(_PacedFeedSession):
         return result
 
 
-def test_paused_feed_consumer_does_not_trip_source_watchdog(app):
+def test_paused_feed_consumer_does_not_trip_source_watchdog(app, synthetic_sample_webm):
     """暂停 > 看门狗预算后恢复：不得被误判成源断流（否则回退本地帧 0 起播）。
 
     阻塞入队期间 reader 不调 ``poll()``，而 feed 会话的看门狗按"无帧无 end"
     计时——暂停一旦长过预算，放行后的第一次 poll 就会 abort('watchdog')，
     订阅者当场落回本地 ffmpeg 帧 0 起播，「从暂停处续播」被破坏。
     """
-    assert SAMPLE_WEBM.exists()
-    clip = WebMClip(SAMPLE_WEBM)
+    sample_webm = synthetic_sample_webm
+    assert sample_webm.exists()
+    clip = WebMClip(sample_webm)
     clip._duration = 10.0
     session = _WatchdogFeedSession(_FRAME, frame_count=40, budget_s=0.2)
-    feed = _StubFeed("feed-pause-watchdog", str(SAMPLE_WEBM))
+    feed = _StubFeed("feed-pause-watchdog", str(sample_webm))
     feed.complete(session)
     clip._feed_source = feed
     srcs: list = []

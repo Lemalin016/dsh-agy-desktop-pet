@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pet.webm_clip import WebMClip  # noqa: E402
 
-DEFAULT_WEBM = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+DEFAULT_WEBM = Path("assets/characters/dsh1/videos/idle/待机呼吸休闲.webm")
 
 
 def _cpu_seconds(proc) -> float | None:

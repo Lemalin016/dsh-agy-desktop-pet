@@ -25,7 +25,7 @@ class _Host:
     def __init__(self, *, texts=(), speak_enabled=True, on_speaker=None, fallback_text=None):
         self.cfg = _Cfg(
             {
-                "character": "shenshen",
+                "character": "dsh1",
                 "self_talk_speak_enabled": speak_enabled,
                 "click_texts": list(texts),
                 "fallback_text": fallback_text,
@@ -145,7 +145,7 @@ def test_missing_speak_key_normalizes_to_off(tmp_path):
     from pet.config import Config
 
     root = tmp_path / "appdata"
-    cfg_dir = root / "dsh-pet-standalone"
+    cfg_dir = root / "dsh-agy-desktop-pet"
     cfg_dir.mkdir(parents=True)
     (cfg_dir / "config.json").write_text(json.dumps({"version": 4}), encoding="utf-8")
 
@@ -160,7 +160,7 @@ def test_stored_speak_choice_survives_default_flip(tmp_path):
 
     for stored in (True, False):
         root = tmp_path / f"appdata-{stored}"
-        cfg_dir = root / "dsh-pet-standalone"
+        cfg_dir = root / "dsh-agy-desktop-pet"
         cfg_dir.mkdir(parents=True)
         (cfg_dir / "config.json").write_text(
             json.dumps({"version": 4, "self_talk_speak_enabled": stored}),
@@ -196,7 +196,7 @@ def _click_once(*, click_self_talk: bool, periodic: bool, speak_enabled: bool = 
         def __init__(self):
             self.cfg = _ClickCfg({
                 "click_sound_pack": {"kind": "custom"},
-                "character": "shenshen",
+                "character": "dsh1",
                 "self_talk_speak_enabled": speak_enabled,
             })
             self.click_show_self_talk = click_self_talk

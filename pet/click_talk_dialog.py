@@ -24,8 +24,20 @@ def _discover_click_names(character_id: str) -> list[str]:
     """从当前角色的有效素材目录发现点击动画名；目录缺失时回退 catalog 常量。
 
     走 catalog.resolve_character_video_dir（外部 DLC 目录 > 内置 webm >
-    内置 gif），不读死内置路径；webm/gif 都识别。"""
-    click_dir = catalog.resolve_character_video_dir(str(character_id)) / "click"
+    内置 gif），优先识别帧序列角色包 ``character.json`` 里的 ``click`` 分类，
+    否则扫描 ``click/`` 下的 webm/gif。"""
+    asset_dir = catalog.resolve_character_video_dir(str(character_id))
+    from . import character_pack
+
+    try:
+        index = character_pack.load_index(asset_dir)
+    except Exception:
+        index = None
+    if index is not None:
+        pack_names = sorted({str(n) for n in index.categories().get("click", []) if str(n).strip()})
+        if pack_names:
+            return pack_names
+    click_dir = asset_dir / "click"
     if click_dir.is_dir():
         names = sorted(
             {p.stem for p in click_dir.glob("*.webm")}

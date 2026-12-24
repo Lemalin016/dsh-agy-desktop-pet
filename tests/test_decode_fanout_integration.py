@@ -12,15 +12,12 @@
 from __future__ import annotations
 
 import time
-from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet.decode_fanout import DecodeFanoutHub
 from pet.webm_clip import WebMClip
-
-SAMPLE_WEBM = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
 
 
 @pytest.fixture
@@ -36,11 +33,12 @@ def _consume(clip, counter, cap: int, timeout: float = 20.0) -> None:
         time.sleep(0.005)
 
 
-def test_two_clips_share_single_decode(app):
-    assert SAMPLE_WEBM.exists()
+def test_two_clips_share_single_decode(app, synthetic_sample_webm):
+    assert synthetic_sample_webm.exists()
+    sample_webm = str(synthetic_sample_webm)
     hub = DecodeFanoutHub(enabled=True)
-    pub = WebMClip(SAMPLE_WEBM)
-    sub = WebMClip(SAMPLE_WEBM)
+    pub = WebMClip(sample_webm)
+    sub = WebMClip(sample_webm)
 
     assert hub.shareable_start("idle", pub) == "publish"
     # F2 存活判定：发布者必须已起播（_running）才判定存活——生产流程中窗的
@@ -49,7 +47,7 @@ def test_two_clips_share_single_decode(app):
     assert pub.start() is True
     assert hub.shareable_start("idle", sub) == "feed"
     # 结构：单源记录、发布者=pub、订阅者=sub（进程内扇出已建立）
-    source = hub._sources[str(SAMPLE_WEBM)]
+    source = hub._sources[sample_webm]
     assert source.publisher is pub
     assert len(source.subscriptions) == 1
     assert sub._feed_source is not None

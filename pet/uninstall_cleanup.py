@@ -63,7 +63,7 @@ def _describe_step(value) -> str:
 
 
 def _format_results(results: dict, error: str) -> list[str]:
-    lines = ["dsh-pet 卸载清理结果："]
+    lines = ["dsh-agy-desktop-pet 卸载清理结果："]
     if error:
         lines.append(f"  清理执行失败：{error}")
     for step, value in results.items():

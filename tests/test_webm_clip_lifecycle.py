@@ -4,7 +4,6 @@ from __future__ import annotations
 import queue
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -15,10 +14,10 @@ from pet import webm_clip as webm_clip_module
 from pet.webm_clip import WebMClip
 
 
-def test_rapid_start_stop_no_leaked_running_threads():
+def test_rapid_start_stop_no_leaked_running_threads(synthetic_sample_webm):
     app = QApplication.instance() or QApplication([])
 
-    sample_webm = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+    sample_webm = synthetic_sample_webm
     assert sample_webm.exists(), f"WebM test file not found: {sample_webm}"
 
     clip = WebMClip(sample_webm)
@@ -101,10 +100,10 @@ def test_reader_cancelled_during_metadata_handshake_does_not_request_a_frame(mon
     clip.cleanup()
 
 
-def test_stale_generation_reader_writes_dropped(monkeypatch):
+def test_stale_generation_reader_writes_dropped(monkeypatch, synthetic_sample_webm):
     app = QApplication.instance() or QApplication([])
 
-    sample_webm = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+    sample_webm = synthetic_sample_webm
     assert sample_webm.exists()
 
     clip = WebMClip(sample_webm)
@@ -133,12 +132,12 @@ def test_stale_generation_reader_writes_dropped(monkeypatch):
     app.processEvents()
 
 
-def test_timer_is_precise_and_frame_interval_is_42ms():
+def test_timer_is_precise_and_frame_interval_is_42ms(synthetic_sample_webm):
     app = QApplication.instance() or QApplication([])
 
     assert catalog.FRAME_MS == 42
 
-    sample_webm = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+    sample_webm = synthetic_sample_webm
     clip = WebMClip(sample_webm) if sample_webm.exists() else WebMClip(__file__)
 
     assert clip._timer.timerType() == Qt.TimerType.PreciseTimer
@@ -386,7 +385,7 @@ class _ParkedReaderClip(WebMClip):
             self.reader_stopped.set()
 
 
-def test_start_failure_leaves_clip_retryable_and_reaps_reader():
+def test_start_failure_leaves_clip_retryable_and_reaps_reader(synthetic_sample_webm):
     """缺陷 19：start() 中途失败不得留下 "_running=True 却无 reader"。
 
     修前 ``_running = True`` 早于 thread.start()/_timer.start()：定时器抛错的
@@ -395,7 +394,7 @@ def test_start_failure_leaves_clip_retryable_and_reaps_reader():
     （送达停止信号 + 退役登记），_running 保持假，再次 start() 真能起。
     """
     app = QApplication.instance() or QApplication([])
-    sample = Path("assets/characters/shenshen/videos/idle/待机呼吸休闲.webm")
+    sample = synthetic_sample_webm
     assert sample.exists(), f"WebM test file not found: {sample}"
 
     clip = _ParkedReaderClip(sample)

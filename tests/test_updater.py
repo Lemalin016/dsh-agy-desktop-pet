@@ -35,6 +35,43 @@ def test_version_parts_and_is_newer():
     assert updater.is_newer("v2.9", "3.0.0") is False
 
 
+def test_release_links_and_assets_repo_constants():
+    assert updater.REPO == "Lemalin016/dsh-agy-desktop-pet"
+    assert updater.REPO_URL == "https://github.com/Lemalin016/dsh-agy-desktop-pet"
+    assert updater.RELEASES_URL == "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases"
+    assert updater.ASSETS_REPO == "hunmer/aboutme-pets"
+    assert updater.QUARK_PAN_URL == updater.RELEASES_URL
+    assert "pan.quark.cn" not in updater.RELEASES_URL
+
+
+def test_trusted_https_url_allows_project_upstream_assets_and_raw():
+    assert updater._trusted_https_url(
+        "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/v1/a.exe"
+    ) is True
+    assert updater._trusted_https_url(
+        "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v1/a.exe"
+    ) is True
+    assert updater._trusted_https_url(
+        "https://github.com/hunmer/aboutme-pets/releases/download/v1/a.zip"
+    ) is True
+    assert updater._trusted_https_url(
+        "https://raw.githubusercontent.com/hunmer/aboutme-pets/main/manifest.json"
+    ) is True
+    assert updater._trusted_https_url(
+        "https://raw.githubusercontent.com/Lemalin016/dsh-agy-desktop-pet/main/update.json"
+    ) is True
+    assert updater._trusted_https_url(
+        "https://raw.githubusercontent.com/evil/repo/main/a.exe"
+    ) is False
+    assert updater._trusted_https_url(
+        "https://raw.githubusercontent.com/MerZlin/dsh-pet-indesktop/main/a.exe"
+    ) is False
+    assert updater._trusted_https_url(
+        "https://github.com/evil/repo/releases/download/v1/a.exe"
+    ) is False
+    assert updater._trusted_https_url("http://github.com/Lemalin016/dsh-agy-desktop-pet") is False
+
+
 def test_latest_release_parses_github_api(monkeypatch):
     import io
 
@@ -142,11 +179,11 @@ def test_structured_manifest_keeps_mirrors_and_integrity_fields(monkeypatch):
         body = json.dumps({
             "version": "4.3.0",
             "assets": {
-                "dsh-pet-standalone-webm-chat-setup.exe": {
-                    "fileName": "dsh-pet-standalone-webm-chat-setup.exe",
+                "dsh-agy-desktop-pet-webm-chat-setup.exe": {
+                    "fileName": "dsh-agy-desktop-pet-webm-chat-setup.exe",
                     "urls": [
-                        "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v4.3.0/a.exe",
-                        "https://cdn.jsdelivr.net/gh/MerZlin/dsh-pet-indesktop@v4.3.0/a.exe",
+                        "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/v4.3.0/a.exe",
+                        "https://cdn.jsdelivr.net/gh/Lemalin016/dsh-agy-desktop-pet@v4.3.0/a.exe",
                     ],
                     "size": 123,
                     "sha256": "A" * 64,
@@ -159,7 +196,7 @@ def test_structured_manifest_keeps_mirrors_and_integrity_fields(monkeypatch):
 
     monkeypatch.setattr(updater, "trusted_urlopen", fake_ok)
     release = updater.latest_release()
-    detail = release["asset_details"]["dsh-pet-standalone-webm-chat-setup.exe"]
+    detail = release["asset_details"]["dsh-agy-desktop-pet-webm-chat-setup.exe"]
     assert detail["urls"][1].startswith("https://cdn.jsdelivr.net")
     assert detail["size"] == 123
     assert detail["sha256"] == "a" * 64
@@ -192,8 +229,8 @@ def test_download_asset_verifies_size_and_sha256(tmp_path, monkeypatch):
     )
     path = updater.download_asset(
         {
-            "name": "dsh-pet-standalone-webm-chat-setup.exe",
-            "urls": ["https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v4.3.0/a.exe"],
+            "name": "dsh-agy-desktop-pet-webm-chat-setup.exe",
+            "urls": ["https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/v4.3.0/a.exe"],
             "size": len(b"installer-payload"),
             "sha256": digest,
         },
@@ -215,9 +252,28 @@ def test_download_asset_rejects_untrusted_origin(tmp_path):
 def test_select_windows_installer_supports_legacy_and_structured_assets(monkeypatch):
     monkeypatch.setattr(updater, "os", _ns_shim(os, name="nt"))
     release = {
-        "assets": {"dsh-pet-standalone-webm-setup.exe": "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v4.3.0/a.exe"},
+        "assets": {"dsh-agy-desktop-pet-webm-setup.exe": "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/v4.3.0/a.exe"},
         "asset_details": {},
     }
     asset = updater.select_windows_installer(release, include_chat=False)
-    assert asset["name"] == "dsh-pet-standalone-webm-setup.exe"
+    assert asset["name"] == "dsh-agy-desktop-pet-webm-setup.exe"
     assert asset["urls"]
+
+
+def test_select_windows_installer_falls_back_to_legacy_name_and_trusts_upstream(monkeypatch):
+    """旧安装包名仍可回退选中，且上游仓库 URL 仍受信任。"""
+    monkeypatch.setattr(updater, "os", _ns_shim(os, name="nt"))
+    release = {
+        "assets": {
+            "dsh-pet-standalone-webm-chat-setup.exe":
+                "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v4.3.0/a.exe",
+        },
+        "asset_details": {},
+    }
+    asset = updater.select_windows_installer(release, include_chat=True)
+    assert asset["name"] == "dsh-pet-standalone-webm-chat-setup.exe"
+    assert asset["urls"]
+    assert updater._trusted_https_url(asset["urls"][0]) is True
+    assert updater._trusted_https_url(
+        "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/download/v4.3.0/a.exe"
+    ) is True

@@ -197,3 +197,45 @@ def test_platform_modules_is_empty_off_windows(verify_tts):
     assert verify_tts.platform_modules("linux") == ()
     assert verify_tts.platform_modules("darwin") == ()
     assert verify_tts.platform_modules("win32") == verify_tts.WINDOWS_ONLY_MODULES
+
+
+def test_edge_tts_7_4_without_removed_util_module_passes(verify_tts, monkeypatch, tmp_path):
+    """edge-tts 7.4+ 移除了 edge_tts.util：门禁不得对其假红，但缺真实核心模块仍判 4。"""
+    import importlib.metadata
+
+    exe = tmp_path / "pet.exe"
+    exe.write_bytes(b"archive is the OS boundary")
+    metadata = tmp_path / "_internal" / "edge_tts-7.4.2.dist-info" / "METADATA"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_text("Metadata-Version: 2.4\nName: edge-tts\nVersion: 7.4.2\n",
+                        encoding="utf-8")
+
+    closure_74 = {
+        "edge_tts",
+        "edge_tts.communicate",
+        "edge_tts.voices",
+        "edge_tts.network",
+        "edge_tts.protocol",
+        "aiohttp",
+        "aiohttp.client",
+        "certifi",
+        "tabulate",
+        "keyring",
+    }
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "7.4.2")
+    monkeypatch.setattr(verify_tts.sys, "platform", "linux")
+    monkeypatch.setattr(verify_tts, "import_closure", lambda: set(closure_74))
+    monkeypatch.setattr(verify_tts, "frozen_module_names", lambda exe: set(closure_74))
+
+    code, summary = verify_tts.verify(tmp_path, exe)
+    assert code == 0, summary
+    assert "edge_tts.util" not in summary["checked"]
+    assert "edge_tts.voices" in summary["checked"]
+
+    # 反例：缺少真实子模块时仍必须判红（退出码 4）
+    monkeypatch.setattr(
+        verify_tts, "frozen_module_names", lambda exe: set(closure_74) - {"edge_tts.voices"}
+    )
+    code_miss, summary_miss = verify_tts.verify(tmp_path, exe)
+    assert code_miss == 4, summary_miss
+    assert summary_miss["missing"] == ["edge_tts.voices"]

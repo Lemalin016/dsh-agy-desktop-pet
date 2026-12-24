@@ -123,6 +123,7 @@ def test_load_grouped_is_four_groups_and_newest_first(tmp_path):
             NOW + timedelta(minutes=2),
             NOW + timedelta(minutes=3),
             NOW + timedelta(minutes=4),
+            NOW + timedelta(minutes=5),
         ]
     )
     mem = ChatMemory(tmp_path / "memory.json", clock=lambda: next(ticks))
@@ -701,17 +702,17 @@ def _history():
 
 
 def test_injection_text_is_user_snapshot_only(tmp_path):
-    path = memory_path(tmp_path, "", "shenshen")
+    path = memory_path(tmp_path, "", "dsh1")
     mem = ChatMemory(path)
     mem.add("我不吃辣", layer="user")
     mem.add("周三有课", layer="fact")
-    section = injection_text(True, tmp_path, "", "shenshen")
+    section = injection_text(True, tmp_path, "", "dsh1")
     assert "我不吃辣" in section
     assert "周三有课" not in section
 
 
 def test_prompt_first_turn_skips_recall_then_second_turn_hits(tmp_path):
-    path = memory_path(tmp_path, "", "shenshen")
+    path = memory_path(tmp_path, "", "dsh1")
     mem = ChatMemory(path)
     mem.add("我不吃辣", layer="user")
     mem.add("周三有课", layer="fact")

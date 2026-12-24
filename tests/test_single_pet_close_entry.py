@@ -20,6 +20,7 @@ import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication
 
@@ -29,7 +30,7 @@ from tests.test_overlay_spawn import _center_ratios, _make_persistent_shell
 
 app = QApplication.instance() or QApplication([])
 
-MAIN_LABEL = "主肥鱼 [slot-0]"
+MAIN_LABEL = "dsh1 [slot-0]"
 
 
 def _tray_menu(shell):
@@ -45,6 +46,12 @@ def _labels(menu) -> list[str]:
 
 def _submenus(menu) -> dict:
     return {a.text(): a.menu() for a in menu.actions() if a.menu() is not None}
+
+
+def _pet_submenus(menu) -> dict:
+    """只取逐只子菜单（排除顶层「召唤桌宠」功能菜单）。"""
+    return {label: sub for label, sub in _submenus(menu).items()
+            if label != "召唤桌宠"}
 
 
 def _action(container, label: str):
@@ -73,6 +80,7 @@ def _teardown(shell) -> None:
 
 
 # ================================================================ 入口存在
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_single_pet_tray_exposes_close_entry_and_keeps_quit_separate(tmp_path):
     """单宠托盘：逐只菜单在，含「退出这只」；顶层「退出」语义不动（仍是退出应用）。
 
@@ -83,6 +91,9 @@ def test_single_pet_tray_exposes_close_entry_and_keeps_quit_separate(tmp_path):
     try:
         menu = _tray_menu(shell)
         subs = _submenus(menu)
+        assert "召唤桌宠" in subs, f"托盘缺「召唤桌宠」子菜单：{_labels(menu)}"
+        assert "退出全部桌宠" in _labels(menu), _labels(menu)
+        assert "dsh1" in _labels(subs["召唤桌宠"]), _labels(subs["召唤桌宠"])
         assert MAIN_LABEL in subs, f"单宠也必须有逐只菜单；实际: {_labels(menu)}"
         sub = subs[MAIN_LABEL]
         assert {"回到右下角", "退出这只"} <= set(_labels(sub)), _labels(sub)
@@ -96,7 +107,10 @@ def test_single_pet_tray_exposes_close_entry_and_keeps_quit_separate(tmp_path):
         tip = close.toolTip()
         assert tip, "关闭入口必须带 tooltip"
         assert "档案" in tip, f"tooltip 要说明档案保留：{tip}"
-        assert "恢复" in tip, f"tooltip 要指出恢复方式：{tip}"
+        assert "位置" in tip, f"tooltip 要说明位置保留：{tip}"
+        assert "召唤桌宠" in tip and "召回" in tip, (
+            f"tooltip 要指出从「召唤桌宠」召回：{tip}")
+        assert "不退出应用" in tip, f"tooltip 要说明不退出应用：{tip}"
 
         quit_action = _action(menu, "退出")
         assert quit_action.toolTip() != tip, "关闭与退出是两个动作，不许共用文案"
@@ -105,6 +119,7 @@ def test_single_pet_tray_exposes_close_entry_and_keeps_quit_separate(tmp_path):
 
 
 # ================================================================ 闭环：关 → 空 → 恢复 → 退出
+@pytest.mark.usefixtures("synthetic_dsh1_env")
 def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
     """真 QAction 触发走完整闭环：关这只 → 0 只但进程/托盘还在 → 恢复 slot0 保档
     案与位置 → 「退出」才是真的退出应用。
@@ -115,7 +130,7 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
     的派发契约。
     """
     directory = tmp_path / APP_DIR_NAME
-    profiles.write_profile_settings(directory, 0, {"character": "nova",
+    profiles.write_profile_settings(directory, 0, {"character": "dsh1",
                                                    "rx": 0.30, "ry": 0.40})
     shell, _made = _make_persistent_shell(tmp_path)
     quits: list = []
@@ -127,7 +142,7 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
         before = _center_ratios(shell, shell.sprite)
 
         # ---- 关闭这只（真 QAction 触发）
-        _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
+        _action(_pet_submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").trigger()
         assert shell.sprite is not None, "菜单还开着，关闭动作不许内联执行"
         assert quits == [], "关闭这只不是退出应用"
         assert _wait_until(lambda: shell.sprite is None), "菜单关闭后必须真的关掉它"
@@ -139,22 +154,25 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
         assert shell.overlay.sprites == []
         assert shell.tray is not None, "托盘必须保留（无宠时它是唯一恢复入口）"
         menu = _tray_menu(shell)
-        assert _submenus(menu) == {}, "0 只时不许再挂逐只菜单"
+        assert set(_submenus(menu)) == {"召唤桌宠"}, \
+            f"0 只时只保留「召唤桌宠」入口，不许挂逐只菜单：{_labels(menu)}"
+        assert _pet_submenus(menu) == {}, "0 只时不许再挂逐只菜单"
         assert not [text for text in _labels(menu) if "None" in text], _labels(menu)
-        assert "生成 / 恢复 slot0" in _labels(menu), _labels(menu)
+        assert _action(menu, "退出全部桌宠").isEnabled() is False, \
+            "0 只时「退出全部桌宠」必须禁用"
 
         # ---- 恢复：档案（角色）与位置都回来
-        _action(menu, "生成 / 恢复 slot0").trigger()
+        _action(_submenus(menu)["召唤桌宠"], "dsh1").trigger()
         assert shell.sprite is None, "菜单还开着，恢复动作不许内联执行"
         assert _wait_until(lambda: shell.sprite is not None), "菜单关闭后必须恢复 slot0"
         assert shell._active_slots() == [0]
-        assert shell._sprite_config(shell.sprite).get("character") == "nova"
+        assert shell._sprite_config(shell.sprite).get("character") == "dsh1"
         restored = _center_ratios(shell, shell.sprite)
         assert abs(restored[0] - before[0]) < 0.02 and abs(restored[1] - before[1]) < 0.02, (
             f"位置必须保留：关闭前 {before} → 恢复后 {restored}")
 
         # 逐只菜单随恢复重建（关闭入口又回来了）
-        assert MAIN_LABEL in _submenus(_tray_menu(shell))
+        assert MAIN_LABEL in _pet_submenus(_tray_menu(shell))
 
         # ---- 退出应用：独立入口，触发即真的 quit（既有语义不变）
         _action(_tray_menu(shell), "退出").trigger()
@@ -164,19 +182,21 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
         _teardown(shell)
 
 
-def test_single_pet_close_entry_tooltip_differs_from_child_copy(tmp_path):
-    """逐只 tooltip 按"这只"的身份给恢复方式：slot0 走「生成 / 恢复 slot0」，
-    子宠走「生小肥鱼」（子宠是靠自己的槽档案回来的，不冒充 slot0 那条路）。"""
+def test_single_pet_close_entry_tooltip_is_unified_for_all_pets(tmp_path):
+    """方案 B：主/子宠共用同一份「退出这只」tooltip——都说明档案与位置保留、
+    可从托盘「召唤桌宠」召回、不退出应用。"""
     shell, _made = _make_persistent_shell(tmp_path)
     try:
-        main_tip = _action(
-            _submenus(_tray_menu(shell))[MAIN_LABEL], "退出这只").toolTip()
         shell.spawn_pet()
-        child = shell._spawned[0]
-        sub = _submenus(_tray_menu(shell))[f"小肥鱼 [slot-{shell._spawned_slots[child]}]"]
-        child_tip = _action(sub, "退出这只").toolTip()
-        assert main_tip and child_tip and main_tip != child_tip
-        assert "生成 / 恢复 slot0" in main_tip
-        assert "生小肥鱼" in child_tip
+        subs = _pet_submenus(_tray_menu(shell))
+        assert set(subs) == {"dsh1 [slot-0]", "dsh1 [slot-1]"}, set(subs)
+        tips = {label: _action(sub, "退出这只").toolTip()
+                for label, sub in subs.items()}
+        assert all(tips.values()), tips
+        assert len(set(tips.values())) == 1, f"主/子宠文案必须统一：{tips}"
+        for tip in tips.values():
+            assert "档案" in tip and "位置" in tip, tip
+            assert "召唤桌宠" in tip and "召回" in tip, tip
+            assert "不退出应用" in tip, tip
     finally:
         _teardown(shell)

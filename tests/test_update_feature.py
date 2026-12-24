@@ -53,13 +53,50 @@ def test_settings_update_page_does_not_write_config(tmp_path, monkeypatch):
         "notes": "notes",
         "assets": {},
         "asset_details": {},
-        "html_url": "https://github.com/MerZlin/dsh-pet-indesktop/releases",
+        "html_url": "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases",
     }
     page._on_check_finished(release)
     assert page.status_label.text().startswith(f"发现 v{newer}")
     after = config.path.read_bytes() if config.path.exists() else None
     assert after == before
     page.close()
+
+
+def test_update_page_intro_and_manual_download_fallbacks(tmp_path, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QLabel
+
+    from pet import updater
+    from pet.config import Config
+    from pet.update_settings import UpdatePage
+
+    _qapp()
+    opened = []
+    monkeypatch.setattr(
+        QDesktopServices,
+        "openUrl",
+        lambda url: opened.append(url.toString()) or True,
+    )
+    page = UpdatePage(Config(tmp_path), include_chat=False)
+    try:
+        intro = page.findChild(QLabel, "updateIntro")
+        assert intro is not None
+        assert "Lemalin016/dsh-agy-desktop-pet" in intro.text()
+        assert page.manual_button.isEnabled() is True
+        # 尚未检查更新时「打开下载页」回退到本项目 GitHub Releases。
+        page.open_download_page()
+        assert opened[-1] == updater.RELEASES_URL
+        # 已检查到版本但缺少 html_url 时同样回退到 Releases。
+        page.release = {"version": "9.9.9"}
+        page.open_download_page()
+        assert opened[-1] == updater.RELEASES_URL
+        # 有 html_url 时优先打开该版本发布页。
+        page.release = {"version": "9.9.9", "html_url": "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/tag/v9.9.9"}
+        page.open_download_page()
+        assert opened[-1] == "https://github.com/Lemalin016/dsh-agy-desktop-pet/releases/tag/v9.9.9"
+        assert all(url for url in opened)
+    finally:
+        page.close()
 
 
 def test_settings_process_page_deep_link_is_passed(tmp_path, monkeypatch):

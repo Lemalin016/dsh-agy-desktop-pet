@@ -106,7 +106,7 @@ def _make_real_webm_pack(tmp_path: Path) -> Path:
     import subprocess
 
     real = (Path(__file__).resolve().parent.parent / "assets" / "characters"
-            / "shenshen" / "videos" / "idle" / "待机呼吸休闲.webm")
+            / "dsh1" / "videos" / "idle" / "待机呼吸休闲.webm")
     if not real.is_file():
         pytest.skip("仓库真素材缺席，无法造 webm 夹具")
     ffmpeg = webm_clip.imageio_ffmpeg.get_ffmpeg_exe()
@@ -171,7 +171,7 @@ def test_shared_view_released_with_last_library(tmp_path, monkeypatch):
     del lib
     gc.collect()
     assert ref() is None
-    assert library_mod.lookup_shared_media("shenshen", videos) is None
+    assert library_mod.lookup_shared_media("dsh1", videos) is None
 
 
 # ---------------------------------------------------------------- 2. 预热责任
