@@ -37,8 +37,8 @@ def _both_bindings(fish_source: str = "auto", cat_source: str = "auto"):
 
 class ResolveSlotAgentSourceTests(unittest.TestCase):
     def test_explicit_sources_returned_unchanged(self) -> None:
-        for configured in ("dsh", "agy", "none"):
-            for cid in ("dsh1", "gemini", "anything", ""):
+        for configured in ("dsh", "agy", "claude", "none"):
+            for cid in ("dsh1", "gemini", "claude", "anything", ""):
                 self.assertEqual(resolve_slot_agent_source(cid, configured), configured)
 
     def test_explicit_source_normalizes_case_and_whitespace(self) -> None:
@@ -62,8 +62,12 @@ class ResolveSlotAgentSourceTests(unittest.TestCase):
         ):
             self.assertEqual(resolve_slot_agent_source(cid, "auto"), "any", cid)
 
+    def test_auto_claude_maps_to_claude(self) -> None:
+        for cid in ("claude", "Claude", " CLAUDE "):
+            self.assertEqual(resolve_slot_agent_source(cid, "auto"), "claude", cid)
+
     def test_unknown_configured_source_maps_to_any(self) -> None:
-        self.assertEqual(resolve_slot_agent_source("gemini", "claude"), "any")
+        self.assertEqual(resolve_slot_agent_source("gemini", "unknown_agent"), "any")
         self.assertEqual(resolve_slot_agent_source("dsh1", ""), "any")
 
     def test_class_static_method_matches_module_function(self) -> None:

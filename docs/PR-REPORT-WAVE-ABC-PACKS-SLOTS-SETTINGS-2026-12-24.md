@@ -127,3 +127,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-
    - 将本机 `%APPDATA%\dsh-agy-desktop-pet-webm-chat\*.json`（含历史重复非活跃主槽 `config-slot-3.json`）拷贝至 `.scratch\smoke-real-copy` 启动新版 `dsh-agy-desktop-pet-webm-chat.exe`：
    - 进程正常出窗（`HasExited=False Handle=20977396`），启动后目录中多余的 `config-slot-3.json` 已被自动清理，仅保留唯一主槽 `config-slot-0.json`、`config-slot-1.json`、`config-slot-2.json`（用户真实 `%APPDATA%` 未受测试触碰）。
 3. **未自动执行的项目说明**：在线下载真实远端 `hunmer/aboutme-pets` 全 9 角色未在自动化脚本中触发公网拉取（避免受本机代理/网络抖动影响），已通过离线构造全 9 角色 `manifest.json` 形态（含 `dsh1-pet` `日常起居`/`未分类`）与精灵图切片完整覆盖；跨平台 macOS/Linux 仅通过 capability fake 与单测验证，未在非 Windows 实机运行。
+4. **2026-12-25 真机走查补丁复测**：
+   - 修复右键本宠「外观与物理」空白（`_is_pet_focused_mode` 提前至 11 域 `claim()` 之前短路装配，`modern_settings_dialog.py` 2704 行 ≤ 2722 预算）；
+   - `TargetSelectorBar` 换用统一 `ModernSelect`（消除原生下拉箭头边框差异），并修正「随机动画与移动概率」徽章为 `全体角色`；
+   - 托盘「作用对象」精简为两层（`全体角色（同步全部桌宠，并作为新召唤默认）` + 各主角色唯一主槽 + 紧随其后的在屏分身）；
+   - 「编程助手联动 → 监听的编程助手」`auto` 档补齐 `claude → claude`（Claude Code）官方工具映射，并在下拉首项动态显示当前角色实际匹配工具；
+   - 复测 `ruff check` 全绿、回归套件 `104 passed in 8.75s`，重打 `dist-onedir\dsh-agy-desktop-pet-webm-chat-setup.exe`（157,169,683 字节，61.266s 编译通过）。

@@ -288,6 +288,74 @@ def enumerate_settings_targets(
     return targets
 
 
+def enumerate_tray_ui_targets(
+    config_dir: Path | str,
+    *,
+    active_slots: Iterable | None = None,
+    character_names: Mapping[str, str] | None = None,
+) -> list[SettingsTarget]:
+    """托盘总体设置精简两层作用对象列表（去重，无冗余拆项）。
+
+    1. ``sync_all``：全体角色（同步全部桌宠，并作为新召唤默认）；
+    2. 各主角色唯一主槽 ``slot:N``（按槽号排序，含在屏与已退出但保留档案的主角色）；
+       若某主角色下存在在屏临时分身 ``slot:N-M``，紧跟其主角色缩进列出。
+    """
+    from .slot_id import child_index_of, parent_slot_of
+
+    config_dir = Path(config_dir)
+    active = _normalize_active_slots(config_dir, active_slots)
+    active_set = set(active)
+    all_disk_slots = sorted(pet_profiles.scan_slot_profiles(config_dir), key=slot_sort_key)
+
+    main_slots: list[int] = []
+    seen_main: set[int] = set()
+    for sid in (*active, *all_disk_slots):
+        if is_main_slot(sid) and sid not in seen_main:
+            seen_main.add(sid)
+            main_slots.append(sid)
+    main_slots.sort()
+
+    children_by_parent: dict[int, list[SlotId]] = {}
+    for sid in active:
+        if not is_main_slot(sid):
+            children_by_parent.setdefault(parent_slot_of(sid), []).append(sid)
+    for children in children_by_parent.values():
+        children.sort(key=slot_sort_key)
+
+    targets: list[SettingsTarget] = [
+        SettingsTarget(
+            kind=TARGET_SYNC_ALL,
+            target_id=TARGET_SYNC_ALL,
+            label="全体角色（同步全部桌宠，并作为新召唤默认）",
+            detail="修改后立即同步到当前所有桌宠，并作为后续新召唤桌宠的默认设置。",
+        ),
+    ]
+    for main_sid in main_slots:
+        cid = _slot_character(config_dir, main_sid)
+        display_name = _character_name(cid, character_names)
+        status = "" if main_sid in active_set else " · 未召唤"
+        targets.append(SettingsTarget(
+            kind=TARGET_SLOT,
+            target_id=f"{TARGET_SLOT}:{slot_token(main_sid)}",
+            label=f"{display_name}（主角色 · {slot_instance_id(main_sid)}{status}）",
+            detail="仅修改该主角色的独立设置（含自言自语与点击台词）。",
+            slot_id=main_sid,
+            character_id=cid,
+        ))
+        for child_sid in children_by_parent.get(main_sid, ()):
+            cidx = child_index_of(child_sid)
+            clone_num = (cidx + 1) if cidx is not None else 1
+            targets.append(SettingsTarget(
+                kind=TARGET_SLOT,
+                target_id=f"{TARGET_SLOT}:{slot_token(child_sid)}",
+                label=f"  └ {display_name} · 分身 {clone_num}（{slot_instance_id(child_sid)}）",
+                detail="仅修改这一只临时分身的设置，不影响主角色与其他分身。",
+                slot_id=child_sid,
+                character_id=cid,
+            ))
+    return targets
+
+
 # ------------------------------------------------------------------ 读目标值
 def _read_main_defaults(main_config, keys: list[str]) -> dict[str, Any]:
     main_data = _main_data(main_config)

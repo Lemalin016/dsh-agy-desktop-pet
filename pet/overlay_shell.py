@@ -2821,7 +2821,7 @@ class OverlayShell(QObject):
         return follower.show(text, duration_ms, **kwargs)
 
     # ---- 每宠状态源绑定 + 双宠本地互动（零 Token）----
-    _SLOT_AGENT_SOURCES = ("auto", "dsh", "agy", "none")
+    _SLOT_AGENT_SOURCES = ("auto", "dsh", "agy", "claude", "none")
 
     def _slot_for_sprite(self, sprite):
         """sprite → 槽位标识（主槽 int / 子槽 ``"N-M"``；未登记返回 None）。"""

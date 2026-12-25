@@ -138,9 +138,10 @@ def test_make_section_header_with_badge_and_plain(qapp):
 
 def test_target_selector_bar_populates_and_switches_without_signal_on_programmatic(qapp):
     from pet.settings_scope_bar import TargetSelectorBar
+    from pet.settings_widgets import ModernSelect
 
     bar = TargetSelectorBar()
-    combo = bar.findChild(QComboBox, "settingsTargetSelectorCombo")
+    combo = bar.findChild(ModernSelect, "settingsTargetSelectorCombo")
     assert combo is bar.combo
     assert combo.accessibleName() == "作用对象选择器"
     assert bar.label.text() == "作用对象："
@@ -274,6 +275,7 @@ def test_target_selector_bar_720px_narrow_no_clip_and_detail_wraps(qapp):
 
 def test_target_selector_bar_follows_dark_theme(qapp):
     from pet.settings_scope_bar import TargetSelectorBar
+    from pet.settings_widgets import ModernSelect
 
     host = QWidget()
     host.setProperty("settingsDark", False)
@@ -282,11 +284,11 @@ def test_target_selector_bar_follows_dark_theme(qapp):
     layout.addWidget(bar)
     bar.show()
     qapp.processEvents()
-    assert "#ffffff" in bar.combo.styleSheet()
+    assert isinstance(bar.combo, ModernSelect)
+    assert "#777777" in bar.detail_label.styleSheet()
 
     host.setProperty("settingsDark", True)
     QApplication.sendEvent(bar, QEvent(QEvent.Type.StyleChange))
     qapp.processEvents()
-    assert "#2e2e35" in bar.combo.styleSheet()
     assert "#9a9aa3" in bar.detail_label.styleSheet()
     host.deleteLater()

@@ -48,6 +48,7 @@ __all__ = [
 # 角色归类（与 resolve_slot_agent_source 的 auto 规则同源）
 FISH_CHARACTER_IDS = frozenset({"dsh", "dsh1"})
 CAT_CHARACTER_IDS = frozenset({"gemini"})
+CLAUDE_CHARACTER_IDS = frozenset({"claude"})
 CAT_MARKER = "gemini"
 
 # 冷却与气泡时序默认值
@@ -373,14 +374,14 @@ def pick_collision_mood(
 def resolve_slot_agent_source(character_id: str, configured_source: str = "auto") -> str:
     """解析某个槽位绑定的 Agent 状态源。
 
-    - ``configured_source`` 为 ``"dsh"`` / ``"agy"`` / ``"none"`` 时直接返回
-      （做去空白、小写归一，但返回值一定是这三个规范字面量）；
-    - 为 ``"auto"`` 时按角色 id 推断：精确为 ``gemini`` → ``"agy"``；
-      ``dsh`` / ``dsh1`` → ``"dsh"``；其余 → ``"any"``；
+    - ``configured_source`` 为 ``"dsh"`` / ``"agy"`` / ``"claude"`` / ``"none"`` 时
+      直接返回（做去空白、小写归一）；
+    - 为 ``"auto"`` 时按角色 id 匹配对应官方编程工具：``gemini`` → ``"agy"``；
+      ``dsh`` / ``dsh1`` → ``"dsh"``；``claude`` → ``"claude"``；其余 → ``"any"``；
     - 其余未知配置值按 ``"any"`` 处理（不绑定到任何状态源）。
     """
     configured = _normalize_id(configured_source)
-    if configured in ("dsh", "agy", "none"):
+    if configured in ("dsh", "agy", "claude", "none"):
         return configured
     if configured != "auto":
         return "any"
@@ -389,6 +390,8 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
         return "agy"
     if cid in FISH_CHARACTER_IDS:
         return "dsh"
+    if cid in CLAUDE_CHARACTER_IDS:
+        return "claude"
     return "any"
 
 

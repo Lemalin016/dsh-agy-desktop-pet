@@ -23,7 +23,6 @@ from typing import Sequence
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .settings_widgets import _widget_dark
+from .settings_widgets import ModernSelect, _widget_dark
 
 #: 四种预设作用域的默认徽章文案（调用方可传 ``badge_text``/``text`` 覆盖显示字，
 #: 但 ``kind`` 仍是 semantic 身份，决定 ``objectName ``scopeBadge_<kind>`` 与默认文案）。
@@ -231,17 +230,14 @@ class TargetSelectorBar(QFrame):
         top.setSpacing(10)
         self.label = QLabel("作用对象：", self)
         self.label.setObjectName("settingLabel")
-        self.combo = QComboBox(self)
+        self.combo = ModernSelect(self, width=220)
         self.combo.setObjectName("settingsTargetSelectorCombo")
         self.combo.setAccessibleName("作用对象选择器")
+        self.combo.setMinimumWidth(140)
+        self.combo.setMaximumWidth(16777215)
         self.combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.combo.setMinimumHeight(32)
         self.combo.setMaximumHeight(32)
-        # 不让某个超长选项把整个设置页的最小宽度撑破；正常长度选项仍完整显示。
-        self.combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.combo.setMinimumContentsLength(10)
         self.label.setBuddy(self.combo)
         top.addWidget(self.label, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.combo, 1)
@@ -351,26 +347,12 @@ class TargetSelectorBar(QFrame):
         self._syncing_theme = True
         try:
             dark = _widget_dark(self)
-            c = _COMBO_TOKENS[dark]
-            self.combo.setStyleSheet(
-                "QComboBox {"
-                f" background: {c['bg']}; color: {c['fg']};"
-                f" border: 1px solid {c['border']}; border-radius: 7px;"
-                " padding: 0 10px; min-height: 30px;"
-                "}"
-                f"QComboBox:hover {{ border-color: {c['hover']}; }}"
-                f"QComboBox:focus {{ border: 2px solid {c['focus']}; padding: 0 9px; }}"
-                f"QComboBox QAbstractItemView {{ background: {c['view_bg']}; color: {c['fg']};"
-                f" border: 1px solid {c['view_border']}; outline: none;"
-                f" selection-background-color: {c['selection_bg']};"
-                f" selection-color: {c['selection_fg']}; }}"
-            )
-            # 说明行沿用说明小字前景与字号（与 settingHint 同值），不跟随对话框
-            # 的泛化 QLabel 规则，独立挂载到单宠聚焦页时也保持同一可读性。
+            # ModernSelect 自带统一圆角与柔和下拉箭头绘制，不再用 QComboBox QSS 覆盖。
             hint_fg = "#9a9aa3" if dark else "#777777"
             self.detail_label.setStyleSheet(
                 f"color: {hint_fg}; font-size: 12px; font-weight: 400;"
             )
+            self.combo.update()
             self.update()
         finally:
             self._syncing_theme = False

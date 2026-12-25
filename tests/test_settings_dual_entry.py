@@ -98,25 +98,48 @@ def test_tray_overall_settings_title_domains_badges_and_never_stealth_writes_slo
 
         bars = dlg.findChildren(TargetSelectorBar)
         assert len(bars) >= 4
-        assert bars[0].current_target_id() == settings_targets.TARGET_DEFAULT
-        # 默认目标读取的是 config.json 默认值（0.72），而不是 slot-0 的 0.8
+        from pet.settings_widgets import ModernSelect
+
+        assert isinstance(bars[0].combo, ModernSelect), "作用对象下拉框必须统一使用 ModernSelect"
+        assert bars[0].current_target_id() == settings_targets.TARGET_SYNC_ALL
+        # 精简两层列表：无冗余 default / character:* 重复项
+        tids = [t.target_id for t in dlg._tray_targets.targets]
+        assert settings_targets.TARGET_DEFAULT not in tids
+        assert not any(tid.startswith("character:") for tid in tids)
+        assert tids == [settings_targets.TARGET_SYNC_ALL, "slot:0", "slot:0-0", "slot:1"]
+        # 默认读取 config.json 默认值（0.72），而不是 slot-0 的 0.8
         assert dlg.scale_combo.currentData() == pytest.approx(Config(base=tmp_path).get("scale"))
         assert dlg.scale_combo.currentData() != pytest.approx(0.8)
         assert dlg.drop_gravity_check.isChecked() is True
 
-        # 修改全局默认 drop_gravity -> False 并保存：只写 config.json，绝不偷改 slot-0！
-        dlg.drop_gravity_check.setChecked(False)
+        # 仅改全局项（pet_opacity）不碰每宠控件：保存绝不误覆盖 slot-0！
+        dlg.pet_opacity_spin.setValue(88)
         assert dlg._write_config() is True
     finally:
         dlg.close()
         app.processEvents()
 
-    saved_defaults = Config(base=tmp_path).get("default_pet_settings")
-    assert isinstance(saved_defaults, dict)
-    assert saved_defaults["drop_gravity"] is False
+    assert Config(base=tmp_path).get("pet_opacity") == 88
     slot0_after = json.loads((config_dir / "config-slot-0.json").read_text(encoding="utf-8"))
     assert slot0_after["scale"] == slot0_before["scale"] == pytest.approx(0.8)
     assert slot0_after["drop_gravity"] == slot0_before["drop_gravity"] is False
+
+    # 在「全体角色」下主动修改 drop_gravity -> False：同时更新全体默认并同步活跃桌宠
+    dlg_sync = settings_mod.ModernSettingsDialog(
+        _slot_cfg(tmp_path, 0), include_ai=True, settings_scope="tray"
+    )
+    try:
+        dlg_sync.drop_gravity_check.setChecked(False)
+        assert dlg_sync._write_config() is True
+    finally:
+        dlg_sync.close()
+        app.processEvents()
+
+    saved_defaults = Config(base=tmp_path).get("default_pet_settings")
+    assert isinstance(saved_defaults, dict)
+    assert saved_defaults["drop_gravity"] is False
+    for sid in (0, "0-0", 1):
+        assert pet_profiles.read_slot_profile(config_dir, sid).data["drop_gravity"] is False
 
     # 重开托盘总体设置：读回已持久化的全体默认 drop_gravity=False
     dlg_reopen = settings_mod.ModernSettingsDialog(
@@ -238,6 +261,24 @@ def test_pet_focused_settings_shows_three_tabs_agent_source_and_handoff_to_tray(
         nav_labels = [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
         assert nav_labels == ["外观与物理", "点击与自言自语", "扮演与联动"]
 
+        # 外观与物理页绝不能为空，必须完整包含全部 9 行每宠外观与物理控件
+        appearance_page = dlg.pages.widget(0)
+        appearance_row_names = {
+            r.objectName() for r in appearance_page.findChildren(SettingRow)
+        }
+        expected_appearance = {
+            "settingRow_scale",
+            "settingRow_playback_speed",
+            "settingRow_bubble_text_scale",
+            "settingRow_drag_physics",
+            "settingRow_drop_gravity",
+            "settingRow_throw_strength",
+            "settingRow_collision_enabled",
+            "settingRow_collision_sound_enabled",
+            "settingRow_collision_sound_volume",
+        }
+        assert expected_appearance.issubset(appearance_row_names)
+
         # 侧栏：保留重置本宠、隐藏重置全局、新增前往总体设置…
         assert dlg.reset_defaults_btn is not None
         assert getattr(dlg, "reset_global_defaults_btn", None) is None or dlg.reset_global_defaults_btn.isHidden()
@@ -245,10 +286,16 @@ def test_pet_focused_settings_shows_three_tabs_agent_source_and_handoff_to_tray(
         assert goto_btn is not None
         assert goto_btn.text() == "前往总体设置…"
 
-        # 扮演与联动页含 agent_source 与 roleplay
+        # 扮演与联动页含 agent_source 与 roleplay，且自动档动态显示对应官方工具
+        from pet.settings_pet_focus import auto_agent_source_label
+
         assert dlg.findChild(SettingRow, "settingRow_agent_source") is not None
         assert dlg.findChild(SettingRow, "settingRow_roleplay_enabled") is not None
         assert dlg.agent_source_select is not None
+        assert "DSH" in dlg.agent_source_select.itemText(0)
+        assert "AGY" in auto_agent_source_label("gemini")
+        assert "Claude Code" in auto_agent_source_label("claude")
+        assert "暂无对应官方监听器" in auto_agent_source_label("custom_pet")
         dlg.agent_source_select.setCurrentData("agy")
         dlg.drop_gravity_check.setChecked(False)
 

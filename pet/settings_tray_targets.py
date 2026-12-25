@@ -62,6 +62,7 @@ SECTION_SCOPE_BADGES: dict[str, str] = {
     "播放器路径与标题（高级）": "all_pets",
     "动画与移动": "all_pets",
     "随机动画概率": "all_pets",
+    "随机动画与移动概率": "all_pets",
     "碰撞互动概率": "all_pets",
     "全体碰撞物理与互动概率": "all_pets",
     "碰撞参数（高级）": "all_pets",
@@ -355,13 +356,13 @@ class TrayTargetController:
         self.explicit_tray = bool(explicit_tray)
         self.main_config = global_config_of(dialog.config)
         self.config_dir = self.main_config.dir
-        self.targets: list[_targets.SettingsTarget] = _targets.enumerate_settings_targets(
+        self.targets: list[_targets.SettingsTarget] = _targets.enumerate_tray_ui_targets(
             self.config_dir
         )
         self._by_id: dict[str, _targets.SettingsTarget] = {
             t.target_id: t for t in self.targets
         }
-        self.current_target_id: str = _targets.TARGET_DEFAULT
+        self.current_target_id: str = _targets.TARGET_SYNC_ALL
         self._bars: list[TargetSelectorBar] = []
         self._baselines: dict[str, dict[str, Any]] = {}
         self._drafts: dict[str, dict[str, Any]] = {}
@@ -478,12 +479,6 @@ class TrayTargetController:
         affected: list = []
         seen: set = set()
         targets_to_apply = list(self._dirty_targets)
-        # 即使当前目标没有对比出差异，若用户显式选了 sync_all 也允许一次性同步全部活跃桌宠
-        if (
-            self.current_target_id == _targets.TARGET_SYNC_ALL
-            and self.current_target_id not in targets_to_apply
-        ):
-            targets_to_apply.append(self.current_target_id)
         for tid in targets_to_apply:
             target = self._by_id.get(tid)
             if target is None:

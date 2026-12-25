@@ -1825,6 +1825,12 @@ class ModernSettingsDialog(QDialog):
             layout.addStretch(1)
             return content
 
+        if self._is_pet_focused_mode:
+            settings_pet_focus.build_pet_focused_navigation(
+                self, claim=claim, page_content=page_content, old_pages=old_pages
+            )
+            return
+
         general = page_content(
             [
                 ("应用启动", claim("autostart")),
@@ -2152,32 +2158,27 @@ class ModernSettingsDialog(QDialog):
             layout = automation.layout()
             layout.insertWidget(max(0, layout.count() - 1), SettingsSection("待分类（开发期）", leftovers, automation))
 
-        if self._is_pet_focused_mode:
-            settings_pet_focus.build_pet_focused_navigation(
-                self, claim=claim, page_content=page_content
-            )
-        else:
-            while self.pages.count():
-                self.pages.removeWidget(self.pages.widget(0))
-            self.sidebar.clear()
-            domain_content = {
-                "常规": general,
-                "桌宠": pet,
-                "互动": interaction,
-                "菜单": menu,
-                "桌面组件": desktop_components,
-                "功能": self._features_page,
-                "AI 与对话": ai_sections,
-                "自动化与联动": automation,
-                "语音": voice,
-                "文件识别": file_interpret,
-                "更新": self.update_page,
-            }
-            for label, icon in SETTINGS_DOMAIN_NAV:
-                content = domain_content.get(label)
-                if content is None:
-                    continue
-                self._add_page(label, icon, self._page_shell(label, content))
+        while self.pages.count():
+            self.pages.removeWidget(self.pages.widget(0))
+        self.sidebar.clear()
+        domain_content = {
+            "常规": general,
+            "桌宠": pet,
+            "互动": interaction,
+            "菜单": menu,
+            "桌面组件": desktop_components,
+            "功能": self._features_page,
+            "AI 与对话": ai_sections,
+            "自动化与联动": automation,
+            "语音": voice,
+            "文件识别": file_interpret,
+            "更新": self.update_page,
+        }
+        for label, icon in SETTINGS_DOMAIN_NAV:
+            content = domain_content.get(label)
+            if content is None:
+                continue
+            self._add_page(label, icon, self._page_shell(label, content))
         for page in old_pages.values():
             page.deleteLater()
         # 搜索索引随重建刷新：初装时收集的行可能已随旧页销毁（外部改配置触发

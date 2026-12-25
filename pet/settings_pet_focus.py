@@ -36,12 +36,30 @@ PET_FOCUS_NAV: tuple[tuple[str, str], ...] = (
 )
 
 AGENT_SOURCE_CHOICES: tuple[tuple[str, str], ...] = (
-    ("自动（跟随活跃 Agent）", "auto"),
-    ("DSH（DeepSeek Harness）", "dsh"),
-    ("AGY（Antigravity）", "agy"),
-    ("不联动", "none"),
+    ("自动（按角色识别官方工具）", "auto"),
+    ("仅监听 DSH（DeepSeek Harness）", "dsh"),
+    ("仅监听 AGY（Antigravity）", "agy"),
+    ("仅监听 Claude Code", "claude"),
+    ("不联动（关闭助手反应）", "none"),
 )
 _VALID_AGENT_SOURCES = {value for _label, value in AGENT_SOURCE_CHOICES}
+
+_AUTO_TOOL_LABELS: dict[str, str] = {
+    "dsh": "DSH · DeepSeek Harness",
+    "agy": "AGY · Antigravity",
+    "claude": "Claude Code",
+}
+
+
+def auto_agent_source_label(character_id: str) -> str:
+    """按当前角色 ID 返回「自动」选项的精确官方工具匹配文案。"""
+    from .dual_pet_interaction import resolve_slot_agent_source
+
+    resolved = resolve_slot_agent_source(character_id, "auto")
+    tool = _AUTO_TOOL_LABELS.get(resolved)
+    if tool:
+        return f"自动（当前匹配：{tool}）"
+    return "自动（暂无对应官方监听器，跟随已启用助手）"
 
 
 def resolve_pet_slot_id(dialog):
@@ -74,10 +92,15 @@ def create_agent_source_control(dialog) -> ModernSelect:
     existing = getattr(dialog, "agent_source_select", None)
     if existing is not None:
         return existing
-    select = ModernSelect(dialog, width=180)
+    select = ModernSelect(dialog, width=260)
     select.setObjectName("agentSourceSelect")
-    select.setAccessibleName("Agent 联动来源")
-    for label, value in AGENT_SOURCE_CHOICES:
+    select.setAccessibleName("监听的编程助手")
+    cid = str(
+        dialog.config.get("character", catalog.DEFAULT_CHARACTER)
+        or catalog.DEFAULT_CHARACTER
+    ).strip()
+    select.addItem(auto_agent_source_label(cid), "auto")
+    for label, value in AGENT_SOURCE_CHOICES[1:]:
         select.addItem(label, value)
     raw = str(dialog.config.get("agent_source", "auto") or "auto").strip().lower()
     select.setCurrentData(raw if raw in _VALID_AGENT_SOURCES else "auto")
@@ -86,12 +109,13 @@ def create_agent_source_control(dialog) -> ModernSelect:
 
 
 def build_agent_source_row(dialog) -> SettingRow:
-    """返回「Agent 联动来源」设置行（``settingRow_agent_source``）。"""
+    """返回「监听的编程助手」设置行（``settingRow_agent_source``）。"""
     select = create_agent_source_control(dialog)
     return SettingRow(
         "agent_source",
-        "Agent 联动来源",
-        "指定这只桌宠跟随哪一侧编程 Agent 做出联动反应（自动 / DSH / AGY / 不联动）。",
+        "监听的编程助手",
+        "决定这只桌宠在哪个编程助手干活、完成或报错时做出联动反应："
+        "选「自动」会按角色识别对应官方工具；多宠同屏时也可手动指定。",
         select,
     )
 
@@ -222,7 +246,7 @@ def install_pet_sidebar_controls(dialog, sidebar_layout) -> QPushButton | None:
     return btn
 
 
-def build_pet_focused_navigation(dialog, *, claim, page_content) -> None:
+def build_pet_focused_navigation(dialog, *, claim, page_content, old_pages=None) -> None:
     """为右键本宠设置装配精简 3 聚焦标签页（彻底隐藏程序级/全局服务域）。"""
     dialog.setWindowTitle(pet_window_title(dialog))
 
@@ -265,7 +289,7 @@ def build_pet_focused_navigation(dialog, *, claim, page_content) -> None:
     roleplay_and_link = page_content(
         [
             *([("场景扮演", roleplay_rows)] if roleplay_rows else []),
-            ("Agent 联动", [build_agent_source_row(dialog)]),
+            ("编程助手联动", [build_agent_source_row(dialog)]),
         ]
     )
 
@@ -280,3 +304,25 @@ def build_pet_focused_navigation(dialog, *, claim, page_content) -> None:
     }
     for label, icon in PET_FOCUS_NAV:
         dialog._add_page(label, icon, dialog._page_shell(label, domain_map[label]))
+
+    if isinstance(old_pages, dict):
+        for page in old_pages.values():
+            page.deleteLater()
+    from . import settings_page_guide
+    from .settings_about import AuthorRow
+
+    live_pages = [dialog.pages.widget(i) for i in range(dialog.pages.count())]
+    dialog._search_rows = [
+        row for row in dialog.findChildren(SettingRow) + dialog.findChildren(AuthorRow)
+        if any(page.isAncestorOf(row) for page in live_pages)
+    ]
+    nav_host = dialog.sidebar
+    while nav_host.parentWidget() is not None and nav_host.parentWidget() is not dialog:
+        nav_host = nav_host.parentWidget()
+    chrome = {nav_host, dialog.pages}
+    for w in dialog.findChildren(QWidget):
+        if w in chrome or w.parentWidget() is not dialog:
+            continue
+        if not any(page.isAncestorOf(w) for page in live_pages):
+            w.setVisible(False)
+    settings_page_guide.install(dialog)
