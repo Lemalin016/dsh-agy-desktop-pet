@@ -144,3 +144,80 @@ def test_event_descriptions_cover_all_keys():
     assert set(EVENT_DESCRIPTIONS) == set(phrase_keys())
     for key, text in EVENT_DESCRIPTIONS.items():
         assert text and text != key, (key, text)
+
+
+def test_dynamic_preset_discovery_reads_label_without_polluting_phrase_keys(tmp_path, monkeypatch):
+    import pet.persona_phrases as persona_phrases
+
+    preset_dir = tmp_path / "persona_presets"
+    preset_dir.mkdir()
+    (preset_dir / "legacy.json").write_text(
+        json.dumps({"start": ["{name} 开始"]}, ensure_ascii=False), encoding="utf-8"
+    )
+    (preset_dir / "aa_plain.json").write_text(
+        json.dumps({"start": ["{name} 朴素"]}, ensure_ascii=False), encoding="utf-8"
+    )
+    (preset_dir / "zz_custom.json").write_text(
+        json.dumps({"_label": "测试风格", "start": ["{name} 测试"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    # 元数据文件、非法文件名与目录都不应被发现为内置模式。
+    (preset_dir / "_meta.json").write_text("{}", encoding="utf-8")
+    (preset_dir / "bad name.json").write_text("{}", encoding="utf-8")
+    (preset_dir / "dir_mode.json").mkdir()
+
+    original_dir = persona_phrases._PRESET_DIR
+    try:
+        monkeypatch.setattr(persona_phrases, "_PRESET_DIR", preset_dir)
+        snapshot = persona_phrases.load_builtin_presets()
+
+        assert persona_phrases.available_builtin_modes() == ("legacy", "aa_plain", "zz_custom")
+        assert tuple(snapshot) == ("legacy", "aa_plain", "zz_custom")
+        assert persona_phrases.phrase_keys() == ("start",)
+        assert "_label" not in persona_phrases.phrase_keys()
+        assert persona_phrases.builtin_mode_label("legacy") == "默认模式"
+        assert persona_phrases.builtin_mode_label("whale_maid") == "鲸鱼娘女仆模式"
+        assert persona_phrases.builtin_mode_label("zz_custom") == "测试风格"
+        assert persona_phrases.builtin_mode_label("aa_plain") == "aa_plain"
+        assert persona_phrases.default_phrases()["start"] == "{name} 开始"
+        assert persona_phrases.PhrasePicker().get("zz_custom", "start", "回退", name="DSH") == "DSH 测试"
+    finally:
+        monkeypatch.setattr(persona_phrases, "_PRESET_DIR", original_dir)
+        persona_phrases.load_builtin_presets()
+
+
+def test_dynamic_mode_is_accepted_by_config_and_template(tmp_path, monkeypatch):
+    import pet.persona_phrases as persona_phrases
+    from pet.config import Config
+    from pet.persona_template import build_persona_template
+
+    preset_dir = tmp_path / "persona_presets"
+    preset_dir.mkdir()
+    (preset_dir / "legacy.json").write_text(
+        json.dumps({"start": ["{name} 开始"]}, ensure_ascii=False), encoding="utf-8"
+    )
+    (preset_dir / "zz_custom.json").write_text(
+        json.dumps({"_label": "测试风格", "start": ["{name} 测试"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    original_dir = persona_phrases._PRESET_DIR
+    try:
+        monkeypatch.setattr(persona_phrases, "_PRESET_DIR", preset_dir)
+        persona_phrases.load_builtin_presets()
+
+        cfg = Config(base=tmp_path)
+        cfg.data["dialogue_mode"] = "zz_custom"
+        cfg._normalize_pet_settings()
+        assert cfg.get("dialogue_mode") == "zz_custom"
+
+        cfg.data["dialogue_mode"] = "no_such_mode"
+        cfg._normalize_pet_settings()
+        assert cfg.get("dialogue_mode") == "legacy"
+
+        template = build_persona_template({"dialogue_mode": "zz_custom"})
+        assert template["mode"] == "zz_custom"
+        assert template["phrases"] == {"start": []}
+    finally:
+        monkeypatch.setattr(persona_phrases, "_PRESET_DIR", original_dir)
+        persona_phrases.load_builtin_presets()

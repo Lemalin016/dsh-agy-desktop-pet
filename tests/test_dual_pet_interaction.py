@@ -3,9 +3,14 @@
 
 from __future__ import annotations
 
+import json
 import random
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+from pet import catalog
 from pet import dual_pet_interaction as dpi
 from pet.dual_pet_interaction import (
     COLLISION_BUBBLE_DELAY_MS,
@@ -1066,6 +1071,410 @@ class DynamicSettingsTests(unittest.TestCase):
             self.assertIn(
                 _fish_cat_pair(out), set(dpi._GENERIC_CUDDLE_EXCHANGES)
             )
+
+
+def _make_character_pack(
+    root: Path,
+    character_id: str,
+    manifest: dict | None = None,
+    phrases: dict | None = None,
+) -> Path:
+    """在临时 external_character_dirs 下建一个旧布局角色包并写入 manifest/台词。"""
+    pack_root = root / character_id
+    (pack_root / "videos").mkdir(parents=True, exist_ok=True)
+    payload = dict(manifest or {})
+    (pack_root / "manifest.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    if phrases is not None:
+        (pack_root / "interaction_phrases.json").write_text(
+            json.dumps(phrases, ensure_ascii=False), encoding="utf-8"
+        )
+    return pack_root
+
+
+class ManifestAgentSourceTests(unittest.TestCase):
+    def test_manifest_default_agent_source_wins_over_legacy_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "characters"
+            root.mkdir()
+            _make_character_pack(root, "glm", {"default_agent_source": "claude"})
+            _make_character_pack(root, "gpt", {"default_agent_source": "none"})
+            _make_character_pack(root, "grok", {"default_agent_source": "any"})
+            _make_character_pack(root, "kimi", {"default_agent_source": "agy"})
+            _make_character_pack(root, "gemini", {"default_agent_source": "none"})
+            _make_character_pack(
+                root, "qwen", {"default_agent_source": "not-a-valid-source"}
+            )
+            with patch.object(catalog, "external_character_dirs", return_value=[root]):
+                self.assertEqual(resolve_slot_agent_source("glm", "auto"), "claude")
+                self.assertEqual(resolve_slot_agent_source("gpt", "auto"), "none")
+                self.assertEqual(resolve_slot_agent_source("grok", "auto"), "any")
+                self.assertEqual(resolve_slot_agent_source("kimi", "auto"), "agy")
+                # manifest 优先于旧包 gemini→agy 兼容映射
+                self.assertEqual(resolve_slot_agent_source("gemini", "auto"), "none")
+                # manifest 值非法 → 回落旧包兼容映射（qwen 旧映射为 any）
+                self.assertEqual(resolve_slot_agent_source("qwen", "auto"), "any")
+
+    def test_legacy_mapping_unchanged_without_manifests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "characters"
+            empty.mkdir()
+            with patch.object(catalog, "external_character_dirs", return_value=[empty]):
+                for cid in ("dsh1", "dsh", " DSH "):
+                    self.assertEqual(resolve_slot_agent_source(cid, "auto"), "dsh", cid)
+                for cid in ("gemini", "Gemini", " GEMINI "):
+                    self.assertEqual(resolve_slot_agent_source(cid, "auto"), "agy", cid)
+                for cid in ("claude", "Claude"):
+                    self.assertEqual(resolve_slot_agent_source(cid, "auto"), "claude", cid)
+                for cid in ("unknown", "gpt", "glm", ""):
+                    self.assertEqual(resolve_slot_agent_source(cid, "auto"), "any", cid)
+
+    def test_manifest_source_keyword_priority_and_explicit_configured(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "characters"
+            empty.mkdir()
+            with patch.object(catalog, "external_character_dirs", return_value=[empty]):
+                # 显式 manifest_source 优先于旧映射/磁盘 manifest
+                self.assertEqual(
+                    resolve_slot_agent_source("gemini", "auto", manifest_source="claude"),
+                    "claude",
+                )
+                self.assertEqual(
+                    resolve_slot_agent_source("unknown", "auto", manifest_source=" AGY "),
+                    "agy",
+                )
+                self.assertEqual(
+                    resolve_slot_agent_source("unknown", "auto", manifest_source="none"),
+                    "none",
+                )
+                # 非法 manifest_source 被忽略 → 继续旧映射
+                self.assertEqual(
+                    resolve_slot_agent_source("gemini", "auto", manifest_source="bogus"),
+                    "agy",
+                )
+                # configured_source 显式值优先级最高
+                self.assertEqual(
+                    resolve_slot_agent_source("gemini", "dsh", manifest_source="claude"),
+                    "dsh",
+                )
+                self.assertEqual(
+                    resolve_slot_agent_source("glm", "none", manifest_source="agy"),
+                    "none",
+                )
+                # 未知 configured_source 仍按 any 处理
+                self.assertEqual(
+                    resolve_slot_agent_source("glm", "weird", manifest_source="agy"),
+                    "any",
+                )
+
+    def test_manifest_source_overrides_package_manifest_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "characters"
+            root.mkdir()
+            _make_character_pack(root, "glm", {"default_agent_source": "claude"})
+            with patch.object(catalog, "external_character_dirs", return_value=[root]):
+                self.assertEqual(resolve_slot_agent_source("glm", "auto"), "claude")
+                self.assertEqual(
+                    resolve_slot_agent_source("glm", "auto", manifest_source="agy"),
+                    "agy",
+                )
+                # 非法 manifest_source → 使用角色包 manifest
+                self.assertEqual(
+                    resolve_slot_agent_source("glm", "auto", manifest_source="bad"),
+                    "claude",
+                )
+
+
+class PackageCollisionPhrasesTests(unittest.TestCase):
+    def test_pair_lines_from_provider_package_and_role_orientation(self) -> None:
+        packages = {
+            "glm": {
+                "collision": {
+                    "cuddle": ["GLM不该被用到的单人"],
+                    "pairs": {
+                        "gpt": {
+                            "bicker": [["狐耳本角色", "GPT对方"]],
+                        },
+                    },
+                },
+            },
+            "gpt": {
+                "collision": {
+                    "cuddle": ["GPT不该被用到的单人"],
+                    "pairs": {
+                        "glm": {
+                            "cuddle": [["GPT本角色", "狐耳对方"]],
+                        },
+                    },
+                },
+            },
+        }
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.01),
+            phrases_loader=packages.get,
+        )
+        # glm 在 slot0：其包里的 (本角色, 对方) 直接对应 (slot0, slot1)
+        out = engine.on_collision(0, "glm", 1, "gpt", impact_speed=5000.0)
+        self.assertEqual((out[0]["text"], out[1]["text"]), ("狐耳本角色", "GPT对方"))
+
+        swapped_engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.01),
+            phrases_loader=packages.get,
+        )
+        swapped = swapped_engine.on_collision(0, "gpt", 1, "glm", impact_speed=5000.0)
+        self.assertEqual(
+            (swapped[0]["text"], swapped[1]["text"]), ("GPT对方", "狐耳本角色")
+        )
+
+        # 只有 B 侧包声明成对贴贴台词：方向必须按角色归属重新定向
+        cuddle_engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=packages.get,
+        )
+        cuddle = cuddle_engine.on_collision(
+            0, "glm", 1, "gpt", impact_speed=0.0
+        )
+        self.assertEqual(
+            (cuddle[0]["text"], cuddle[1]["text"]), ("狐耳对方", "GPT本角色")
+        )
+
+    def test_single_side_pools_are_combined_and_rotated(self) -> None:
+        packages = {
+            "glm": {"collision": {"cuddle": ["GLM一", "GLM二"]}},
+            "gpt": {"collision": {"cuddle": ["GPT甲"]}},
+        }
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=packages.get,
+        )
+        pairs = []
+        for _ in range(3):
+            out = engine.on_collision(0, "glm", 1, "gpt", impact_speed=0.0)
+            pairs.append((out[0]["text"], out[1]["text"]))
+        self.assertEqual(
+            pairs,
+            [("GLM一", "GPT甲"), ("GLM二", "GPT甲"), ("GLM一", "GPT甲")],
+        )
+        swapped = engine.on_collision(0, "gpt", 1, "glm", impact_speed=0.0)
+        self.assertEqual(
+            (swapped[0]["text"], swapped[1]["text"]), ("GPT甲", "GLM二")
+        )
+
+    def test_pairs_take_priority_over_singles_and_fall_back_when_mood_missing(
+        self,
+    ) -> None:
+        packages = {
+            "glm": {
+                "collision": {
+                    "cuddle": ["GLM单人贴贴"],
+                    "pairs": {
+                        "gpt": {
+                            "bicker": [["GLM互怼本角色", "GPT互怼对方"]],
+                        },
+                    },
+                },
+            },
+            "gpt": {"collision": {"cuddle": ["GPT单人贴贴"]}},
+        }
+        cuddle_engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=packages.get,
+        )
+        # cuddle 语气无成对台词 → 回落双方单人贴贴池
+        cuddle = cuddle_engine.on_collision(
+            0, "glm", 1, "gpt", impact_speed=0.0
+        )
+        self.assertEqual(
+            (cuddle[0]["text"], cuddle[1]["text"]), ("GLM单人贴贴", "GPT单人贴贴")
+        )
+        bicker_engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.01),
+            phrases_loader=packages.get,
+        )
+        # bicker 语气成对台词优先于双方单人池（即使双方另有 bicker 单人也不混）
+        bicker = bicker_engine.on_collision(
+            0, "glm", 1, "gpt", impact_speed=5000.0
+        )
+        self.assertEqual(
+            (bicker[0]["text"], bicker[1]["text"]), ("GLM互怼本角色", "GPT互怼对方")
+        )
+
+    def test_single_side_only_or_missing_mood_falls_back_to_generic(self) -> None:
+        one_side = {
+            "glm": {"collision": {"cuddle": ["只有GLM有贴贴"]}},
+        }
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=one_side.get,
+        )
+        out = engine.on_collision(0, "glm", 1, "gpt", impact_speed=0.0)
+        self.assertIn(
+            (out[0]["text"], out[1]["text"]), set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        )
+
+        wrong_mood = {
+            "glm": {"collision": {"bicker": ["GLM互怼"]}},
+            "gpt": {"collision": {"bicker": ["GPT互怼"]}},
+        }
+        engine2 = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=wrong_mood.get,
+        )
+        out2 = engine2.on_collision(0, "glm", 1, "gpt", impact_speed=0.0)
+        self.assertIn(
+            (out2[0]["text"], out2[1]["text"]), set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        )
+
+    def test_malformed_or_raising_loader_falls_back_safely(self) -> None:
+        def raising(_cid):
+            raise RuntimeError("坏角色包")
+
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=raising,
+        )
+        out = engine.on_collision(0, "alpha", 1, "beta", impact_speed=0.0)
+        self.assertIn(
+            (out[0]["text"], out[1]["text"]), set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        )
+
+        malformed = {
+            "glm": {
+                "collision": {
+                    "cuddle": [1, "", None, "   "],
+                    "pairs": {"gpt": {"cuddle": [["只有一条"], "坏", [1, "x"]]}},
+                },
+            },
+            "gpt": {"collision": {"cuddle": ["GPT好台词"]}},
+        }
+        engine2 = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.99),
+            phrases_loader=malformed.get,
+        )
+        out2 = engine2.on_collision(0, "glm", 1, "gpt", impact_speed=0.0)
+        self.assertIn(
+            (out2[0]["text"], out2[1]["text"]), set(dpi._GENERIC_CUDDLE_EXCHANGES)
+        )
+
+    def test_no_phrase_loader_preserves_legacy_fish_cat_and_generic_pools(self) -> None:
+        no_phrases = lambda _cid: None  # noqa: E731
+        engine = DualPetInteractionEngine(
+            clock=_FakeClock(), phrases_loader=no_phrases
+        )
+        out = engine.on_collision(0, "dsh1", 1, "gemini", now=0.0)
+        self.assertEqual(
+            (out[0]["text"], out[1]["text"]), dpi._FISH_CAT_LEGACY_EXCHANGES[0]
+        )
+        generic = engine.on_collision(0, "alpha", 1, "beta", now=2.0)
+        self.assertEqual(
+            (generic[0]["text"], generic[1]["text"]), dpi._GENERIC_LEGACY_EXCHANGES[0]
+        )
+        # 角色包台词缺失时，显式随机/高速路径仍落到旧鱼猫 bicker 池
+        explicit = DualPetInteractionEngine(
+            clock=_FakeClock(),
+            collision_cooldown=0.0,
+            rng=_StubRng(0.01),
+            phrases_loader=no_phrases,
+        )
+        bicker = explicit.on_collision(
+            0, "dsh1", 1, "gemini", impact_speed=5000.0
+        )
+        self.assertIn(
+            (bicker[0]["text"], bicker[1]["text"]), set(dpi._FISH_CAT_BICKER_EXCHANGES)
+        )
+
+    def test_default_loader_is_lazy_and_reads_new_role_packages_from_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "characters"
+            root.mkdir()
+            role_sources = {
+                "glm": "claude",
+                "gpt": "none",
+                "grok": "agy",
+                "kimi": "any",
+                "qwen": "dsh",
+            }
+            for cid, source in role_sources.items():
+                _make_character_pack(
+                    root,
+                    cid,
+                    {
+                        "name": cid,
+                        "default_agent_source": source,
+                        "interaction_phrases_file": "interaction_phrases.json",
+                    },
+                    {
+                        "schema": 1,
+                        "collision": {
+                            "cuddle": [f"{cid}单人贴贴"],
+                            "pairs": {
+                                "dsh1": {
+                                    "cuddle": [[f"{cid}专属本角色", "DSH1专属对方"]],
+                                },
+                            },
+                        },
+                    },
+                )
+            calls = []
+
+            def counting_loader(cid: str):
+                calls.append(cid)
+                return original_loader(cid)
+
+            original_loader = catalog.character_interaction_phrases
+            with patch.object(
+                catalog, "external_character_dirs", return_value=[root]
+            ), patch.object(
+                catalog, "character_interaction_phrases", side_effect=counting_loader
+            ):
+                # 构造引擎不得提前读取台词（延迟调用）
+                engine = DualPetInteractionEngine(
+                    clock=_FakeClock(),
+                    collision_cooldown=0.0,
+                    rng=_StubRng(0.99),
+                )
+                self.assertEqual(calls, [])
+                for cid, source in role_sources.items():
+                    self.assertEqual(
+                        resolve_slot_agent_source(cid, "auto"), source, cid
+                    )
+                    out = engine.on_collision(
+                        0, cid, 1, "dsh1", impact_speed=0.0
+                    )
+                    self.assertEqual(
+                        (out[0]["text"], out[1]["text"]),
+                        (f"{cid}专属本角色", "DSH1专属对方"),
+                        cid,
+                    )
+                self.assertIn("glm", calls)
+                self.assertIn("qwen", calls)
+                # 新角色包之间也能用单人台词组合（零硬编码）
+                pair = engine.on_collision(0, "glm", 1, "gpt", impact_speed=0.0)
+                self.assertEqual(
+                    (pair[0]["text"], pair[1]["text"]),
+                    ("glm单人贴贴", "gpt单人贴贴"),
+                )
 
 
 if __name__ == "__main__":

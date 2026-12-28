@@ -14,7 +14,8 @@
 2. :meth:`DualPetInteractionEngine.on_agent_event` —— DSH / AGY 任一状态源
    进入 ``approval`` / ``error`` / ``done`` 时，按 ``(source_agent, state)``
    冷却节流，让绑定到**另一个**状态源的伙伴宠弹出一条响应气泡。槽位绑定源
-   经 :func:`resolve_slot_agent_source` 解析（``"auto"`` 按角色 id 推断）。
+    经 :func:`resolve_slot_agent_source` 解析（``"auto"`` 优先采用角色包
+    manifest 的 ``default_agent_source``，未配置时才按旧包兼容映射推断）。
 
 本模块刻意保持零 Qt（不 import ``pet_sprite`` / 任何 PySide6 模块），所有
 时间判断走可注入的 ``clock`` 或显式 ``now``，便于单测不 sleep 地推进冷却窗。
@@ -26,6 +27,8 @@ import math
 import random
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+from . import catalog
 
 __all__ = [
     "DualPetInteractionEngine",
@@ -68,6 +71,7 @@ COLLISION_BICKER_CHASE_PROB = 1.0
 _AGENT_SOURCES = frozenset({"dsh", "agy"})
 _AGENT_EVENT_STATES = frozenset({"approval", "error", "done"})
 _AGENT_SOURCE_LABELS = {"dsh": "大肥鱼", "agy": "极其猫"}
+_VALID_RESOLVED_SOURCES = frozenset({"dsh", "agy", "claude", "any", "none"})
 
 # 大肥鱼 ↔ 极其猫贴贴池（温柔 / 贴贴 / 蹭蹭）：(大肥鱼台词, 极其猫台词)
 _FISH_CAT_CUDDLE_EXCHANGES: Tuple[Tuple[str, str], ...] = (
@@ -371,13 +375,21 @@ def pick_collision_mood(
     return "bicker" if draw < probability else "cuddle"
 
 
-def resolve_slot_agent_source(character_id: str, configured_source: str = "auto") -> str:
+def resolve_slot_agent_source(
+    character_id: str,
+    configured_source: str = "auto",
+    *,
+    manifest_source: Any = None,
+) -> str:
     """解析某个槽位绑定的 Agent 状态源。
 
     - ``configured_source`` 为 ``"dsh"`` / ``"agy"`` / ``"claude"`` / ``"none"`` 时
       直接返回（做去空白、小写归一）；
-    - 为 ``"auto"`` 时按角色 id 匹配对应官方编程工具：``gemini`` → ``"agy"``；
-      ``dsh`` / ``dsh1`` → ``"dsh"``；``claude`` → ``"claude"``；其余 → ``"any"``；
+    - 为 ``"auto"`` 时优先采用显式传入的 ``manifest_source`` 或角色包
+      ``manifest.json`` 的 ``default_agent_source``（合法值
+      ``dsh/agy/claude/any/none``）；都未配置/非法时才走旧包兼容映射：
+      ``gemini`` → ``"agy"``，``dsh`` / ``dsh1`` → ``"dsh"``，
+      ``claude`` → ``"claude"``，其余 → ``"any"``；
     - 其余未知配置值按 ``"any"`` 处理（不绑定到任何状态源）。
     """
     configured = _normalize_id(configured_source)
@@ -385,6 +397,15 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
         return configured
     if configured != "auto":
         return "any"
+    explicit = _normalize_id(manifest_source)
+    if explicit in _VALID_RESOLVED_SOURCES:
+        return explicit
+    try:
+        package_default = _normalize_id(catalog.character_default_agent_source(character_id))
+    except Exception:          # noqa: BLE001 - 角色包元数据坏了也不影响旧包兼容
+        package_default = ""
+    if package_default in _VALID_RESOLVED_SOURCES:
+        return package_default
     cid = _normalize_id(character_id)
     if cid in CAT_CHARACTER_IDS:
         return "agy"
@@ -393,6 +414,44 @@ def resolve_slot_agent_source(character_id: str, configured_source: str = "auto"
     if cid in CLAUDE_CHARACTER_IDS:
         return "claude"
     return "any"
+
+
+def _lookup_ci(mapping: Any, key: str) -> Any:
+    """在 Mapping 中按忽略大小写的字符串键取值（先精确命中）。"""
+    if not isinstance(mapping, Mapping):
+        return None
+    if key in mapping:
+        return mapping[key]
+    target = str(key).strip().lower()
+    for raw_key, value in mapping.items():
+        if isinstance(raw_key, str) and raw_key.strip().lower() == target:
+            return value
+    return None
+
+
+def _clean_phrase_pool(value: Any) -> List[str]:
+    """角色包台词池 → 非空字符串列表（保持原顺序与原字符串）。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [
+        item for item in value
+        if isinstance(item, str) and item.strip()
+    ]
+
+
+def _clean_phrase_pairs(value: Any) -> List[Tuple[str, str]]:
+    """成对台词池 → (本角色台词, 对方台词) 二元组列表。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    pairs: List[Tuple[str, str]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        first, second = item[0], item[1]
+        if (isinstance(first, str) and first.strip()
+                and isinstance(second, str) and second.strip()):
+            pairs.append((first, second))
+    return pairs
 
 
 class DualPetInteractionEngine:
@@ -418,6 +477,11 @@ class DualPetInteractionEngine:
         语气抽样随机源（默认新建 ``random.Random()``）；单测可注入固定种子
         或桩对象。未显式注入且 ``impact_speed`` 缺省（<=0）时走旧版确定性
         轮换池，保证缺省参数调用完全向后兼容。
+    phrases_loader:
+        角色交互台词读取器 ``character_id -> dict | None``；缺省延迟调用
+        :func:`pet.catalog.character_interaction_phrases`。碰撞时优先使用角色包
+        的 ``collision.pairs.<对方id>[mood]``，其次组合双方
+        ``collision[mood]`` 单人台词，再回退旧版鱼猫经典池，最后通用池。
     """
 
     def __init__(
@@ -431,6 +495,7 @@ class DualPetInteractionEngine:
         chase_bicker_prob: float = COLLISION_BICKER_CHASE_PROB,
         clock: Callable[[], float] = time.monotonic,
         rng: Optional[Any] = None,
+        phrases_loader: Optional[Callable[[str], Mapping[str, Any] | None]] = None,
     ) -> None:
         self.enabled = bool(enabled)
         self.collision_cooldown = _clamp_seconds(
@@ -452,6 +517,7 @@ class DualPetInteractionEngine:
         valid_rng = rng is not None and callable(getattr(rng, "random", None))
         self._rng_explicit = bool(valid_rng)
         self._rng = rng if valid_rng else random.Random()
+        self.phrases_loader = phrases_loader if callable(phrases_loader) else None
         # 冷却记账
         self._collision_last: Dict[Tuple[int, int], float] = {}
         self._agent_last: Dict[Tuple[str, str], float] = {}
@@ -531,6 +597,81 @@ class DualPetInteractionEngine:
         except (TypeError, ValueError):
             return (id(slot_a), id(slot_b))
 
+    # ------------------------------------------------------------ 角色包台词
+    def _load_character_phrases(
+        self, character_id: str, *, include_builtin: bool = True
+    ) -> Optional[Mapping[str, Any]]:
+        """延迟读取某角色包的交互台词；缺省 loader 在调用时才解析 catalog。"""
+        loader: Any = self.phrases_loader
+        if loader is None:
+            try:
+                if include_builtin:
+                    data = catalog.character_interaction_phrases(character_id)
+                else:
+                    data = catalog.character_interaction_phrases(
+                        character_id, include_builtin=False
+                    )
+            except Exception:      # noqa: BLE001
+                return None
+            return data if isinstance(data, Mapping) else None
+        if not callable(loader):
+            return None
+        try:
+            data = loader(character_id)
+        except Exception:          # noqa: BLE001 - 台词包损坏不得影响互动可用性
+            return None
+        return data if isinstance(data, Mapping) else None
+
+    @staticmethod
+    def _pair_entries(collision: Any, other_id: str, mood: str) -> List[Tuple[str, str]]:
+        pairs = _lookup_ci(collision, "pairs")
+        if not isinstance(pairs, Mapping):
+            return []
+        moods = None
+        for raw_key, value in pairs.items():
+            if isinstance(raw_key, str) and raw_key.strip().lower() == other_id:
+                moods = value
+                break
+        if not isinstance(moods, Mapping):
+            return []
+        return _clean_phrase_pairs(_lookup_ci(moods, mood))
+
+    def _package_collision_exchanges(
+        self,
+        id_a: str,
+        id_b: str,
+        phrases_a: Optional[Mapping[str, Any]],
+        phrases_b: Optional[Mapping[str, Any]],
+        mood: str,
+    ) -> Optional[Tuple[Tuple[Tuple[str, str], ...], str]]:
+        """按角色包为某语气构造 (槽位A台词, 槽位B台词) 轮换池与游标键。"""
+        collision_a = _lookup_ci(phrases_a, "collision")
+        collision_b = _lookup_ci(phrases_b, "collision")
+        # 1) 任一方角色包的成对台词（A 的包优先，随后 B 的包）
+        pairs_a = self._pair_entries(collision_a, id_b, mood)
+        if pairs_a:
+            return tuple(pairs_a), "pkg:pair:%s->%s:%s" % (id_a, id_b, mood)
+        pairs_b = self._pair_entries(collision_b, id_a, mood)
+        if pairs_b:
+            exchanges = tuple((other, mine) for mine, other in pairs_b)
+            return exchanges, "pkg:pair:%s->%s:%s" % (id_b, id_a, mood)
+        # 2) 双方各自 collision[mood] 单人台词组合成一唱一和
+        pool_a = _clean_phrase_pool(_lookup_ci(collision_a, mood))
+        pool_b = _clean_phrase_pool(_lookup_ci(collision_b, mood))
+        if pool_a and pool_b:
+            if id_a == id_b and len(pool_a) > 1:
+                pool_b = pool_a[1:] + pool_a[:1]
+            count = max(len(pool_a), len(pool_b))
+            exchanges = tuple(
+                (pool_a[index % len(pool_a)], pool_b[index % len(pool_b)])
+                for index in range(count)
+            )
+            cursor_key = "pkg:single:%s:%s" % (
+                "+".join(sorted({id_a, id_b})), mood
+            )
+            return exchanges, cursor_key
+        return None
+
     # ------------------------------------------------------------ 碰撞互动
     def on_collision(
         self,
@@ -601,7 +742,28 @@ class DualPetInteractionEngine:
             else:
                 pool_name = mood
 
-        if (fish_a and cat_b) or (fish_b and cat_a):
+        norm_a = _normalize_id(char_a)
+        norm_b = _normalize_id(char_b)
+        is_classic_fish_cat = (fish_a and cat_b) or (fish_b and cat_a)
+        phrases_a = self._load_character_phrases(
+            norm_a, include_builtin=not is_classic_fish_cat
+        )
+        phrases_b = self._load_character_phrases(
+            norm_b, include_builtin=not is_classic_fish_cat
+        )
+        candidate_moods = (pool_name,) if pool_name is not None else ("cuddle", "bicker")
+        package_picked = None
+        for mood in candidate_moods:
+            package_picked = self._package_collision_exchanges(
+                norm_a, norm_b, phrases_a, phrases_b, mood
+            )
+            if package_picked is not None:
+                break
+
+        if package_picked is not None:
+            exchanges, cursor_key = package_picked
+            text_a, text_b = self._next_line(cursor_key, exchanges)
+        elif (fish_a and cat_b) or (fish_b and cat_a):
             if pool_name is None:
                 fish_line, cat_line = self._next_line(
                     "fish_cat", _FISH_CAT_LEGACY_EXCHANGES
