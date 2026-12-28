@@ -114,6 +114,7 @@ from .slot_id import (
 from . import window_alerts
 from .context_menus.shared import (
     add_tray_action,
+    add_tray_agent_link_menu,
     animation_icon_cache_drop_library,
     release_menu_tree,
 )
@@ -5035,6 +5036,11 @@ class OverlayShell(QObject):
         # 与 legacy 托盘同口径：菜单先关、回调延到菜单关闭后执行（原生菜单跟踪
         # 会话里开窗/冒泡会被 AppKit 抑制，见 shared.run_after_menu_closed）。
         add_tray_action(menu, "桌宠设置", _open_settings_from_tray)
+        if feature_activation.is_active("agent_link"):
+            agent_link_sync = add_tray_agent_link_menu(
+                menu, self._config, self._toggle_agent_link_from_tray,
+                add_toggle=add_tray_toggle, shell=self)
+            menu.aboutToShow.connect(agent_link_sync)
         # legacy 托盘两项（app.py:3333-3343）：鼠标穿透的取消入口只有托盘/设置页，
         # 开着时桌宠点不动；开机自启此前只有右键菜单有勾选项。两项都写配置、写系统
         # 登录项，按派发契约走勾选版助手。
@@ -5112,6 +5118,41 @@ class OverlayShell(QObject):
                 action.setChecked(bool(value))
             except RuntimeError:
                 continue  # 菜单已销毁（wrapper 失效）：跳过
+
+    def _toggle_agent_link_from_tray(self, agent_key: str, on: bool, action=None) -> None:
+        """托盘全局监听器开关：与 SpriteMenuFacade.toggle_agent_link 同语义。"""
+        manager = getattr(self, "agent_link_manager", None)
+        if manager is None:
+            instance = getattr(self, "_instance", None)
+            app_shell = getattr(instance, "shell", None)
+            shared = getattr(app_shell, "_shared", None)
+            manager = getattr(shared, "agent_link", None)
+            if manager is not None:
+                try:
+                    self.agent_link_manager = manager
+                except Exception:
+                    logging.debug("overlay: 回填联动管理器失败", exc_info=True)
+        if manager is not None:
+            ok = manager.set_enabled(agent_key, on)
+            if not ok:
+                if action is not None:
+                    action.blockSignals(True)
+                    action.setChecked(not on)
+                    action.blockSignals(False)
+                return
+        else:
+            ag_data = dict(self._config.get("agent_link", {}) or {})
+            ag_data[agent_key] = bool(on)
+            self._config.set("agent_link", ag_data)
+            save = getattr(self._config, "save", None)
+            if callable(save):
+                save()
+        if on:
+            try:
+                self.show_bubble(
+                    f"已开启 {agent_key.upper()} 状态联动监听～", duration_ms=4000)
+            except Exception:
+                logging.debug("overlay: 托盘联动气泡展示失败", exc_info=True)
 
     def _character_display_name(self, character_id: str) -> str:
         """解析角色显示名（优先 config 别名，兼容无该方法的轻量配置替身）。"""

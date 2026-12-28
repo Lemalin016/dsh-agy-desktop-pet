@@ -48,7 +48,7 @@ from . import updater
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
 from .context_menus.icons import vector_menu_icon
-from .context_menus.shared import add_tray_action, open_deepseek_web
+from .context_menus.shared import add_tray_action, add_tray_agent_link_menu, open_deepseek_web
 from .desktop_notify import DesktopNotification, position_stack
 from .harness_launcher import launch_harness_gui
 from .library import MovieLibrary
@@ -5245,6 +5245,20 @@ class AppShell:
             add_tray_action(menu, '快速对话（气泡）', self.instance.open_quick_chat)
             add_tray_action(menu, 'AI 设置', self.instance.open_chat_settings)
         add_tray_action(menu, '桌宠设置', self._open_settings_from_tray)
+        if feature_activation_mod.is_active("agent_link"):
+            tray_toggle_agent_link = getattr(win, "toggle_agent_link", None)
+            if not callable(tray_toggle_agent_link):
+                def tray_toggle_agent_link(key, on, action=None):
+                    ag_data = dict(self.config.get("agent_link", {}) or {})
+                    ag_data[key] = bool(on)
+                    self.config.set("agent_link", ag_data)
+                    save = getattr(self.config, "save", None)
+                    if callable(save):
+                        save()
+            agent_link_sync = add_tray_agent_link_menu(
+                menu, self.config, tray_toggle_agent_link,
+                add_toggle=add_tray_toggle, track_menu=track_menu, target=win)
+            menu.aboutToShow.connect(agent_link_sync)
 
         mouse_through = add_tray_toggle(
             menu, '鼠标穿透', bool(self.config.get('mouse_through', False)),

@@ -2330,6 +2330,10 @@ class ModernSettingsDialog(QDialog):
 
         保存按钮与直接关闭（X / Esc）共用，保证三条路径行为一致。
         """
+        # 本宠聚焦模式未挂载 autostart_check（旧页 deleteLater 已销毁）；
+        # 开机自启属程序全局设置，关闭本宠设置窗时不应对其做读写。
+        if self._is_pet_focused_mode:
+            return
         if self.autostart_check.isChecked() != self._autostart_initial:
             # set_enabled 返回 bool（enable()/disable()）；仅在明确失败时提示。
             ok = autostart_mod.set_enabled(self.autostart_check.isChecked())

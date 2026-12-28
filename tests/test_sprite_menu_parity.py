@@ -709,10 +709,11 @@ def test_menu_routes_service_semantics(tmp_path, monkeypatch):
             _find(proactive_menu, "开启主动识屏").setChecked(True)
             assert config.get("proactive_screen", {}).get("enabled") is True
             assert watcher_calls, "主动识屏开关必须让共享监视器重读配置"
-        # Agent 联动 → 共享 manager.set_enabled
+        # Agent 联动 → 只切本宠监听的编程助手（全局监听器开关已收口到托盘）
         link_menu = _find(menu, "Agent 联动").menu()
-        _find(link_menu, "Claude Code").setChecked(True)
-        assert manager_calls == [("claude", True)]
+        _find(link_menu, "仅监听 DSH（DeepSeek Harness）").setChecked(True)
+        assert shell.get_slot_agent_source(0) == "dsh"
+        assert manager_calls == [], "桌宠右键不得再切全局监听器"
         # 网络信息 → AppShell.open_network_info（进程级弹窗，与作用对象无关）
         _require(menu, "网络信息").trigger()
         assert "open_network_info" in [call[0] for call in instance.shell.calls]
@@ -736,6 +737,62 @@ def test_menu_agent_link_rolls_back_when_manager_refuses(tmp_path):
         action.setChecked(True)
         facade.toggle_agent_link("claude", True, action)
         assert action.isChecked() is False
+    finally:
+        shell._delete_runtime_marker()
+
+
+def test_tray_agent_link_routes_to_manager_and_rolls_back(tmp_path):
+    """托盘「Agent 联动」全局监听器 → manager.set_enabled（失败回滚勾选，弹出仅同步）。"""
+    shell, _instance, config = _make_overlay(tmp_path)
+    calls: list[tuple] = []
+    allow = {"ok": False}
+
+    class _M:
+        def set_enabled(self, key, on):
+            calls.append((key, on))
+            return allow["ok"]
+
+    try:
+        shell.agent_link_manager = _M()
+        cfg = dict(config.get("agent_link", {}) or {})
+        cfg["claude"] = False
+        config.set("agent_link", cfg)
+        shell._refresh_tray_menu()
+        menu = shell.tray.contextMenu()
+        assert menu is not None
+        sub = _find(menu, "Agent 联动").menu()
+        claude = _find(sub, "Claude Code")
+        assert claude.isChecked() is False
+
+        # 弹出前同步只改看相，不触发副作用
+        cfg["dsh"] = True
+        config.set("agent_link", cfg)
+        menu.aboutToShow.emit()
+        app.processEvents()
+        assert _find(sub, "DeepSeek Harness (DSH)").isChecked() is True
+        assert calls == []
+
+        # 拒绝路径：延迟派发到菜单关闭后，set_enabled 返回 False → 勾选回滚
+        claude.trigger()
+        assert claude.isChecked() is True
+        assert calls == [], "托盘开关副作用必须延到菜单关闭后"
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not calls:
+            app.processEvents()
+            time.sleep(0.01)
+        assert calls == [("claude", True)]
+        assert claude.isChecked() is False, "set_enabled 返回 False 必须回滚勾选"
+
+        # 成功路径：同样路由到 manager.set_enabled
+        calls.clear()
+        allow["ok"] = True
+        claude.trigger()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not calls:
+            app.processEvents()
+            time.sleep(0.01)
+        assert calls == [("claude", True)]
+        assert claude.isChecked() is True
     finally:
         shell._delete_runtime_marker()
 

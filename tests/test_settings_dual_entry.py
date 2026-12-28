@@ -331,3 +331,102 @@ def test_pet_focused_settings_shows_three_tabs_agent_source_and_handoff_to_tray(
     assert pending is not None
     assert pending["command"] == cmd.CMD_APPLY_PET_SETTINGS
     assert "0-0" in (pending.get("targets") or ())
+
+
+def test_pet_focused_close_skips_globals_autostart_and_saves_pet_config_quietly(
+    tmp_path: Path, monkeypatch
+):
+    """回归：本宠聚焦模式点 × 关窗不得读写全局开机自启，更不许误弹错误框。
+
+    本宠聚焦模式未挂载 autostart 行，旧页 deleteLater 后 ``autostart_check`` 的 C++ 对象
+    已销毁；落盘成功后关闭闸门调用 ``_apply_autostart`` 去读它会抛 RuntimeError，被闸门
+    兜成「开机自启设置失败」弹窗。守卫后应跳过自启、返回 CLOSE_SAVED、零弹窗、本宠改动落盘。
+    """
+    import pet.modern_settings_dialog as settings_mod
+    from pet import settings_close_flow
+
+    app = _qapp()
+    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    config_dir = _seed_profiles(tmp_path)
+
+    popups: list[str] = []
+
+    class _RecordingMessageBox:
+        class Icon:
+            Warning = 0
+
+        class ButtonRole:
+            AcceptRole = 0
+            DestructiveRole = 1
+
+        def __init__(self, *args, **kwargs):
+            popups.append("ctor")
+
+        def setIcon(self, *args, **kwargs):
+            pass
+
+        def setWindowTitle(self, *args, **kwargs):
+            pass
+
+        def setText(self, *args, **kwargs):
+            pass
+
+        def setInformativeText(self, *args, **kwargs):
+            pass
+
+        def addButton(self, *args, **kwargs):
+            return object()
+
+        def setDefaultButton(self, *args, **kwargs):
+            pass
+
+        def setEscapeButton(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            popups.append("exec")
+            return 0
+
+        def clickedButton(self):
+            return None
+
+        def deleteLater(self):
+            pass
+
+        @staticmethod
+        def warning(*args, **kwargs):
+            popups.append("warning")
+
+    monkeypatch.setattr(settings_close_flow, "QMessageBox", _RecordingMessageBox)
+    monkeypatch.setattr(settings_mod, "QMessageBox", _RecordingMessageBox)
+    set_enabled_calls: list[bool] = []
+    monkeypatch.setattr(
+        settings_mod.autostart_mod,
+        "set_enabled",
+        lambda enabled: set_enabled_calls.append(enabled) or True,
+    )
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    dlg = settings_mod.ModernSettingsDialog(
+        _slot_cfg(tmp_path, "0-0"), include_ai=True, settings_scope="pet"
+    )
+    try:
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+        with pytest.raises(RuntimeError):
+            dlg.autostart_check.isChecked()  # 未挂载页的自启开关已被 deleteLater 真正销毁
+
+        dlg.agent_source_select.setCurrentData("agy")
+        dlg.drop_gravity_check.setChecked(False)
+
+        assert settings_close_flow.save_before_close(dlg) == settings_close_flow.CLOSE_SAVED
+        assert popups == [], f"本宠关窗不应弹出任何错误/警告框：{popups}"
+        assert set_enabled_calls == [], "本宠聚焦模式关窗不得读写全局开机自启"
+    finally:
+        dlg.close()
+        app.processEvents()
+
+    p00 = pet_profiles.read_slot_profile(config_dir, "0-0")
+    assert p00.data["agent_source"] == "agy"
+    assert p00.data["drop_gravity"] is False

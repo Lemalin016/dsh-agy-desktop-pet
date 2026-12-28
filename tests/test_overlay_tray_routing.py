@@ -84,9 +84,9 @@ def _submenus(menu) -> dict:
 
 
 def _pet_submenus(menu) -> dict:
-    """只取逐只子菜单（排除顶层「召唤桌宠」功能菜单）。"""
+    """只取逐只子菜单（排除顶层功能子菜单「召唤桌宠」「Agent 联动」）。"""
     return {label: sub for label, sub in _submenus(menu).items()
-            if label != SPAWN_MENU_LABEL}
+            if label not in (SPAWN_MENU_LABEL, "Agent 联动")}
 
 
 def _action(menu, label: str):

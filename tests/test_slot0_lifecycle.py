@@ -85,7 +85,8 @@ def test_tray_close_of_the_only_pet_keeps_process_tray_and_services(tmp_path, mo
                           if a.text() == '召唤桌宠')
         assert 'dsh1' in [a.text() for a in spawn_menu.actions()]
         assert not [a for a in menu.actions()
-                    if a.menu() is not None and a.text() != '召唤桌宠'], \
+                    if a.menu() is not None
+                    and a.text() not in ('召唤桌宠', 'Agent 联动')], \
             '不许留空逐只菜单'
     finally:
         shell.stop()

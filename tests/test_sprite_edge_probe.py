@@ -857,3 +857,68 @@ def test_overlay_return_corner_cancels_active_probe_session(tmp_path, entry):
         if menu is not None:
             menu.close()
         shell._delete_runtime_marker()
+
+
+def test_drop_gravity_upper_edge_release_peeks_instead_of_falling():
+    """开启物理下落（drop_gravity）时，拎到屏幕靠上的左右边缘附近静止松手应贴边探头，
+    而不是直接下落；中段松手、高速甩出或探头关闭时仍保持下落/抛掷。"""
+    from pet.pet_sprite import INTERACTION_NORMAL, INTERACTION_THROWN
+    from pet.sprite_edge_probe import EDGE_DROP_SNAP_PX
+
+    clock = FakeClock()
+    world = SpriteEdgeProbeWorld(FakeConfig(edge_probe_enabled=True), BOUNDS, clock=clock)
+
+    # 1. 高处贴左缘附近（距离左缘 16px <= EDGE_DROP_SNAP_PX）低速松手（零初速 THROWN）
+    #    → 取消下落，贴齐左缘并保持 y，推进后进入 PEEKING
+    left = _sprite((16.0, 120.0))
+    left.drop_gravity = True
+    left.interaction_state = INTERACTION_THROWN
+    left.velocity = QPointF(0.0, 0.0)
+    world.on_sprite_drag_released(left)
+    assert left.interaction_state == INTERACTION_NORMAL
+    assert left.pos.x() == pytest.approx(0.0)
+    assert left.pos.y() == pytest.approx(120.0)
+    _probe_ticks(world, clock, left, EDGE_REST_SECONDS + EDGE_ENTER_MS / 1000.0 + 0.1)
+    assert world.mode_of(left) == PEEKING
+    assert world.side_of(left) == "left"
+    assert left.pos.y() == pytest.approx(120.0)
+
+    # 2. 高处贴右缘附近（距右缘 12px）低速松手 → 贴齐右缘并进入右侧 PEEKING
+    right_flush_x = float(BOUNDS.right() - LOGICAL_W + 1)
+    right = _sprite((right_flush_x - 12.0, 80.0))
+    right.drop_gravity = True
+    right.interaction_state = INTERACTION_THROWN
+    right.velocity = QPointF(0.0, 0.0)
+    world.on_sprite_drag_released(right)
+    assert right.interaction_state == INTERACTION_NORMAL
+    assert right.pos.x() == pytest.approx(right_flush_x)
+    assert right.pos.y() == pytest.approx(80.0)
+    _probe_ticks(world, clock, right, EDGE_REST_SECONDS + EDGE_ENTER_MS / 1000.0 + 0.1)
+    assert world.mode_of(right) == PEEKING
+    assert world.side_of(right) == "right"
+
+    # 3. 高速甩出（非零初速）：即使松手点在边缘附近也不得拦成探头，保持 THROWN
+    flung = _sprite((4.0, 120.0))
+    flung.drop_gravity = True
+    flung.interaction_state = INTERACTION_THROWN
+    flung.velocity = QPointF(420.0, -80.0)
+    world.on_sprite_drag_released(flung)
+    assert flung.interaction_state == INTERACTION_THROWN
+
+    # 4. 屏幕中段松手（距边缘 > EDGE_DROP_SNAP_PX）：保持 THROWN 正常下落
+    middle = _sprite((float(EDGE_DROP_SNAP_PX + 40), 120.0))
+    middle.drop_gravity = True
+    middle.interaction_state = INTERACTION_THROWN
+    middle.velocity = QPointF(0.0, 0.0)
+    world.on_sprite_drag_released(middle)
+    assert middle.interaction_state == INTERACTION_THROWN
+
+    # 5. 关闭边缘探头功能：高处贴边松手仍正常下落
+    world_off = SpriteEdgeProbeWorld(FakeConfig(edge_probe_enabled=False), BOUNDS, clock=clock)
+    disabled = _sprite((0.0, 120.0))
+    disabled.drop_gravity = True
+    disabled.interaction_state = INTERACTION_THROWN
+    disabled.velocity = QPointF(0.0, 0.0)
+    world_off.on_sprite_drag_released(disabled)
+    assert disabled.interaction_state == INTERACTION_THROWN
+
