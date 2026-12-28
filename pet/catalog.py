@@ -78,7 +78,9 @@ SCALE_STEPS = (0.5, 0.72, 0.85, 1.0)
 # ---------------------------------------------------------------- 多形象
 # 当前内置形象与未来扩展形象 ID（目录名建议使用稳定 ASCII）
 DEFAULT_CHARACTER = 'dsh1'
-CHARACTERS = ('dsh1',)
+# 安装初始默认随包携带、且开箱默认打开的角色集合（顺序即置顶顺序）
+DEFAULT_STARTER_CHARACTERS = ('dsh1', 'gemini')
+CHARACTERS = DEFAULT_STARTER_CHARACTERS
 MANIFEST_FILENAME = 'manifest.json'
 # videos 下的分类子目录
 DIR_IDLE = 'idle'
@@ -453,9 +455,10 @@ def list_available_characters() -> list[str]:
                 if cid not in seen:
                     seen.add(cid)
                     ids.append(cid)
-    if DEFAULT_CHARACTER in ids:
-        ids.remove(DEFAULT_CHARACTER)
-        ids.insert(0, DEFAULT_CHARACTER)
+    pinned = [cid for cid in DEFAULT_STARTER_CHARACTERS if cid in ids]
+    if pinned:
+        rest = [cid for cid in ids if cid not in pinned]
+        ids = pinned + rest
     return ids
 
 

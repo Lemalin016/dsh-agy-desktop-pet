@@ -1423,19 +1423,21 @@ class OverlayShell(QObject):
         from . import pet_profiles
 
         config_dir = self._spawn_config_dir()
+        active_set = None
+        slot0_unusable = False
         if config_dir:
             migration = pet_profiles.migrate_slot0_profile(config_dir)
             # 与 AppShell 同一口径（ops D2）：``target-corrupt`` 只牵连 slot0 这一份档案
             # → 该槽不复活，别的照常；其余非 ok 状态（源配置坏了/备份失败/锁超时）
             # 涉及全局面，照旧硬失败。两处判据必须同源，否则两个入口对同一次事故
             # 给出不同处置（一个降级、一个炸）。
-            slot0_unusable = False
             if not migration.ok:
                 if not migration.slot_only_problem:
                     raise RuntimeError(str(migration))
                 slot0_unusable = True
             pet_profiles.migrate_active_set(config_dir)
-            remembered = list(pet_profiles.load_active_set(config_dir).slots)
+            active_set = pet_profiles.load_active_set(config_dir)
+            remembered = list(active_set.slots)
             if slot0_unusable:
                 remembered = [n for n in remembered if n != 0]
             # 历史同角色多余主槽旧档：保留编号最小主槽，删除其余非活跃重复档。
@@ -1450,6 +1452,8 @@ class OverlayShell(QObject):
             self._spawn_slot(0)
         # 4.2b：按活跃宠清单复活子肥鱼（D5：依据是运行时清单，不是 slot 配置存在）
         self._restore_spawned_pets()
+        # 全新安装开箱默认打开初始双宠（dsh1 + gemini，前提是对应角色资源已就绪）
+        self._spawn_starter_pets(config_dir, active_set, slot0_unusable=slot0_unusable)
         # 主宿主的投喂控制器在 ``_create_host`` 时就挂上了（那时还没有主宠，落点
         # 兜底对象是 None）；宠复活/生成之后再挂一次，把"落点退回主宠"这一路补上。
         self._bind_feeding(self._main_host)
@@ -6835,6 +6839,71 @@ class OverlayShell(QObject):
         # 错开之后越过这块屏的右缘：落回这块屏的右下角（活动区是整桌面，越界
         # 会把它生到隔壁屏上去——"新宠自主宠向右错开"只在同一块屏内成立）
         return self._default_corner_pos(bounds, sprite.rect())
+
+    def _place_starter_beside_main(self, sprite, index: int) -> None:
+        """开箱默认双宠并排站位：若与主宠重叠且主宠左侧有空间，向左错开摆放。"""
+        if self.sprite is None or sprite is None or sprite is self.sprite:
+            return
+        main_body = self.sprite.body_rect()
+        body = sprite.body_rect()
+        if not main_body.intersects(body):
+            return
+        screen = self._screen_of_sprite(sprite)
+        bounds = self._screen_rect(screen)
+        offset = QPointF(body.x() - sprite.rect().x(),
+                         body.y() - sprite.rect().y())
+        pos_left = QPointF(
+            main_body.x() - body.width() - 24 * max(1, index) - offset.x(),
+            main_body.y() - offset.y(),
+        )
+        proposed_left = QRectF(
+            pos_left.x() + offset.x(), pos_left.y() + offset.y(),
+            body.width(), body.height(),
+        )
+        if QRectF(bounds).contains(proposed_left):
+            sprite.set_pos(pos_left)
+
+    def _spawn_starter_pets(self, config_dir, active_set, *,
+                            slot0_unusable: bool = False) -> None:
+        """全新安装开箱默认打开初始角色组（dsh1 + gemini）。
+
+        仅当 ``overlay-active-pets.json`` 缺失（``status == "missing"``，用户尚未
+        落盘任何活跃集合）、主宠正常就绪且对应角色素材真实可用时生效；一旦用户
+        关闭或增删过桌宠，盘上已有活跃集合文件，后续启动严格按用户集合恢复。
+        """
+        if (not config_dir or active_set is None
+                or active_set.status != "missing"
+                or slot0_unusable or self.sprite is None):
+            return
+        from . import pet_profiles
+
+        available = set(catalog.list_available_characters())
+        existing_chars = {
+            str(self._sprite_config(s).get("character") or catalog.DEFAULT_CHARACTER)
+            for s in self._all_sprites()
+        }
+        for idx, cid in enumerate(catalog.DEFAULT_STARTER_CHARACTERS[1:], start=1):
+            if cid not in available or cid in existing_chars:
+                continue
+            try:
+                slot = pet_profiles.allocate_main_slot_for_character(
+                    config_dir, cid, active_slots=self._remembered_active)
+            except pet_profiles.CapacityFullError:
+                logging.warning("overlay: 初始角色 %s 无可用主槽，跳过开箱打开", cid)
+                continue
+            if slot in self._remembered_active:
+                continue
+            had_geometry = bool(overlay_spawn_state.read_slot_geometry(config_dir, slot))
+            try:
+                self._spawn_slot(slot, character_id=cid)
+            except Exception:
+                logging.warning("overlay: 开箱打开初始角色 %s 失败，保持已打开桌宠",
+                                cid, exc_info=True)
+                continue
+            if not had_geometry:
+                self._place_starter_beside_main(self._sprite_for_slot(slot), idx)
+            self._remembered_active.append(slot)
+            existing_chars.add(cid)
 
     def _restore_spawned_pets(self) -> None:
         """D5：启动恢复依据 = 活跃宠清单（**不是** slot 配置存在）。
