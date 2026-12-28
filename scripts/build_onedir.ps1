@@ -406,6 +406,7 @@ if (-not $SkipBuild) {
         @charData `
         --add-data "assets\big_blue_fat_fish;assets\big_blue_fat_fish" `
         --add-data "pet\persona_presets;pet\persona_presets" `
+        --add-data "pet\interaction_phrases;pet\interaction_phrases" `
         --add-data "pet\self_talk_presets;pet\self_talk_presets" `
         --add-data "pet\menu_templates;pet\menu_templates" `
         @chatData `

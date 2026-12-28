@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from . import autostart as autostart_mod
 from . import catalog
+from . import persona_phrases
 from . import self_talk as self_talk_mod
 from .agent_link import AgentLinkManager
 from .music.lyric_controller import (
@@ -345,6 +346,10 @@ def build_pet_controls(host) -> None:
     host.slingshot_check = ToggleSwitch(host)
     host.slingshot_check.setChecked(bool(host.config.get("slingshot_enabled", True)))
 
+    # 桌宠堆堆乐开关
+    host.pet_stacking_check = ToggleSwitch(host)
+    host.pet_stacking_check.setChecked(bool(host.config.get("pet_stacking_enabled", True)))
+
     # 多开碰撞设置
     host.collision_enabled_check = ToggleSwitch(host)
     host.collision_enabled_check.setChecked(bool(host.config.get("collision_enabled", True)))
@@ -598,8 +603,9 @@ def build_pet_controls(host) -> None:
     agent_link_cfg = host.config.get("agent_link", {})
 
     host.dialogue_mode_select = ModernSelect(host, width=190)
-    for label, value in (("默认模式", "legacy"), ("鲸鱼娘女仆模式", "whale_maid"), ("自定义台词", "custom")):
-        host.dialogue_mode_select.addItem(label, value)
+    for mode in persona_phrases.available_builtin_modes():
+        host.dialogue_mode_select.addItem(persona_phrases.builtin_mode_label(mode), mode)
+    host.dialogue_mode_select.addItem("自定义台词", "custom")
     host.dialogue_mode_select.setCurrentData(str(host.config.get("dialogue_mode", "legacy") or "legacy"))
     # 统一预设：global 层是编辑区默认面（flat 旧结构 = global；双层取 global）
     configured_phrases = host.config.get("dialogue_phrases", {})

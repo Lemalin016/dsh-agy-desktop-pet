@@ -146,6 +146,7 @@
 
 ## PR 报告存档
 
+- [角色包去硬编码与「桌宠堆堆乐」互动玩法（2026-12-28）](PR-REPORT-PET-STACKING-2026-12-28.md)：Step 1 清除角色硬编码并建立 `catalog` 统一元数据契约；Step 2 新增零 Qt 物理内核 `pet/sprite_stack.py` 与合成窗桥接 `pet/sprite_stack_bridge.py`（悬停叠塔、抽积木、上重下轻晃动、撞顶塌方、疲劳散开）；Step 3 落地 8 位 AI 娘内置 `pet/interaction_phrases/*.json` 纯文件回退链、5 个轻量 WAV 音效与异步播放器 `pet/sprite_stack_sound.py`（零 `QtMultimedia`）、以及全局热生效设置开关 `pet_stacking_enabled`（默认开，关闭自动解散现有叠塔）。改堆堆乐物理/桥接、角色包扩展元数据、内置交互台词预置或 `pet_stacking_enabled` 时必读。
 - [按角色自言自语预设（方案 A）、菜单彩蛋门控与全量 79 条失败清零验收（2026-12-24）](PR-REPORT-SELF-TALK-PRESETS-AND-FULL-VERIFY-2026-12-24.md)：新增零 Qt 模块 `pet/self_talk.py`（9 份外置预设 JSON、角色包 manifest 覆写与 `self_talk_images/` 自动发现、每宠键 `self_talk_by_character` 与老配置无损迁移）及 `pet/character_easter_egg.py`（`dsh1` 保留菜单彩蛋、他角门控隐藏并留扩展口），清零三处既有缺陷及 Wave 1/2 共 79 条基线失败，达成全仓 423 文件 `9,220 passed / 0 failed` 与 `ruff` 全绿；改自言自语预设、角色菜单彩蛋或外置帧序列测试夹具（`tests/_media_fixtures.py`）时必读。
 - [多角色平级召唤与同类繁殖改造（2026-12-22）](PR-REPORT-MULTI-CHARACTER-SUMMON-2026-12-22.md)：按方案 B 把多宠入口从「主肥鱼生小肥鱼」改为「托盘按角色统一召唤 + 桌宠右键仅召唤同类/退出其他同类」，新增不覆盖他宠档案的 `allocate_slot_for_character`、overlay 隐藏右键切换角色仅留重命名、全身份可用的「一键退出全部桌宠」与 `CMD_EXIT_ALL_PETS` 指令；改托盘/右键多宠交互、槽位分配策略或设置页「多宠召唤」区块时必读。
 - [跨屏过缝通行与落点吸附（2026-10-22）](PR-REPORT-CROSS-SCREEN-CORRIDOR-2026-10-22.md)：跨屏移动语义从 band 收窄改为「通行域=并集（含空洞）、静止域=各屏、四处收口吸附」，含侧墙低速截止、两轮 k3 盲审记录与先红后绿证据；改跨屏拖拽/抛掷物理、写 `_clamp_rects` 多矩形域、动 `snap_to_nearest_screen` 或排查「宠物停在看不见的地方」时必读。**先例**：① 语义改动要逐个收口点查吸附（落地/原地放下/落岛/弹弓取消，漏一个就是把宠钉死在空洞）；② `__init__` 里 set_pos 先于字段初始化，钳制条件必须 getattr 兜底；③ 覆盖判定用并集（QRegion）而非中心点，否则半身悬空漏判。

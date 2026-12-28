@@ -716,6 +716,7 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("drop_gravity", "静止放手下落", "松开鼠标时如果宠物几乎没移动，它不再停在半空，而是自然落下、落地静止；贴地松手不会弹起。与「拖动物理」无关：关掉拖动物理后甩出惯性依然不生效。", self.drop_gravity_check),
                     SettingRow("throw_strength", "甩出力度", "控制桌宠被甩出或弹射发射时的最大速度限制。", self.throw_strength_select),
                     SettingRow("slingshot_enabled", "弹弓弹射", "拖拽桌宠时点击右键进入蓄力瞄准，松开左键弹射飞出（Esc或右键取消）。", self.slingshot_check),
+                    SettingRow("pet_stacking_enabled", "桌宠堆堆乐", "拖拽桌宠悬停在另一只背上松手即可叠罗汉（关闭后立即解散现有叠塔）。", self.pet_stacking_check),
                     SettingRow("lock_position", "锁定位置", "桌宠固定不动，无法拖动（点击互动仍有效）。", self.lock_position_check),
                     SettingRow("shift_drag", "SHIFT+左键拖动", "开启后必须按住 SHIFT 再左键才能拖动桌宠。", self.shift_drag_check),
                 ],
@@ -1891,7 +1892,7 @@ class ModernSettingsDialog(QDialog):
                 [
                     ("动画与移动", claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
                     *settings_pet_controls.probability_sections(self, pet),
-                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
+                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "pet_stacking_enabled", "lock_position", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
                     ("多宠召唤", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
                     ("多开碰撞", collision_primary),
@@ -2388,6 +2389,7 @@ class ModernSettingsDialog(QDialog):
         self.config.set("drop_gravity", self.drop_gravity_check.isChecked())
         self.config.set("throw_strength", str(self.throw_strength_select.currentData() or "standard"))
         self.config.set("slingshot_enabled", self.slingshot_check.isChecked())
+        self.config.set("pet_stacking_enabled", self.pet_stacking_check.isChecked())
         self.config.set("collision_enabled", self.collision_enabled_check.isChecked())
         self.config.set("collision_restitution", self.collision_restitution_spin.value())
         self.config.set("collision_friction", self.collision_friction_spin.value())

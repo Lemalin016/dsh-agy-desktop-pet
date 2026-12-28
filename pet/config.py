@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
+from . import persona_phrases
 from . import self_talk as self_talk_mod
 from .island import segments as island_segments
 from .music import players as music_players
@@ -1077,7 +1078,7 @@ def _normalize_pet_profile_values(data: dict, global_by_character=None) -> None:
     data["click_sound_enabled"] = bool(data.get("click_sound_enabled", True))
     agent_source = str(data.get("agent_source") or "auto").strip().lower()
     data["agent_source"] = (
-        agent_source if agent_source in ("auto", "dsh", "agy", "none") else "auto"
+        agent_source if agent_source in ("auto", "dsh", "agy", "claude", "none") else "auto"
     )
     data["click_sound_pack"] = _clean_click_sound_pack(data.get("click_sound_pack"))
     data["click_sound_volume"] = _float_or_default(data.get("click_sound_volume"), 0.70, 0.0, 1.0)
@@ -1222,6 +1223,7 @@ class Config:
             "click_sound_pack": _default_click_sound_pack(),
             "click_sound_volume": 0.70,
             "slingshot_enabled": True,  # 弹弓弹射
+            "pet_stacking_enabled": True,  # 桌宠堆堆乐（悬停松手叠罗汉）
             "throw_strength": "standard",  # gentle / standard / strong / crazy
             "idle_low_fps_enabled": False,  # 闲置降帧（灰度默认关）：长时间无交互时动画隔帧呈现
             "idle_low_fps_threshold": 30.0,  # 闲置阈值（秒）：超过该时长无交互且窗口可见才降帧
@@ -1663,6 +1665,7 @@ class Config:
             "click_sound_pack",
             "click_sound_volume",
             "slingshot_enabled",
+            "pet_stacking_enabled",
             "throw_strength",
             "idle_low_fps_enabled",
             "idle_low_fps_threshold",
@@ -2066,7 +2069,8 @@ class Config:
         target = str(self.data.get("harness_launch_target") or "auto").strip().lower()
         self.data["harness_launch_target"] = target if target in ("auto", "service", "web", "desktop") else "auto"
         dialogue_mode = str(self.data.get("dialogue_mode") or "legacy").lower()
-        self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in {"legacy", "whale_maid", "custom"} else "legacy"
+        valid_modes = set(persona_phrases.available_builtin_modes()) | {"custom"}
+        self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in valid_modes else "legacy"
         raw_phrases = self.data.get("dialogue_phrases")
         if isinstance(raw_phrases, dict) and ("global" in raw_phrases or "agents" in raw_phrases):
             # 统一预设双层 {global: events, agents: {agent_key: events}}
@@ -2196,6 +2200,7 @@ class Config:
             self.data.get("modern_chat_card_opacity"), 84.0, 10.0, 100.0))
 
         self.data["slingshot_enabled"] = bool(self.data.get("slingshot_enabled", True))
+        self.data["pet_stacking_enabled"] = _bool_or_default(self.data.get("pet_stacking_enabled"), True)
         # 闲置降帧（性能调研 §4.3）：开关默认关（灰度）；阈值夹到 [1, 3600] 秒
         # 终审 P1-3：必须用 _bool_or_default——bool("false") is True，字符串
         # 布尔（外部手改配置/旧版导出）会被误开；与其它布尔键同规。
@@ -2480,6 +2485,7 @@ class Config:
             "agent_source",
             "dual_pet_interaction_enabled",
             "slingshot_enabled",
+            "pet_stacking_enabled",
             "throw_strength",
             "drop_gravity",
             "agent_link",

@@ -83,6 +83,16 @@ recovery
 
 ## 变更记录
 
+### 2026-12-28 — 新增全局互动开关 `pet_stacking_enabled`（桌宠堆堆乐）
+
+| 项 | 口径 |
+|---|---|
+| `setting_id` / 归属 | `pet_stacking_enabled`（全局键，归属托盘总体设置「桌宠 → 拖拽与弹射」，紧邻 `slingshot_enabled`） |
+| 默认值 / 归一化 | `True`；读盘走 `_bool_or_default(..., True)` 防字符串布尔误开 |
+| 保存与生效语义 | 随设置页保存落盘，主进程热读（`SpriteStackController.enabled_getter`），关闭后拒绝新叠塔并在下一 tick 自动解散现有叠塔，无需重启 |
+| 音效联动 | 堆堆乐音效（`assets/sounds/stack/*.wav`）复用既有 `collision_sound_enabled` 与 `collision_sound_volume`，不额外膨胀设置项 |
+| 行数预算 | `ModernSettingsDialog` 仅 +2 行（2710 / 2722 预算内） |
+
 ### 2026-12-24 — 设置菜单双入口重构（方案 1：托盘总体设置 vs 右键本宠 3 聚焦页）
 
 本次对设置菜单实施双入口分层，彻底消除「托盘总体设置偷偷绑 `slot-0`」与「关闭单宠碰撞隐藏全局物理 4 参」两处错位：

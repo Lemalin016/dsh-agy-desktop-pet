@@ -175,6 +175,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "shift_drag",
         "show_dock_icon",
         "slingshot_enabled",
+        "pet_stacking_enabled",
         "spawn_inherit_dynamic_island",
         "spawn_inherit_size",
         "spawn_scale",
