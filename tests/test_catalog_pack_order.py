@@ -153,9 +153,9 @@ def test_list_available_characters_only_returns_existing_disk_assets(tmp_path, m
     monkeypatch.setattr(catalog, "external_character_dirs", lambda: [ext])
     assert catalog.list_available_characters() == []
 
-    # 放入外部角色包后仅列出真实存在的角色，且 DEFAULT_CHARACTER 置顶
+    # 放入外部角色包后仅列出真实存在的角色，且 DEFAULT_STARTER_CHARACTERS 按序置顶
     for cid in ("claude", "dsh1", "gemini"):
         vdir = ext / cid / "1.0.0-aboutme-640x360"
         vdir.mkdir(parents=True)
         (vdir / "character.json").write_text("{}", encoding="utf-8")
-    assert catalog.list_available_characters() == ["dsh1", "claude", "gemini"]
+    assert catalog.list_available_characters() == ["dsh1", "gemini", "claude"]
