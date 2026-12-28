@@ -910,9 +910,11 @@ def test_tab_page_last_group_can_be_top_aligned_inside_that_band(tmp_path, monke
             f"整块内容要滚，页尾留白不该是 0（标签页之外还有 {layer}px 的标签那一层）")
         assert target.card.isHidden() is False, "前提：目标是不用先展开的普通分区"
 
-        want = target.mapTo(scroll.widget(), QPoint(0, 0)).y() - 8
         next(chip for chip in _chips(bar) if chip.text() == TAB_BAND_TARGET).click()
         _settle(4)
+        # 在 jump_to 内部 adjustSize/activate 推平布局后再量目标坐标（macOS 上点击前
+        # 标签页尚未完成推平，会导致旧坐标比真实落点少一行高度，而视口顶对齐已精确到 y=8）。
+        want = target.mapTo(scroll.widget(), QPoint(0, 0)).y() - 8
         landed = scroll.verticalScrollBar().value()
         assert landed == want, (
             f"点「{TAB_BAND_TARGET}」后滚到 {landed}（目标 {want}）：滚动范围仍不够"
