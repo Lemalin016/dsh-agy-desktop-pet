@@ -822,6 +822,25 @@ def build_sprite_full_menu(shell, sprite=None) -> QMenu:
     if not facade.music_service_available:
         # 音乐服务宿主不可达 → 整组隐藏（注册表不按宿主能力过滤，在这里收口）
         _drop_music_group(menu)
+    # 「拆散叠叠乐」仅在目标宠正处于堆叠中时出现
+    target_sprite = facade.sprite
+    stack_ctrl = None
+    if target_sprite is not None and hasattr(shell, "host_for_sprite"):
+        try:
+            stack_ctrl = getattr(shell.host_for_sprite(target_sprite), "stack", None)
+        except Exception:
+            stack_ctrl = None
+    if (stack_ctrl is not None
+            and callable(getattr(stack_ctrl, "is_stacked", None))
+            and stack_ctrl.is_stacked(target_sprite)):
+        disband_action = _add_action(
+            menu,
+            "拆散叠叠乐",
+            None,
+            lambda: stack_ctrl.disband_for_sprite(target_sprite),
+            close_on_trigger=True,
+        )
+        _move_before_quit(menu, disband_action)
     # 「退出这只」只在多宠时出现（窗口侧单窗不注入该入口，只有 app.quit 语义的
     # 「退出」）——没有子肥鱼时它等价于「退出」，不重复列出
     if getattr(shell, "_spawned", None):

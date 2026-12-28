@@ -898,6 +898,12 @@ class ShellOverlayWindow(OverlayWindow):
             # 抑制点击反应与点击音效——拉直本身就是反馈
             if probe is not None and probe.on_sprite_clicked(grab):
                 return
+            stack = getattr(self, "stack", None)
+            if stack is not None and stack.on_sprite_clicked(grab):
+                squash = getattr(grab, "squash", None)
+                if callable(squash):
+                    squash()
+                return
             # M5e：点击触发黄金回旋（window.py:3356-3357 的同位置路由）。
             # 返回 True = 本次点击被效果层消费（直连模式），不再播点击反应/音效
             route_spin = getattr(self, "_click_route_spin", None)
@@ -1574,6 +1580,23 @@ class OverlayShell(QObject):
         host.collision.add_collision_listener(self._on_collision_probe)
         host.collision.add_collision_listener(self._on_collision_sound)
         host.collision.add_collision_listener(self._on_collision_dual_pet)
+        # 堆堆乐控制器（extras 首段：先同步塔内位置/倾角/解散态）
+        from .sprite_stack_bridge import SpriteStackController
+        from .sprite_stack_sound import StackSoundPlayer
+
+        stack_sound = getattr(self, "_stack_sound", None)
+        if stack_sound is None:
+            stack_sound = StackSoundPlayer(self._config)
+            self._stack_sound = stack_sound
+        host.stack = SpriteStackController(
+            QRect(host.bounds),
+            overlay=host.overlay,
+            bubble_cb=self._show_stack_bubble,
+            character_id_getter=self._sprite_character_id,
+            sound_cb=stack_sound,
+            enabled_getter=lambda: bool(self._config.get("pet_stacking_enabled", True)),
+        )
+        host.collision.add_collision_listener(host.stack.on_collision_event)
         # 边缘探头（edge_probe 移植）：tick 尾段（姿态最终写入口）；config 键
         # edge_probe_enabled（默认 False）世界内每次进入判定前热读，设置页即切即生效
         from .sprite_edge_probe import create_edge_probe_world
@@ -1583,7 +1606,7 @@ class OverlayShell(QObject):
         from .sprite_throw_egg import create_throw_egg_world
         host.throw_egg = create_throw_egg_world(
             QRect(host.bounds), probe=host.probe)
-        host.extras = [host.probe, host.throw_egg]
+        host.extras = [host.stack, host.probe, host.throw_egg]
         self._wire_host_overlay(host, host.overlay)
         self._connect_host_screen(host)
         self._bind_feeding(host)
@@ -1591,6 +1614,9 @@ class OverlayShell(QObject):
     def _wire_host_overlay(self, host, overlay) -> None:
         """把壳层的窗口回调挂到该宿主的 overlay 上（新建与换屏共用一份清单）。"""
         overlay.edge_probe = host.probe
+        overlay.stack = host.stack
+        if host.stack is not None:
+            host.stack.set_overlay(overlay)
         overlay.click_feedback = self._click_feedback
         # 点击气泡族（余额/点击自言自语）+ 点击音效：与 click_feedback 同位置注入
         overlay._on_sprite_click = self._on_sprite_click
@@ -1646,6 +1672,8 @@ class OverlayShell(QObject):
         overlay.add_sprite_removed_listener(host.behavior.forget)
         overlay.add_sprite_removed_listener(host.probe.forget)
         overlay.add_sprite_removed_listener(host.throw_egg.forget)
+        if host.stack is not None:
+            overlay.add_sprite_removed_listener(host.stack.forget)
 
     def _create_main_library(self):
         """per-pet MovieLibrary（T3）；角色素材缺失回退默认角色（口径同
@@ -5757,7 +5785,32 @@ class OverlayShell(QObject):
         probe = self._probe_of_sprite(sprite)
         if probe is not None:
             probe.on_sprite_drag_started(sprite)
+        host = self._host_of(sprite) or self._main_host
+        if host is not None and host.stack is not None:
+            host.stack.on_drag_started(sprite)
         self._relax_drag_domain(sprite)
+
+    def _sprite_character_id(self, sprite) -> str:
+        try:
+            cfg = self._sprite_config(sprite)
+            cid = cfg.get("character")
+            if cid:
+                return str(cid)
+        except Exception:
+            pass
+        lib = getattr(sprite, "library", None)
+        return str(getattr(lib, "character_id", "") or catalog.DEFAULT_CHARACTER)
+
+    def _show_stack_bubble(self, sprite, text: str) -> None:
+        if not text:
+            return
+        try:
+            host = self._sprite_host(sprite)
+            show = getattr(host, "show_bubble", None)
+            if callable(show):
+                show(str(text))
+        except Exception:
+            logging.debug("显示堆堆乐气泡失败", exc_info=True)
 
     def _probe_of_sprite(self, sprite):
         host = self._host_of(sprite) or self._main_host

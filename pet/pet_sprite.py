@@ -40,6 +40,7 @@ from .window_effects import (begin_rotation, end_rotation, rotated_region_bounds
 INTERACTION_NORMAL = "normal"
 INTERACTION_DRAG = "drag"
 INTERACTION_THROWN = "thrown"
+INTERACTION_STACKED = "stacked"
 
 # Q 弹挤压时长（口径源 window.py:665 _squash_duration_ms）
 SQUASH_DURATION_MS = 220
@@ -53,6 +54,13 @@ class PetSprite(QObject):
     # 默认让绘制/命中热路径读成一次普通属性访问——角度 0（未激活彩蛋）时
     # 不产生任何变换、不分配对象，与改造前路径同成本。
     _throw_angle = 0.0
+
+    # 堆堆乐倾角通道（度；绕帧绘制矩形中心）的惰性实例字段 + 类级默认。
+    # 与 _throw_angle 同纪律：首次写入才落到实例 __dict__；0.0 时零额外开销。
+    _stack_angle = 0.0
+
+    # 松手拦截钩子（堆堆乐引擎挂接）：None = 未挂接，行为与历史逐字相同。
+    _pre_release_hook = None
 
     # 几何记忆化（F-PERF：实机 py-spy 下 rect() 2.1% + _logical_size() 1.3%
     # GUI 线程时间）。两个字段同样是「惰性实例字段 + 类级默认」：首次写入
@@ -340,6 +348,46 @@ class PetSprite(QObject):
         r = self.rect()
         return QRect(r.x() + body.x(), r.y() + body.y(),
                      body.width(), body.height())
+
+    def stack_box_local(self) -> QRectF:
+        """堆堆乐承重框（sprite 局部逻辑坐标）。
+
+        优先读 manifest 的 ``stack_box``（逻辑 640×360 坐标）并按当前逻辑尺寸
+        比例缩放；未配置/非法时回退到身体框下半 55% 区域。
+        """
+        character_id = str(getattr(self.library, "character_id", "") or "")
+        raw_root = getattr(self.library, "geometry_root", None)
+        asset_dir = raw_root() if callable(raw_root) else raw_root
+        box = catalog.character_stack_box(character_id, asset_dir)
+        if box is not None:
+            x1, y1, x2, y2 = box
+            w, h = self._logical_size()
+            sx = w / catalog.CANVAS_W
+            sy = h / catalog.CANVAS_H
+            return QRectF(
+                x1 * sx,
+                y1 * sy,
+                max(1.0, (x2 - x1) * sx),
+                max(1.0, (y2 - y1) * sy),
+            )
+        body = self._body_local_rect()
+        bh = float(body.height())
+        return QRectF(
+            float(body.x()),
+            float(body.y()) + bh * 0.45,
+            float(body.width()),
+            bh * 0.55,
+        )
+
+    def stack_rect(self) -> QRectF:
+        """承重框（overlay 局部逻辑坐标）= 当前 pos + stack_box_local()。"""
+        local = self.stack_box_local()
+        return QRectF(
+            self.pos.x() + local.x(),
+            self.pos.y() + local.y(),
+            local.width(),
+            local.height(),
+        )
 
     def radius(self) -> float:
         """碰撞圆半径（与 Phase 0 探针同一经验系数：0.45 * min(w, h)）。"""
@@ -702,14 +750,15 @@ class PetSprite(QObject):
         # 热路径直接读惰性字段（一次属性访问，省去 property 调用；见
         # set_throw_rotation）：抛掷角为 0 时与改造前路径同成本。
         throw = self._throw_angle
-        if abs(throw) >= 1e-6:
+        stack = self._stack_angle
+        if abs(throw) >= 1e-6 or abs(stack) >= 1e-6:
             # 抛掷旋转（pet/sprite_throw_egg 彩蛋，纯加法通道）：与探头旋转同轴
             # （同一旋转中心 = 帧绘制矩形中心），两次同轴旋转的合成就是角度
             # 相加，故投影外接矩形直接按 (探头角 + 抛掷角) 算。抛掷角为 0 时
             # 不进本分支，下面保持改造前的零成本路径。
             rect = self.rect()
             return rotated_region_bounds(
-                rect, rect, self._probe_angle + throw).united(rect)
+                rect, rect, self._probe_angle + throw + stack).united(rect)
         rect = self.rect()
         if abs(self._probe_angle) < 1e-6:
             return rect
@@ -775,6 +824,25 @@ class PetSprite(QObject):
     def clear_throw_rotation(self) -> None:
         """清抛掷旋转（回正）；未激活时 no-op（幂等）。"""
         self.set_throw_rotation(0.0)
+
+    # ---------------------------------------------------------------- 堆堆乐倾角（stack）
+    @property
+    def stack_rotation(self) -> float:
+        """堆堆乐倾角（度；0.0 = 无倾角，绘制路径零额外成本）。"""
+        return float(self._stack_angle)
+
+    def set_stack_rotation(self, angle_deg: float) -> None:
+        """写入堆堆乐倾角（度，绕帧绘制矩形中心），角度变化时上报新旧脏矩形。"""
+        angle = float(angle_deg)
+        if angle == self._stack_angle:
+            return
+        old = self.paint_bounds()
+        self._stack_angle = angle
+        self._notify_dirty(old, self.paint_bounds())
+
+    def clear_stack_rotation(self) -> None:
+        """清堆堆乐倾角（回正）；未激活时 no-op（幂等）。"""
+        self.set_stack_rotation(0.0)
 
     def _begin_throw_rotation(self, painter: QPainter, angle_deg: float) -> None:
         """抛掷旋转入栈（paint 的纯加法挂载点；角度 0 时调用方不会进来）。"""
@@ -1173,6 +1241,10 @@ class PetSprite(QObject):
         self._rebuild_pixmap()
         if self._pixmap is None:
             return
+        # 堆堆乐倾角：最外层入栈（与抛掷/探头同轴同中心，角度相加）。
+        stack_angle = self._stack_angle
+        if abs(stack_angle) >= 1e-6:
+            begin_rotation(painter, self.rect(), stack_angle)
         # 抛掷旋转（pet/sprite_throw_egg 彩蛋）：先入栈（外层），原有探头旋转
         # 在内层；同一旋转中心 → 合成等价于「探头角 + 抛掷角」（paint_bounds
         # 同口径）。角度 0（非彩蛋稳态）只多一次惰性字段读取、不进任何变换，
@@ -1191,6 +1263,8 @@ class PetSprite(QObject):
             end_rotation(painter, angle)
         if abs(throw_angle) >= 1e-6:  # 与上面的 begin 配对出栈
             self._end_throw_rotation(painter, throw_angle)
+        if abs(stack_angle) >= 1e-6:  # 与上面的 begin 配对出栈
+            end_rotation(painter, stack_angle)
 
     def alpha_at(self, local: QPoint | QPointF) -> int:
         """sprite 局部**逻辑**坐标处的 alpha（0-255）。镜像已烘焙进缓存帧，无需再翻转。
@@ -1207,6 +1281,10 @@ class PetSprite(QObject):
         """
         # 热路径直接读惰性字段（一次属性访问，省去 property 调用；见
         # set_throw_rotation）：抛掷角为 0 时与改造前路径同成本。
+        stack = self._stack_angle
+        if abs(stack) >= 1e-6:
+            lw0, lh0 = self._logical_size()
+            local = unrotate_point(QPointF(local), QRect(0, 0, lw0, lh0), stack)
         throw = self._throw_angle
         if abs(throw) >= 1e-6:
             # 抛掷角参与命中逆变换（旧机 _effects_untransform 同口径：画在哪 =
@@ -1355,6 +1433,9 @@ class PetSprite(QObject):
         rvx, rvy = physics_mod.estimate_release_velocity(
             self._drag_trail, self._clock(), cap=self.throw_speed_cap)
         self._drag_trail = []
+        hook = self._pre_release_hook
+        if callable(hook) and hook(self, rvx, rvy):
+            return
         if not self.drag_physics:
             rvx, rvy = 0.0, 0.0  # 拖动物理关：原地放下（window.py 同语义）
         if math.hypot(rvx, rvy) < physics_mod.DEAD_ZONE_SPEED:

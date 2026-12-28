@@ -42,6 +42,11 @@ def build_sprite_menu(overlay, sprite, *, behavior=None) -> QMenu:
     if behavior is not None:
         poke.triggered.connect(lambda: behavior.on_sprite_clicked(sprite))
 
+    stack = getattr(overlay, "stack", None)
+    if stack is not None and callable(getattr(stack, "is_stacked", None)) and stack.is_stacked(sprite):
+        disband = menu.addAction("拆散叠叠乐")
+        disband.triggered.connect(lambda: stack.disband_for_sprite(sprite))
+
     size_menu = menu.addMenu("大小")
     group = QActionGroup(size_menu)
     group.setExclusive(True)

@@ -48,6 +48,7 @@ class ScreenHost:
         self.probe = None
         self.throw_egg = None
         self.feeding = None
+        self.stack = None
         # overlay 反查宿主：驱动器的分组仿真与鼠标路由都从这里取
         overlay.host = self
         overlay.behavior = self.behavior  # contextMenuEvent 查表点
@@ -79,7 +80,7 @@ class ScreenHost:
         for sprite in self.overlay.sprites:
             sprite.set_bounds(QRect(bounds))
             self.apply_activity(sprite)
-        for ctrl in (self.probe, self.throw_egg):
+        for ctrl in (self.stack, self.probe, self.throw_egg):
             if ctrl is not None:
                 ctrl.set_bounds(QRect(bounds))
 
