@@ -2306,7 +2306,7 @@ def test_every_action_and_key_has_single_owner():
 #: 新增菜单动作必须要么归进 features 清单、要么进这里——两边都不在就是
 #: 「漏登记 = 永不被门控」，这条守卫让它立刻红。改这份名单要带着理由改。
 CORE_MENU_ACTION_IDS = frozenset({
-    "animations_hub", "autostart", "character", "check_update", "clear_spawned_pets",
+    "animations_hub", "autostart", "rename_character", "check_update", "clear_spawned_pets",
     "deepseek_web", "drag_physics", "edge_probe", "github_project", "golden_spin",
     "hide_pet", "modern_settings", "no_move", "ojingjing", "on_top", "playback_speed",
     "quark_download", "quiet_mode", "quit", "return_corner", "size", "spawn_pet",

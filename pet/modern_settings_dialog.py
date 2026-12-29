@@ -97,9 +97,9 @@ from .menu_layout import (
     merge_default_menu_actions,
     resolve_menu_layout,
 )
-from . import settings_close_flow
+from . import settings_close_flow, settings_pet_focus, settings_tray_targets
 from .application_icon import load_application_icon
-from .settings_slot_config import route_settings_config
+from .settings_slot_config import global_config_of, route_settings_config
 from .speech_bubble import BUBBLE_STYLE_PRESETS
 from .update_settings import UpdatePage
 
@@ -274,12 +274,17 @@ class ModernSettingsDialog(QDialog):
 
     def __init__(self, config, parent=None, *, include_ai: bool = True,
                  standalone: bool = False, initial_page: str | None = None,
-                 chat_build_capable: bool | None = None):
+                 chat_build_capable: bool | None = None,
+                 settings_scope: str | None = None):
         super().__init__(parent)
-        # slot 设置页（含 #271 起的主宠页 = slot0 页）：非 per-slot 键直读**主**配置
-        #（而不是 slot 文件里的无效快照），保存时按同一分流写回。
-        # 见 pet/settings_slot_config.py 的模块 docstring。
-        config = route_settings_config(config)
+        raw_scope = str(settings_scope or "").strip().lower()
+        self._is_pet_focused_mode = raw_scope == "pet"
+        self._is_tray_overall_mode = raw_scope == "tray"
+        self.settings_scope = "tray" if self._is_tray_overall_mode else "pet"
+        self._tray_targets = None
+        # 托盘总体设置直读全局主配置（绝不偷绑 slot-0）；本宠/默认路由保持不变。
+        routed = route_settings_config(config)
+        config = global_config_of(routed) if self._is_tray_overall_mode else routed
         # 每张表单一份**独立编辑视图**（草稿 + 编辑代次基线各自一份，运行期那份保持只读）：
         # 复用运行期那份会让"旧表单钉住的代次"跨窗存活，重开设置永远存不进去。
         opener = getattr(config, "new_form_view", None)
@@ -354,6 +359,7 @@ class ModernSettingsDialog(QDialog):
         sidebar_layout.addWidget(self.sidebar, 1)
         # 全局兜底入口（命令而非偏好项，故放侧栏底部；实现在 settings_reset_defaults.py）。
         settings_reset_defaults.create_reset_button(self, sidebar_layout)
+        settings_pet_focus.install_pet_sidebar_controls(self, sidebar_layout)
         self.version_footer = QLabel(f"版本 v{__version__}", sidebar_pane)
         self.version_footer.setObjectName("settingsVersion")
         self.version_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -710,6 +716,7 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("drop_gravity", "静止放手下落", "松开鼠标时如果宠物几乎没移动，它不再停在半空，而是自然落下、落地静止；贴地松手不会弹起。与「拖动物理」无关：关掉拖动物理后甩出惯性依然不生效。", self.drop_gravity_check),
                     SettingRow("throw_strength", "甩出力度", "控制桌宠被甩出或弹射发射时的最大速度限制。", self.throw_strength_select),
                     SettingRow("slingshot_enabled", "弹弓弹射", "拖拽桌宠时点击右键进入蓄力瞄准，松开左键弹射飞出（Esc或右键取消）。", self.slingshot_check),
+                    SettingRow("pet_stacking_enabled", "桌宠堆堆乐", "拖拽桌宠悬停在另一只背上松手即可叠罗汉（关闭后立即解散现有叠塔）。", self.pet_stacking_check),
                     SettingRow("lock_position", "锁定位置", "桌宠固定不动，无法拖动（点击互动仍有效）。", self.lock_position_check),
                     SettingRow("shift_drag", "SHIFT+左键拖动", "开启后必须按住 SHIFT 再左键才能拖动桌宠。", self.shift_drag_check),
                 ],
@@ -765,7 +772,7 @@ class ModernSettingsDialog(QDialog):
                 behavior_content,
             )
         )
-        self.collision_policy_note = QLabel("碰撞参数由当前协调者桌宠的设置决定")
+        self.collision_policy_note = QLabel("碰撞物理参数对全体角色生效；碰撞开关与音效按所选对象生效")
         self.collision_policy_note.setObjectName("settingHint")
         self.collision_policy_note.setWordWrap(True)
         self.collision_policy_note.setContentsMargins(14, 0, 14, 0)
@@ -1427,14 +1434,7 @@ class ModernSettingsDialog(QDialog):
 
     def _update_collision_controls(self, enabled: bool) -> None:
         self._set_setting_rows_visible(
-            (
-                "collision_sound_enabled",
-                "collision_restitution",
-                "collision_friction",
-                "collision_mass_scale",
-                "collision_impulse_cap",
-                "collision_sound_volume",
-            ),
+            ("collision_sound_enabled", "collision_sound_volume"),
             enabled,
             dependency="collision_enabled",
         )
@@ -1826,6 +1826,12 @@ class ModernSettingsDialog(QDialog):
             layout.addStretch(1)
             return content
 
+        if self._is_pet_focused_mode:
+            settings_pet_focus.build_pet_focused_navigation(
+                self, claim=claim, page_content=page_content, old_pages=old_pages
+            )
+            return
+
         general = page_content(
             [
                 ("应用启动", claim("autostart")),
@@ -1844,15 +1850,13 @@ class ModernSettingsDialog(QDialog):
                 # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
             ]
         )
-        # 碰撞音效 2 行按 2026-09-17 定稿口径留在「桌宠」：开关紧跟碰撞开关，
-        # 音量随物理参数进「碰撞参数（高级）」。
-        collision_primary = claim("collision_enabled", "collision_sound_enabled")
+        # 碰撞开关与音效（按所选对象）与全体碰撞物理 4 参（全体角色）彻底解耦。
+        collision_primary = claim("collision_enabled", "collision_sound_enabled", "collision_sound_volume")
         collision_advanced = claim(
             "collision_restitution",
             "collision_friction",
             "collision_mass_scale",
             "collision_impulse_cap",
-            "collision_sound_volume",
         )
         _ = claim(*settings_pet_controls.probability_row_keys())
         # 音乐关联的故障恢复参数（标题格式 + 播放器路径）另立高级组：组名直说用途。
@@ -1888,7 +1892,7 @@ class ModernSettingsDialog(QDialog):
                 [
                     ("动画与移动", claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
                     *settings_pet_controls.probability_sections(self, pet),
-                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
+                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "pet_stacking_enabled", "lock_position", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
                     ("多宠召唤", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
                     ("多开碰撞", collision_primary),
@@ -1896,11 +1900,10 @@ class ModernSettingsDialog(QDialog):
                 ]
             ),
         )
-        # 「角色与素材」：角色包清单与分件下载（内容本体在 pet/character_packs_page.py，
-        # 本文件有硬行数预算，只许接线）。放最后一张标签页：进「桌宠」域默认仍是
-        # 「显示与音乐」，不把素材清单顶到最前面。
-        from .character_packs_page import build_content as _build_packs_content
-        pet.addTab("character_packs", "角色与素材", _build_packs_content(self))
+        # 「角色与素材」：懒构造（本体在 pet/character_packs_page.py，本文件有行数预算）。
+        # 默认不立即扫描/构建；首次切到该标签或 initial_page 命中时才构造。
+        from .character_packs_page import add_lazy_packs_tab as _add_packs_tab
+        _add_packs_tab(self, pet)
         # 「互动」域（2026-09-22 分页）：整页在本模块构建（settings_interaction，
         # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
         # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。
@@ -2206,6 +2209,10 @@ class ModernSettingsDialog(QDialog):
         # 域页全部装好之后再装「按区直找」：页头跳转条 + 每个分区的组描述。
         settings_page_guide.install(self)
         settings_pet_controls.restore_probability_descriptions(self)
+        if not self._is_pet_focused_mode:
+            settings_tray_targets.install_tray_targets(
+                self, explicit_tray=self._is_tray_overall_mode
+            )
 
     def _clear_search_matches(self) -> None:
         for row in self._search_rows:
@@ -2323,6 +2330,10 @@ class ModernSettingsDialog(QDialog):
 
         保存按钮与直接关闭（X / Esc）共用，保证三条路径行为一致。
         """
+        # 本宠聚焦模式未挂载 autostart_check（旧页 deleteLater 已销毁）；
+        # 开机自启属程序全局设置，关闭本宠设置窗时不应对其做读写。
+        if self._is_pet_focused_mode:
+            return
         if self.autostart_check.isChecked() != self._autostart_initial:
             # set_enabled 返回 bool（enable()/disable()）；仅在明确失败时提示。
             ok = autostart_mod.set_enabled(self.autostart_check.isChecked())
@@ -2353,6 +2364,8 @@ class ModernSettingsDialog(QDialog):
         由关闭闸门（``pet/settings_close_flow``）统一给文案与「放弃未保存的改动并关闭」
         出口（自己再弹一次就是同一件事弹两遍，且那两个出口只有闸门知道）。
         """
+        if self._is_pet_focused_mode:
+            return settings_pet_focus.write_pet_focused_config(self)
         self._write_failure = None
         menu_layout_value = self.menu_layout_editor.value()
         menu_validation = resolve_menu_layout(
@@ -2365,6 +2378,7 @@ class ModernSettingsDialog(QDialog):
                 menu_validation.diagnostics)
             return False
         self.config.reload()
+        tray_snapshot = settings_tray_targets.snapshot_main_per_pet(self)
         minimum = min(self.min_spin.value(), self.max_spin.value())
         maximum = max(self.min_spin.value(), self.max_spin.value())
         self.config.set("scale", float(self.scale_combo.currentData()))
@@ -2379,6 +2393,7 @@ class ModernSettingsDialog(QDialog):
         self.config.set("drop_gravity", self.drop_gravity_check.isChecked())
         self.config.set("throw_strength", str(self.throw_strength_select.currentData() or "standard"))
         self.config.set("slingshot_enabled", self.slingshot_check.isChecked())
+        self.config.set("pet_stacking_enabled", self.pet_stacking_check.isChecked())
         self.config.set("collision_enabled", self.collision_enabled_check.isChecked())
         self.config.set("collision_restitution", self.collision_restitution_spin.value())
         self.config.set("collision_friction", self.collision_friction_spin.value())
@@ -2639,6 +2654,7 @@ class ModernSettingsDialog(QDialog):
         # 不同才 set（未改动不碰，避免无谓写盘触发主进程 watcher）；不自己 save。
         if self._features_page is not None:
             self._features_page.write_to_config(self.config)
+        settings_tray_targets.commit_tray_targets(self, tray_snapshot)
         ok = self.config.save()
         if not ok:
             self._write_failure = settings_close_flow.failure_of(self)

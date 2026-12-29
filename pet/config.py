@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
+from . import persona_phrases
 from . import self_talk as self_talk_mod
 from .island import segments as island_segments
 from .music import players as music_players
@@ -111,7 +112,9 @@ DEFAULT_QUICK_LAUNCH_APPS = [
 # 用户旧布局里残留的该节点在此一次性剔除——否则菜单编辑器会把它一直回存成「此平台
 # 不可用」，旧入口就没有干净去向（docs/SETTINGS-CHANGE-GATES.md「旧 key/旧入口有去向」）。
 # 同名 action id 若将来重新引入，删掉这里即可。
-_MENU_LAYOUT_DROPPED_ACTIONS = frozenset({"mouse_through"})
+#: 「切换角色」入口已下线（主角色由托盘按唯一永久主槽召唤、子角色由右键「再来一只」
+#: 分配临时子槽），旧布局里残留的这两个动作 id 一并平滑剔除，不再被菜单编辑器回写。
+_MENU_LAYOUT_DROPPED_ACTIONS = frozenset({"mouse_through", "character", "switch_character"})
 
 
 def _drop_removed_menu_actions(nodes):
@@ -1033,7 +1036,7 @@ def _has_click_sound_pack(raw: dict) -> bool:
             and str(pack.get("kind") or "").strip().lower() in {"builtin", "file", "folder"})
 
 
-def _migrate_pet_profile_values(data: dict, raw: dict) -> None:
+def _migrate_pet_profile_values(data: dict, raw: dict, global_by_character=None) -> None:
     if _pet_profile_version(raw) < 2:
         data["scale"] = catalog.DEFAULT_SCALE
     if not _has_click_sound_pack(raw):
@@ -1041,10 +1044,11 @@ def _migrate_pet_profile_values(data: dict, raw: dict) -> None:
         data["click_sound_pack"] = (
             {"kind": "file", "id": "custom", "path": old_path}
             if old_path else _default_click_sound_pack())
-    data["self_talk_by_character"] = self_talk_mod.migrate_legacy_self_talk(raw)
+    data["self_talk_by_character"] = self_talk_mod.migrate_legacy_self_talk(
+        raw, global_by_character=global_by_character)
 
 
-def _normalize_pet_profile_values(data: dict) -> None:
+def _normalize_pet_profile_values(data: dict, global_by_character=None) -> None:
     from . import physics as physics_mod
 
     data["scale"] = _float_or_default(data.get("scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)
@@ -1061,8 +1065,10 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["self_talk_enabled"] = bool(data.get("self_talk_enabled", False))
     data["self_talk_speak_enabled"] = _bool_or_default(data.get("self_talk_speak_enabled"), False)
     by_char = self_talk_mod.clean_self_talk_by_character(data.get("self_talk_by_character"))
+    global_map = (global_by_character if global_by_character is not None
+                  else data.get("global_self_talk_by_character"))
     eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-        data.get("character"), by_char
+        data.get("character"), by_char, global_by_character=global_map
     )
     data["self_talk_by_character"] = by_char
     data["self_talk_texts"] = eff_texts
@@ -1072,7 +1078,7 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["click_sound_enabled"] = bool(data.get("click_sound_enabled", True))
     agent_source = str(data.get("agent_source") or "auto").strip().lower()
     data["agent_source"] = (
-        agent_source if agent_source in ("auto", "dsh", "agy", "none") else "auto"
+        agent_source if agent_source in ("auto", "dsh", "agy", "claude", "none") else "auto"
     )
     data["click_sound_pack"] = _clean_click_sound_pack(data.get("click_sound_pack"))
     data["click_sound_volume"] = _float_or_default(data.get("click_sound_volume"), 0.70, 0.0, 1.0)
@@ -1082,7 +1088,7 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["roleplay_cast"] = _clean_roleplay_text(
         data.get("roleplay_cast"), ROLEPLAY_CAST_MAX_CHARS)
     data["throw_strength"] = physics_mod.normalize_throw_strength(str(data.get("throw_strength") or "standard"))
-    data["drop_gravity"] = _bool_or_default(data.get("drop_gravity"), False)
+    data["drop_gravity"] = _bool_or_default(data.get("drop_gravity"), True)
     collision = _clean_collision_data(data)
     for key in ("collision_enabled", "collision_sound_enabled", "collision_sound_volume"):
         data[key] = collision[key]
@@ -1090,7 +1096,7 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["ffmpeg_recycle_minutes"] = 0 if recycle <= 0 else int(max(2.0, recycle))
 
 
-def normalize_pet_profile_snapshot(raw: Any) -> dict:
+def normalize_pet_profile_snapshot(raw: Any, *, global_by_character=None) -> dict:
     """纯每宠快照迁移与清洗；返回独立数据，不读盘、不构造 Config。"""
     from .pet_profiles import PER_PET_KEYS
 
@@ -1099,8 +1105,8 @@ def normalize_pet_profile_snapshot(raw: Any) -> dict:
     data = {key: defaults[key] for key in PER_PET_KEYS}
     data.update({key: copy.deepcopy(value) for key, value in raw.items()
                  if key in PER_PET_KEYS and (value is not None or key in _NULL_ACCEPTING_KEYS)})
-    _migrate_pet_profile_values(data, raw)
-    _normalize_pet_profile_values(data)
+    _migrate_pet_profile_values(data, raw, global_by_character=global_by_character)
+    _normalize_pet_profile_values(data, global_by_character=global_by_character)
     return data
 
 
@@ -1176,6 +1182,8 @@ class Config:
             "bubble_text_scale": 100,  # 气泡文字显示尺寸百分比（50~300，100 = 默认；气泡与字号一起放大）
             "self_talk_texts": list(DEFAULT_SELF_TALK_TEXTS),
             "self_talk_by_character": {},
+            "global_self_talk_by_character": {},
+            "default_pet_settings": {},
             "self_talk_image_dir": self_talk_mod.default_image_dir_for(catalog.DEFAULT_CHARACTER),
             "self_talk_bubble_style": DEFAULT_SELF_TALK_BUBBLE_STYLE,
             # Existing event wording: legacy is deliberately the default.
@@ -1190,7 +1198,7 @@ class Config:
             "cursor_hidden_passthrough": True,
             "cursor_chase_enabled": True,
             "drag_physics": False,
-            "drop_gravity": False,  # 静止放手下落：低速松手零初速受重力落地（#219，默认关=旧行为）
+            "drop_gravity": True,  # 静止放手下落：低速松手零初速受重力落地（#219；2026-12-24 起默认开）
             "lock_position": False,  # 锁定位置：桌宠不可拖动（点击仍有效）
             "shift_drag": False,  # 按住 SHIFT+左键才能拖动
             "pet_opacity": 100,  # 桌宠窗口不透明度 10-100
@@ -1215,6 +1223,7 @@ class Config:
             "click_sound_pack": _default_click_sound_pack(),
             "click_sound_volume": 0.70,
             "slingshot_enabled": True,  # 弹弓弹射
+            "pet_stacking_enabled": True,  # 桌宠堆堆乐（悬停松手叠罗汉）
             "throw_strength": "standard",  # gentle / standard / strong / crazy
             "idle_low_fps_enabled": False,  # 闲置降帧（灰度默认关）：长时间无交互时动画隔帧呈现
             "idle_low_fps_threshold": 30.0,  # 闲置阈值（秒）：超过该时长无交互且窗口可见才降帧
@@ -1622,6 +1631,8 @@ class Config:
             "self_talk_max_interval",
             "self_talk_texts",
             "self_talk_by_character",
+            "global_self_talk_by_character",
+            "default_pet_settings",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -1654,6 +1665,7 @@ class Config:
             "click_sound_pack",
             "click_sound_volume",
             "slingshot_enabled",
+            "pet_stacking_enabled",
             "throw_strength",
             "idle_low_fps_enabled",
             "idle_low_fps_threshold",
@@ -2057,7 +2069,8 @@ class Config:
         target = str(self.data.get("harness_launch_target") or "auto").strip().lower()
         self.data["harness_launch_target"] = target if target in ("auto", "service", "web", "desktop") else "auto"
         dialogue_mode = str(self.data.get("dialogue_mode") or "legacy").lower()
-        self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in {"legacy", "whale_maid", "custom"} else "legacy"
+        valid_modes = set(persona_phrases.available_builtin_modes()) | {"custom"}
+        self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in valid_modes else "legacy"
         raw_phrases = self.data.get("dialogue_phrases")
         if isinstance(raw_phrases, dict) and ("global" in raw_phrases or "agents" in raw_phrases):
             # 统一预设双层 {global: events, agents: {agent_key: events}}
@@ -2078,6 +2091,8 @@ class Config:
             self.data["dialogue_phrases"] = self._clean_phrase_events(raw_phrases)
         # 旧占位符迁移（{source}→{failureType} 等；新配置幂等 no-op）
         self._migrate_dialogue_phrase_fields(self.data.get("dialogue_phrases"))
+        self.data["global_self_talk_by_character"] = self_talk_mod.normalize_self_talk_map(
+            self.data.get("global_self_talk_by_character"))
         _normalize_pet_profile_values(self.data)
         self.data["animation_gap_seconds"] = _float_or_default(self.data.get("animation_gap_seconds"), DEFAULT_ANIMATION_GAP_SECONDS, 0.0, 3600.0)
         # 行为概率随动：四键经 normalize_behavior_probs 保证 0..100 整数且总和 100；
@@ -2185,6 +2200,7 @@ class Config:
             self.data.get("modern_chat_card_opacity"), 84.0, 10.0, 100.0))
 
         self.data["slingshot_enabled"] = bool(self.data.get("slingshot_enabled", True))
+        self.data["pet_stacking_enabled"] = _bool_or_default(self.data.get("pet_stacking_enabled"), True)
         # 闲置降帧（性能调研 §4.3）：开关默认关（灰度）；阈值夹到 [1, 3600] 秒
         # 终审 P1-3：必须用 _bool_or_default——bool("false") is True，字符串
         # 布尔（外部手改配置/旧版导出）会被误开；与其它布尔键同规。
@@ -2376,35 +2392,52 @@ class Config:
 
     def set(self, key, value):
         if key == "self_talk_texts":
-            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+            by_char, _, _ = self_talk_mod.update_character_override(
                 self.data.get("self_talk_by_character"),
                 self.data.get("character"),
                 texts=value,
             )
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character"))
             self.data["self_talk_by_character"] = by_char
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "self_talk_image_dir":
-            by_char, eff_texts, eff_image_dir = self_talk_mod.update_character_override(
+            by_char, _, _ = self_talk_mod.update_character_override(
                 self.data.get("self_talk_by_character"),
                 self.data.get("character"),
                 image_dir=value,
             )
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character"))
             self.data["self_talk_by_character"] = by_char
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "self_talk_by_character":
             by_char = self_talk_mod.clean_self_talk_by_character(value)
             eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                self.data.get("character"), by_char
+                self.data.get("character"), by_char,
+                global_by_character=self.data.get("global_self_talk_by_character")
             )
             self.data["self_talk_by_character"] = by_char
+            self.data["self_talk_texts"] = eff_texts
+            self.data["self_talk_image_dir"] = eff_image_dir
+        elif key == "global_self_talk_by_character":
+            global_map = self_talk_mod.normalize_self_talk_map(value)
+            eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                self.data.get("character"), self.data.get("self_talk_by_character"),
+                global_by_character=global_map
+            )
+            self.data["global_self_talk_by_character"] = global_map
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
         elif key == "character":
             self.data[key] = value
             eff_texts, eff_image_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                value, self.data.get("self_talk_by_character")
+                value, self.data.get("self_talk_by_character"),
+                global_by_character=self.data.get("global_self_talk_by_character")
             )
             self.data["self_talk_texts"] = eff_texts
             self.data["self_talk_image_dir"] = eff_image_dir
@@ -2430,6 +2463,8 @@ class Config:
             "self_talk_max_interval",
             "self_talk_texts",
             "self_talk_by_character",
+            "global_self_talk_by_character",
+            "default_pet_settings",
             "self_talk_duration_seconds",
             "self_talk_image_dir",
             "self_talk_image_scale",
@@ -2450,6 +2485,7 @@ class Config:
             "agent_source",
             "dual_pet_interaction_enabled",
             "slingshot_enabled",
+            "pet_stacking_enabled",
             "throw_strength",
             "drop_gravity",
             "agent_link",
@@ -2632,7 +2668,9 @@ class Config:
                         if not migration.ok:
                             raise cwl.JsonStateError(str(migration))
                         if not target.exists():
-                            values = normalize_pet_profile_snapshot(original)
+                            values = normalize_pet_profile_snapshot(
+                                original,
+                                global_by_character=original.get("global_self_talk_by_character"))
                             result = pet_profiles.write_profile_settings(
                                 self.dir, 0, {key: values[key] for key in pet_profiles.PER_PET_KEYS})
                             if not result.ok:

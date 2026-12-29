@@ -18,6 +18,10 @@ import logging
 import math
 import os
 import re
+import shutil
+import sys
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +33,9 @@ _PARTS = ("core", "extra")
 #: 否则解析阶段就拒收——不许"看不懂也照播"。
 SUPPORTED_FORMATS = frozenset({"lossless-frame-v1"})
 SUPPORTED_PIPELINES = frozenset({"white-v6", "unblend-white-v6"})
+#: 主进程单实例门锁文件名（与 ``overlay_instance_gate.LOCK_NAME`` 保持一致；
+#: 这里不导入 Qt 模块，避免纯数据层拉起 PySide6）。
+INSTANCE_LOCK_NAME = "overlay-instance.lock"
 
 
 class IndexError_(ValueError):
@@ -60,6 +67,9 @@ class CharacterIndex:
     format: str
     parts: tuple[str, ...]
     clips: tuple[ClipEntry, ...]
+    #: 安装源标记（可选；旧包/标准离线包为空串）。在线 ``aboutme-pets``
+    #: 切片产物标 ``"aboutme"``，用于放宽其天然缺失的专属动作类。
+    source: str = ""
 
     def by_name(self) -> dict[str, ClipEntry]:
         return {c.name: c for c in self.clips}
@@ -124,6 +134,13 @@ def parse_index(data) -> CharacterIndex:
     if not isinstance(parts_raw, (list, tuple)) or not parts_raw:
         raise IndexError_("parts 必须是非空数组")
     parts = tuple(_as_str(p, "parts[]") for p in parts_raw)
+    raw_source = data.get("source", "")
+    if raw_source is None:
+        source = ""
+    elif not isinstance(raw_source, str):
+        raise IndexError_(f"source 必须是字符串: {raw_source!r}")
+    else:
+        source = raw_source.strip().lower()
 
     clips_raw = data.get("clips")
     if not isinstance(clips_raw, (list, tuple)) or not clips_raw:
@@ -166,6 +183,7 @@ def parse_index(data) -> CharacterIndex:
         format=_as_str(data.get("format"), "format"),
         parts=parts,
         clips=tuple(clips),
+        source=source,
     )
 
 
@@ -190,6 +208,16 @@ def load_index(asset_dir: Path | str) -> CharacterIndex | None:
 #: core 分件必须覆盖的交互闭包（缺任何一类，桌宠的日常交互就缺一角——
 #: 「只有一个 idle、没有点击拖拽走路」的包不许通过准入，终审点名）。
 CORE_REQUIRED_CATEGORIES: tuple[str, ...] = ("idle", "move", "turn", "click", "drag")
+#: 在线 ``aboutme-pets`` 精灵图包天然不含专属 click/turn/move（运行时自动
+#: 回退 idle），也不强制 drag（兼容无「拖拽」关键词的包）；至少要有可播 idle，
+#: 其余完整性要求与标准包同尺。
+ABOUTME_SOURCE = "aboutme"
+ABOUTME_REQUIRED_CATEGORIES: tuple[str, ...] = ("idle",)
+
+
+def is_aboutme_index(index: CharacterIndex) -> bool:
+    """索引是否标记为在线 ``aboutme`` 精灵包源。"""
+    return str(getattr(index, "source", "") or "").strip().lower() == ABOUTME_SOURCE
 
 
 def core_gaps(root, index: CharacterIndex) -> list[str]:
@@ -214,7 +242,9 @@ def core_gaps(root, index: CharacterIndex) -> list[str]:
         # 空集合不能当"闭包成立"，否则 extra-only 版本会顶掉完整包（B11）。
         return ['（无 core 段）']
     present_categories = {c.category for c in core_clips}
-    for category in CORE_REQUIRED_CATEGORIES:
+    required = (ABOUTME_REQUIRED_CATEGORIES if is_aboutme_index(index)
+                else CORE_REQUIRED_CATEGORIES)
+    for category in required:
         if category not in present_categories:
             gaps.append(f'（缺 {category} 类动作）')
     for clip in core_clips:
@@ -262,6 +292,322 @@ def core_gaps(root, index: CharacterIndex) -> list[str]:
 
 
 ACTIVE_NAME = "active.json"
+
+
+# ------------------------------------------------------------------ 角色包卸载/占用
+def _version_sort_key(folder: Path) -> tuple:
+    """版本目录排序键：``<version>-<variant>-<WxH>`` 的 version 补零到 4 段。"""
+    head = folder.name.split("-", 1)[0]
+    nums: list[int] = []
+    for piece in head.split("."):
+        try:
+            nums.append(int(piece))
+        except ValueError:
+            nums.append(0)
+    while len(nums) < 4:
+        nums.append(0)
+    return (tuple(nums[:4]), folder.name)
+
+
+def _version_dirs(char_dir: Path) -> list[Path]:
+    try:
+        found = [p for p in char_dir.iterdir()
+                 if p.is_dir() and (p / INDEX_NAME).is_file()]
+    except OSError:
+        return []
+    found.sort(key=_version_sort_key)
+    return found
+
+
+def _dir_bytes(root: Path) -> int:
+    """递归统计目录下所有文件字节数（不可读条目跳过，缺失返回 0）。"""
+    total = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for name in filenames:
+                try:
+                    total += os.path.getsize(os.path.join(dirpath, name))
+                except OSError:
+                    continue
+    except OSError:
+        return total
+    return total
+
+
+def _character_id_candidates(character_id) -> list[str]:
+    """把单个 str 或 Iterable[str] 规范化为去重保序的非空 strip 列表。"""
+    if isinstance(character_id, str):
+        raw = [character_id]
+    elif isinstance(character_id, Iterable):
+        raw = list(character_id)
+    elif character_id is None:
+        raw = []
+    else:
+        raw = [character_id]
+    out: list[str] = []
+    for item in raw:
+        if item is None:
+            continue
+        text = str(item).strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def _summoned_slot_matches(config_dir: Path | str | None,
+                           character_id) -> list[tuple[int, str]]:
+    """返回活跃集合中命中候选角色的 ``(slot, 实际 character 值)`` 列表。"""
+    targets = set(_character_id_candidates(character_id))
+    if not config_dir or not targets:
+        return []
+    root = Path(config_dir)
+    try:
+        if not root.is_dir():
+            return []
+    except OSError:
+        return []
+    from . import catalog, pet_profiles
+
+    try:
+        active = pet_profiles.load_active_set(root)
+        slots = sorted({int(slot) for slot in active.slots})
+    except Exception:  # noqa: BLE001 - 活跃集合损坏/不可读按无活跃处理
+        return []
+    out: list[tuple[int, str]] = []
+    for slot in slots:
+        try:
+            profile = pet_profiles.read_slot_profile(root, slot)
+        except Exception:  # noqa: BLE001
+            continue
+        if profile.status not in ("ok", "missing"):
+            continue
+        data = profile.data if isinstance(profile.data, dict) else {}
+        current = str(data.get("character") or "").strip() or catalog.DEFAULT_CHARACTER
+        if current in targets:
+            out.append((slot, current))
+    return out
+
+
+def summoned_slots_for_character(config_dir: Path | str | None,
+                                 character_id: str | Iterable[str]) -> list[int]:
+    """返回活跃集合中当前正在使用任一候选角色的有序 slot 列表。
+
+    ``character_id`` 兼容单个 ``str``（旧的调用口径）与 ``Iterable[str]``
+    （目录名/包内 id 漂移时一次匹配多个候选）；匹配前统一 strip。
+    """
+    return [slot for slot, _current in _summoned_slot_matches(config_dir, character_id)]
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """安全探测 PID 是否存活；PID 不存在/非法返回 False，权限不足按存活处理。
+
+    Windows 下绝不调用 ``os.kill(pid, 0)``：``0 == signal.CTRL_C_EVENT``，
+    会向同控制台进程组发送 Ctrl-C（直接杀掉自己或测试进程）。改用
+    ``OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`` + ``GetExitCodeProcess``。
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_ACCESS_DENIED = 5
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _is_main_pet_running(config_dir: Path) -> bool:
+    """只读检查主桌宠单实例锁：锁存在且记录的 PID 存活 → True。"""
+    if not config_dir:
+        return False
+    try:
+        lock_path = Path(config_dir) / INSTANCE_LOCK_NAME
+        if not lock_path.is_file():
+            return False
+        raw = lock_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in raw.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            pid = int(text)
+        except ValueError:
+            return False
+        return _pid_is_alive(pid)
+    return False
+
+
+def pack_disk_usage_bytes(version_dir: Path | str) -> int:
+    """版本目录总字节数；若它是该角色最后一个版本则额外计入同级 ``frameseq/``。"""
+    version_dir = Path(version_dir)
+    total = _dir_bytes(version_dir)
+    char_dir = version_dir.parent
+    others = [p for p in _version_dirs(char_dir) if p.name != version_dir.name]
+    if not others:
+        total += _dir_bytes(char_dir / "frameseq")
+    return total
+
+
+def uninstall_pack(version_dir: Path | str, *,
+                   config_dir: Path | str | None = None,
+                   wait_exit_s: float = 5.0) -> dict:
+    """安全卸载一个角色包版本目录（绝不触碰 config.json / config-slot-N.json）。
+
+    - 只接受含 ``character.json`` 的版本目录；
+    - 若是该角色活动包或最后一个版本：查询正在使用该角色的已召唤 slot，
+      传了 ``config_dir`` 时通过指令通道请主进程退出这些桌宠并短轮询等待
+      清空（释放文件句柄）；
+    - 删除版本目录；若 ``active.json`` 指向它：有剩余合法版本则切到最新，
+      否则清掉 ``active.json``、同级 ``frameseq/`` 缓存与已空的角色目录。
+    """
+    version_dir = Path(version_dir)
+    index_path = version_dir / INDEX_NAME
+    if not version_dir.is_dir() or not index_path.is_file():
+        raise FileNotFoundError(
+            f"拒绝卸载：目录缺少 {INDEX_NAME}（不是有效角色包目录）: {version_dir}")
+    folder_name = version_dir.name
+    char_dir = version_dir.parent
+    candidate_ids: list[str] = []
+
+    def _add_candidate(value) -> None:
+        text = str(value or "").strip()
+        if text and text not in candidate_ids:
+            candidate_ids.append(text)
+
+    _add_candidate(char_dir.name)
+    cid = char_dir.name
+    try:
+        doc = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = None
+    if isinstance(doc, dict):
+        raw_id = doc.get("id")
+        if isinstance(raw_id, str) and raw_id.strip():
+            cid = raw_id.strip()
+            _add_candidate(raw_id)
+
+    active_path = char_dir / ACTIVE_NAME
+    try:
+        active_doc = json.loads(active_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        active_doc = None
+    active_use = (active_doc.get("use")
+                  if isinstance(active_doc, dict) else None)
+    is_active = isinstance(active_use, str) and active_use.strip() == folder_name
+    other_versions = [p for p in _version_dirs(char_dir)
+                      if p.name != folder_name]
+    is_last_version = not other_versions
+
+    exited_slots: list[int] = []
+    if config_dir is not None and (is_active or is_last_version):
+        matches = _summoned_slot_matches(config_dir, candidate_ids)
+        slots = [slot for slot, _current in matches]
+        if matches:
+            target_cids: list[str] = []
+            for _slot, match_cid in matches:
+                if match_cid not in target_cids:
+                    target_cids.append(match_cid)
+            from . import overlay_settings_command
+
+            send_failed = False
+            for target_cid in target_cids:
+                try:
+                    sent = overlay_settings_command.write_command(
+                        config_dir, overlay_settings_command.CMD_EXIT_CHARACTER,
+                        character=target_cid)
+                except Exception:  # noqa: BLE001 - 通知失败必须按失败处理
+                    logging.getLogger(__name__).exception(
+                        "无法写入退出角色指令: %s", target_cid)
+                    sent = False
+                if not sent:
+                    send_failed = True
+                    logging.getLogger(__name__).warning(
+                        "无法通知桌宠退出角色 %s（槽位 %s）", target_cid, slots)
+            if send_failed:
+                if _is_main_pet_running(config_dir):
+                    raise RuntimeError(
+                        "无法通知运行中的桌宠退出该角色，已中止卸载")
+                logging.getLogger(__name__).warning(
+                    "主进程未运行且通知失败（离线态），允许继续删除角色 %s", cid)
+            else:
+                deadline = time.monotonic() + max(0.0, float(wait_exit_s))
+                remaining = summoned_slots_for_character(config_dir, candidate_ids)
+                while remaining and time.monotonic() < deadline:
+                    time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+                    remaining = summoned_slots_for_character(config_dir, candidate_ids)
+                if remaining:
+                    if _is_main_pet_running(config_dir):
+                        raise RuntimeError(
+                            "运行中的桌宠未能在限定时间内退出该角色，"
+                            "已中止卸载，请手动退出后再试")
+                    logging.getLogger(__name__).warning(
+                        "主进程未运行（离线态），仍有槽位 %s 占用角色 %s，"
+                        "按离线卸载继续删除目录", remaining, cid)
+                exited_slots = [slot for slot in slots if slot not in remaining]
+
+    freed_bytes = pack_disk_usage_bytes(version_dir)
+    shutil.rmtree(version_dir)
+
+    active_switched_to = None
+    if is_active:
+        remaining = [p for p in _version_dirs(char_dir)
+                     if p.name != folder_name]
+        if remaining:
+            latest = max(remaining, key=_version_sort_key)
+            active_switched_to = latest.name
+            tmp = active_path.with_name(active_path.name + ".tmp")
+            tmp.write_text(
+                json.dumps({"use": latest.name}, ensure_ascii=False),
+                encoding="utf-8")
+            os.replace(tmp, active_path)
+        else:
+            try:
+                active_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            frameseq = char_dir / "frameseq"
+            if frameseq.exists():
+                try:
+                    shutil.rmtree(frameseq)
+                except OSError:
+                    pass
+            try:
+                if char_dir.is_dir() and not any(char_dir.iterdir()):
+                    char_dir.rmdir()
+            except OSError:
+                pass
+    return {
+        "id": cid,
+        "folder": folder_name,
+        "freed_bytes": freed_bytes,
+        "active_switched_to": active_switched_to,
+        "exited_slots": exited_slots,
+    }
 
 
 def set_active(version_dir) -> bool:

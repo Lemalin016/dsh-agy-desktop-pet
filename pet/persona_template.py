@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .persona_phrases import phrase_keys
+from . import persona_phrases
 
 TEMPLATE_VERSION = "persona-phrases/v1"
 
@@ -320,7 +320,7 @@ def build_persona_template(config: dict[str, Any] | None, agent_keys=None) -> di
     raw = raw if isinstance(raw, dict) else {}
     phrases = {}
     entries = []
-    keys = phrase_keys()
+    keys = persona_phrases.phrase_keys()
     for key in keys:
         value = raw.get(key, [])
         if isinstance(value, str):
@@ -333,13 +333,14 @@ def build_persona_template(config: dict[str, Any] | None, agent_keys=None) -> di
         parameters = list(PARAMETERS.get(key, ()))
         entries.append({"key": key, "description": EVENT_DESCRIPTIONS.get(key, key), "sources": list(EVENT_SOURCES.get(key, ())), "parameters": parameters, "displayHint": DISPLAY_HINTS.get(key, ""), "phrases": copy.deepcopy(value)})
     mode = str(config.get("dialogue_mode", "custom") or "custom")
+    valid_modes = set(persona_phrases.available_builtin_modes()) | {"custom"}
     agents = None
     if agent_keys:
         # 每个 Agent 一层：事件键与顶层 phrases 完全一致，值留空 = 沿用 global/内置。
         agents = {str(key): {k: [] for k in keys} for key in agent_keys if str(key or "").strip()}
     document = {
         "template": TEMPLATE_VERSION,
-        "mode": mode if mode in {"legacy", "whale_maid", "custom"} else "custom",
+        "mode": mode if mode in valid_modes else "custom",
         "name": str(config.get("persona_template_name", "我的角色台词") or "我的角色台词"),
         "description": (
             "Pet 全部弹窗/气泡内容模板，供 AI 依角色卡从零撰写台词（纯字段参考，当前配置不携带）。"

@@ -57,6 +57,7 @@ from . import physics
 INTERACTION_NORMAL = "normal"
 INTERACTION_DRAG = "drag"
 INTERACTION_THROWN = "thrown"
+INTERACTION_STACKED = "stacked"
 
 # 岛胶囊视觉高度（口径源 island_collision._CAPSULE_HEIGHT=44，两边必须同步——
 # 体育场碰撞体的高度上限：展开卡片时只覆盖胶囊本体，卡片区域不设幽灵墙）
@@ -555,7 +556,12 @@ class SpriteCollisionWorld:
         与求解器自身的 pair 枚举同阶、O(1) 每 pair，不引入 I/O / 线程 / 定时器；
         静态成员（灵动岛）接触完全不进这张表。
         """
-        if not disabled_ids:
+        stacked_ids = [
+            mid for mid, sp in sprite_by_id.items()
+            if mid not in self._static_members
+            and getattr(sp, "interaction_state", INTERACTION_NORMAL) == INTERACTION_STACKED
+        ]
+        if not disabled_ids and len(stacked_ids) < 2:
             return None
         others = [mid for mid in sprite_by_id if mid not in self._static_members]
         ignored: set = set()
@@ -565,6 +571,11 @@ class SpriteCollisionWorld:
                     continue
                 ignored.add(f"{disabled}|{other}" if disabled < other
                             else f"{other}|{disabled}")
+        for i in range(len(stacked_ids)):
+            a = stacked_ids[i]
+            for j in range(i + 1, len(stacked_ids)):
+                b = stacked_ids[j]
+                ignored.add(f"{a}|{b}" if a < b else f"{b}|{a}")
         return ignored
 
     # ---------------------------------------------------------------- 内部：结果写回
@@ -611,11 +622,19 @@ class SpriteCollisionWorld:
             ):
                 if sprite is None or self._is_dragging(sprite):
                     continue  # 拖拽中无限质量：求解器本就给 0，这里双保险
+                is_stacked = getattr(
+                    sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_STACKED
                 hit_dv = math.hypot(dvx, dvy)
                 # 撞静态成员放宽命中阈值（对齐旧实现的岛分支）
                 floor = self.static_hit_min_dv \
                     if other_id in self._static_members else self.hit_min_dv
                 is_real_hit = hit_dv >= floor
+                if is_stacked:
+                    # 堆叠中的宠位置与倾角归堆叠引擎管理：不写回位移/速度/THROWN，
+                    # 但仍标记 real_hit，让 CollisionEvent 通知堆叠控制器注入晃动冲量
+                    if is_real_hit or res.sep > 0.0:
+                        real_hit = True
+                    continue
                 already_thrown = getattr(
                     sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN
                 # dv 应用口径对齐客户端：真撞击才吸收；已 thrown 的放宽到
@@ -644,6 +663,8 @@ class SpriteCollisionWorld:
         for member_id, (_dvx, _dvy, total_dx, total_dy) in combined.items():
             sprite = sprite_by_id.get(member_id)
             if sprite is None or self._is_dragging(sprite):
+                continue
+            if getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_STACKED:
                 continue
             cut = suppressed_by_member.get(member_id)
             if cut is not None:

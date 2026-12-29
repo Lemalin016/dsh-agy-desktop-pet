@@ -991,3 +991,122 @@ def test_http_404_switches_url_without_retry(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ------------------------------------------------------------------ 收口校验（core 闭环）
+def _build_closed_part_zip(tmp_path, name="closed.zip", *,
+                           categories=("idle",),
+                           source=None, frames=2, size=(32, 24)):
+    """造一个帧可解码、meta 完整（含 encoder/content_sha）的分件 zip。"""
+    import json
+    import zipfile
+
+    from pet import frameseq_provision as fp
+
+    src = tmp_path / ("src_closed_" + name)
+    clips = []
+    fps = 24.0
+    archive = tmp_path / name
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as zf:
+        for idx, category in enumerate(categories):
+            clip_name = f"{category}-clip"
+            clip_dir = src / "anim" / category / clip_name
+            clip_dir.mkdir(parents=True)
+            for frame in range(1, frames + 1):
+                _real_webp(clip_dir / f"f_{frame:04d}.webp",
+                           idx * 16 + frame, size=size)
+            digest = pd.frame_digest(clip_dir)
+            (clip_dir / "meta.json").write_text(json.dumps({
+                "fps": fps,
+                "frames": frames,
+                "content_sha": digest,
+                "encoder": fp.ENCODER_DESC,
+            }), encoding="utf-8")
+            for path in sorted(clip_dir.iterdir()):
+                zf.write(path, f"anim/{category}/{clip_name}/{path.name}")
+            clips.append({
+                "name": clip_name,
+                "category": category,
+                "dir": f"anim/{category}/{clip_name}",
+                "frames": frames,
+                "key_every": 12,
+                "part": "core",
+                "content_sha": digest,
+                "bytes": 10,
+            })
+        part_doc = {
+            "schema": 1,
+            "id": "dsh1",
+            "name": "大肥鱼",
+            "canvas": list(size),
+            "fps": fps,
+            "pipeline": "unblend-white-v6",
+            "format": "lossless-frame-v1",
+            "parts": ["core"],
+            "clips": clips,
+        }
+        if source is not None:
+            part_doc["source"] = source
+        zf.writestr("part.json", json.dumps(part_doc, ensure_ascii=False))
+        zf.writestr("manifest.json", json.dumps({"body_box": [1, 2, 3, 4]}))
+    return archive
+
+
+def test_install_part_require_core_failure_cleans_and_never_writes_active(tmp_path):
+    zpath = _build_closed_part_zip(tmp_path, "incomplete.zip", categories=("idle",))
+    target = tmp_path / "characters" / "dsh1" / "1.0.0-base-32x24"
+    with pytest.raises(pd.DownloadError) as exc_info:
+        pd.install_part(zpath, target, require_core=True)
+    text = str(exc_info.value)
+    assert "core 缺口" in text
+    assert "未写入 active.json" in text
+    assert "缺" in text
+    assert not target.exists(), "收口失败必须清理本次半成品目录"
+    assert not (target.parent / "active.json").exists()
+
+
+def test_install_part_aboutme_source_passes_with_idle_drag_only(tmp_path):
+    from pet import character_pack as cp
+
+    aboutme_zip = _build_closed_part_zip(
+        tmp_path, "aboutme.zip", categories=("idle", "drag"), source="aboutme")
+    target = tmp_path / "characters" / "dsh1" / "1.0.0-aboutme-32x24"
+    info = pd.install_part(aboutme_zip, target, require_core=True)
+    assert info["clips"] == 2
+    index = cp.load_index(target)
+    assert index is not None and index.source == "aboutme"
+    assert cp.core_gaps(target, index) == []
+
+    standard_zip = _build_closed_part_zip(
+        tmp_path, "standard.zip", categories=("idle", "drag"))
+    standard_target = tmp_path / "characters" / "dsh1" / "1.0.0-base-32x24"
+    with pytest.raises(pd.DownloadError, match="缺"):
+        pd.install_part(standard_zip, standard_target, require_core=True)
+    assert not standard_target.exists()
+
+
+def test_install_part_closure_failure_rolls_back_existing_package(
+        tmp_path, monkeypatch):
+    from pet import character_pack as cp
+
+    zpath = _build_closed_part_zip(
+        tmp_path, "closed.zip",
+        categories=("idle", "move", "turn", "click", "drag"))
+    target = tmp_path / "characters" / "dsh1" / "2.0.0-base-32x24"
+    pd.install_part(zpath, target, require_core=True)
+    old_index = (target / "character.json").read_bytes()
+    old_frame = (target / "anim" / "idle" / "idle-clip" / "f_0001.webp").read_bytes()
+    active_path = target.parent / "active.json"
+    active_doc = '{"use": "2.0.0-base-32x24"}'
+    active_path.write_text(active_doc, encoding="utf-8")
+
+    monkeypatch.setattr(cp, "core_gaps",
+                        lambda *_a, **_k: ["（缺 turn 类动作）"])
+    with pytest.raises(pd.DownloadError) as exc_info:
+        pd.install_part(zpath, target, require_core=True)
+    assert "缺 turn" in str(exc_info.value)
+    assert (target / "character.json").read_bytes() == old_index
+    assert (target / "anim" / "idle" / "idle-clip" / "f_0001.webp").read_bytes() == old_frame
+    assert not list(target.rglob(f"*{pd.OLD_SUFFIX}"))
+    assert not (target / pd.JOURNAL_NAME).exists()
+    assert active_path.read_text(encoding="utf-8") == active_doc

@@ -146,6 +146,7 @@
 
 ## PR 报告存档
 
+- [角色包去硬编码与「桌宠堆堆乐」互动玩法（2026-12-28）](PR-REPORT-PET-STACKING-2026-12-28.md)：Step 1 清除角色硬编码并建立 `catalog` 统一元数据契约；Step 2 新增零 Qt 物理内核 `pet/sprite_stack.py` 与合成窗桥接 `pet/sprite_stack_bridge.py`（悬停叠塔、抽积木、上重下轻晃动、撞顶塌方、疲劳散开）；Step 3 落地 8 位 AI 娘内置 `pet/interaction_phrases/*.json` 纯文件回退链、5 个轻量 WAV 音效与异步播放器 `pet/sprite_stack_sound.py`（零 `QtMultimedia`）、以及全局热生效设置开关 `pet_stacking_enabled`（默认开，关闭自动解散现有叠塔）。改堆堆乐物理/桥接、角色包扩展元数据、内置交互台词预置或 `pet_stacking_enabled` 时必读。
 - [按角色自言自语预设（方案 A）、菜单彩蛋门控与全量 79 条失败清零验收（2026-12-24）](PR-REPORT-SELF-TALK-PRESETS-AND-FULL-VERIFY-2026-12-24.md)：新增零 Qt 模块 `pet/self_talk.py`（9 份外置预设 JSON、角色包 manifest 覆写与 `self_talk_images/` 自动发现、每宠键 `self_talk_by_character` 与老配置无损迁移）及 `pet/character_easter_egg.py`（`dsh1` 保留菜单彩蛋、他角门控隐藏并留扩展口），清零三处既有缺陷及 Wave 1/2 共 79 条基线失败，达成全仓 423 文件 `9,220 passed / 0 failed` 与 `ruff` 全绿；改自言自语预设、角色菜单彩蛋或外置帧序列测试夹具（`tests/_media_fixtures.py`）时必读。
 - [多角色平级召唤与同类繁殖改造（2026-12-22）](PR-REPORT-MULTI-CHARACTER-SUMMON-2026-12-22.md)：按方案 B 把多宠入口从「主肥鱼生小肥鱼」改为「托盘按角色统一召唤 + 桌宠右键仅召唤同类/退出其他同类」，新增不覆盖他宠档案的 `allocate_slot_for_character`、overlay 隐藏右键切换角色仅留重命名、全身份可用的「一键退出全部桌宠」与 `CMD_EXIT_ALL_PETS` 指令；改托盘/右键多宠交互、槽位分配策略或设置页「多宠召唤」区块时必读。
 - [跨屏过缝通行与落点吸附（2026-10-22）](PR-REPORT-CROSS-SCREEN-CORRIDOR-2026-10-22.md)：跨屏移动语义从 band 收窄改为「通行域=并集（含空洞）、静止域=各屏、四处收口吸附」，含侧墙低速截止、两轮 k3 盲审记录与先红后绿证据；改跨屏拖拽/抛掷物理、写 `_clamp_rects` 多矩形域、动 `snap_to_nearest_screen` 或排查「宠物停在看不见的地方」时必读。**先例**：① 语义改动要逐个收口点查吸附（落地/原地放下/落岛/弹弓取消，漏一个就是把宠钉死在空洞）；② `__init__` 里 set_pos 先于字段初始化，钳制条件必须 getattr 兜底；③ 覆盖判定用并集（QRegion）而非中心点，否则半身悬空漏判。
@@ -271,6 +272,8 @@
 | [`PR-REPORT-ONLINE-UPDATE-2026-09-24.md`](PR-REPORT-ONLINE-UPDATE-2026-09-24.md) | 在线更新 PR 报告：多源 manifest、镜像回退、大小/SHA-256 校验、Windows Inno Setup 自动安装、设置页与版本显示。 | 改 `pet/updater.py`、更新设置页、发布 manifest 或安装器重启行为时。 |
 | [`PR-REPORT-ISSUE-186-TRAY-MENU-2026-09-23.md`](PR-REPORT-ISSUE-186-TRAY-MENU-2026-09-23.md) | 发布后补丁报告（三个独立提交）：① issue #186 多显示器跨屏拖拽/抛掷恢复——#137 把落位统一钳进本屏，改成「一次交互一个多屏活动区域快照」（`DesktopArea` + `band_bounds` 防错位空洞）；② 托盘图标消失——首帧不再同步解码后 `icon_pixmap()` 为空，占位图标 + `frame_ready` 换角色头像；③ 右键菜单「鼠标穿透」去重（设置页 + 托盘保留）。 | 改窗口落位/钳制/抛掷边界（`pet/window_placement.py`、`_interaction_area` 快照生命周期）时；改托盘图标/`_build_tray` 时；或再遇「托盘图标不见了」「桌宠拖不到副屏」这类反馈时（含单屏不可复现的探针口径）。 |
 | [`PR-REPORT-VOICE-CHIME-DAILY-QUOTES-2026-09-28.md`](PR-REPORT-VOICE-CHIME-DAILY-QUOTES-2026-09-28.md) | 语音报时台词 v3「每天整套换新」：修 v2「8 小时分批」里 `× 3` 与 `% 3` 对消导致**每天同一时刻永远同一句**（实测旧 1/7 天、单日 40/96）；改为按日期确定性洗牌 + 日内顺序取用，库扩到中文 120 / 英文 96。 | 改台词轮换/库长/`pick_quote` 语义时；或再遇「每天都是同一句」「台词重复」类反馈时（含根因复现命令与跨天/边界实测）。 |
+| [`PR-REPORT-EXTERNALIZED-PACKS-AND-SELF-TALK-2026-12-24.md`](PR-REPORT-EXTERNALIZED-PACKS-AND-SELF-TALK-2026-12-24.md) | 外置素材打包修复、角色包两栏合并/防冒充导入/卸载退出闭环、托盘与单宠自言自语分流、设置首开 55.7s→1.2s 性能优化与角色显示名/精确 ID 匹配修复 PR 报告。 | 改外置素材打包门禁、`character_packs_page` 懒加载与后台盘占、跨进程 `CMD_EXIT_CHARACTER` 卸载退出链、`global_self_talk_by_character` 分流或 `catalog.character_display_name` 回退时。 |
+| [`PR-REPORT-WAVE-ABC-PACKS-SLOTS-SETTINGS-2026-12-24.md`](PR-REPORT-WAVE-ABC-PACKS-SLOTS-SETTINGS-2026-12-24.md) | Wave A/B/C 综合交付报告：`aboutme-pets` 补写 `meta.json` 与 `core_gaps` 收口、`drop_gravity=True`、永久主槽 `slot-N`/临时子槽 `slot-N-M` 生命周期与删「切换角色」、设置双入口重构（方案 1）及新版 `webm-chat`/`setup.exe` 实机验收。 | 改 `aboutme_download`、`slot_id`/`pet_profiles` 主子槽生命周期、移除/恢复菜单角色入口、托盘统一对象选择器、右键单宠 3 聚焦页或 `overlay-settings-request.json` 交接链时。 |
 
 ---
 

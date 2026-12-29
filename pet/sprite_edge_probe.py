@@ -72,6 +72,9 @@ EDGE_REST_SPEED_EPS = 1.0
 # 贴边判定容差（px）：身体框被 set_pos 钳到边缘时与 bounds 边界相等，留 1px
 # 吸收整数取整（对齐旧机 tolerance=0 的宽松版，sprite 的 rect 是整数化口径）。
 EDGE_TOLERANCE_PX = 1
+# 开启物理下落（drop_gravity）时，拖到左右屏幕边缘附近静止松手的吸附容差（px）：
+# 吸收弹簧拖拽滞后与「贴近边缘松手」的手感偏差，让高处贴边松手优先进边缘探头而非下落。
+EDGE_DROP_SNAP_PX = 24
 
 OFF = "OFF"
 ENTERING = "ENTERING"
@@ -86,7 +89,8 @@ _TRANSITION_MODES = frozenset({ENTERING, STRAIGHTENING, RETURNING})
 _REENTRY_REASONS = frozenset({"collision_throw", "throw"})
 
 
-def edge_side_at_rest(sprite: Any, bounds: QRect) -> str | None:
+def edge_side_at_rest(sprite: Any, bounds: QRect, *,
+                      tolerance: int = EDGE_TOLERANCE_PX) -> str | None:
     """sprite 是否贴在 bounds 的左/右缘（稳定身体框口径）。
 
     与贴边钳制同源：sprite.body_rect() 必须完整落在 bounds 内，所以钳到缘
@@ -96,11 +100,25 @@ def edge_side_at_rest(sprite: Any, bounds: QRect) -> str | None:
     body = sprite.body_rect() if hasattr(sprite, "body_rect") else sprite.rect()
     if body.width() <= 0:
         return None
-    if body.left() <= bounds.left() + EDGE_TOLERANCE_PX:
+    tol = max(0, int(tolerance))
+    if body.left() <= bounds.left() + tol:
         return "left"
-    if body.right() >= bounds.right() - EDGE_TOLERANCE_PX:
+    if body.right() >= bounds.right() - tol:
         return "right"
     return None
+
+
+def _snap_x_to_edge(sprite: Any, side: str, bounds: QRect) -> None:
+    """保持当前 y 不变，把 sprite 身体框水平贴齐 bounds 的指定左右缘。"""
+    rect = sprite.rect()
+    body = sprite.body_rect() if hasattr(sprite, "body_rect") else rect
+    body_offset_x = body.left() - rect.left()
+    if side == "left":
+        target_x = float(bounds.left() - body_offset_x)
+    else:
+        target_x = float(bounds.right() - body.width() + 1 - body_offset_x)
+    if abs(target_x - sprite.pos.x()) > 1e-9:
+        sprite.set_pos(QPointF(target_x, sprite.pos.y()))
 
 
 def probe_target_x(side: str, exposure: float, projected_local: QRect,
@@ -259,12 +277,31 @@ class SpriteEdgeProbeWorld:
         self.cancel(sprite, "drag_away")
 
     def on_sprite_drag_released(self, sprite: Any) -> None:
-        """拖拽释放：取消残留会话；是否重新进入由 tick 的静止判定评估。"""
+        """拖拽释放：取消残留会话；贴边静止松手时优先让位于边缘探头而非物理下落。"""
         if self._hidden or not self._enabled():
             return
         st = self._states.get(sprite)
         if st is not None and st.mode != OFF:
             self.cancel(sprite, "drag_away")
+        # 物理下落（drop_gravity）打开时，高处低速松手会被 PetSprite.on_release 置为
+        # 零初速 INTERACTION_THROWN。若此时就在左右屏幕边缘附近，优先水平贴边并切回
+        # INTERACTION_NORMAL，交给随后的 tick 静止判定平滑进入边缘探头；高速甩出（有初速）
+        # 或屏幕中段松手仍按原物理抛掷/下落执行。
+        if (
+            bool(getattr(sprite, "drop_gravity", False))
+            and getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN
+            and self._is_stationary_velocity(sprite)
+        ):
+            side = edge_side_at_rest(sprite, self._bounds, tolerance=EDGE_DROP_SNAP_PX)
+            if side is not None:
+                _snap_x_to_edge(sprite, side, self._bounds)
+                sprite.interaction_state = INTERACTION_NORMAL
+                set_velocity = getattr(sprite, "set_velocity", None)
+                if callable(set_velocity):
+                    set_velocity(QPointF(0.0, 0.0))
+                elif hasattr(sprite, "velocity"):
+                    sprite.velocity = QPointF(0.0, 0.0)
+                self._states.pop(sprite, None)
 
     def on_sprite_clicked(self, sprite: Any) -> bool:
         """点击真实角色：PEEKING/RETURNING → 拉直；STRAIGHTENED → 重置倒计时。
@@ -359,6 +396,13 @@ class SpriteEdgeProbeWorld:
 
     # ---------------------------------------------------------------- 状态机
     @staticmethod
+    def _is_stationary_velocity(sprite: Any) -> bool:
+        velocity = getattr(sprite, "velocity", None)
+        if velocity is None:
+            return True
+        return math.hypot(velocity.x(), velocity.y()) <= EDGE_REST_SPEED_EPS
+
+    @staticmethod
     def _at_rest(sprite: Any) -> bool:
         """静止判据：normal 交互态、未拖拽、速度低于阈值（旧机没有速度口径，
         它靠"事件驱动的入场时机"隐含静止；sprite 世界是持续 tick，必须显式判）。"""
@@ -366,10 +410,7 @@ class SpriteEdgeProbeWorld:
             return False
         if getattr(sprite, "dragging", False):
             return False
-        velocity = getattr(sprite, "velocity", None)
-        if velocity is None:
-            return True
-        return math.hypot(velocity.x(), velocity.y()) <= EDGE_REST_SPEED_EPS
+        return SpriteEdgeProbeWorld._is_stationary_velocity(sprite)
 
     def _tick_pre_entry(self, sprite: Any, now: float) -> None:
         """未会话：累计"贴边静止"时长，达到阈值即进入。"""
@@ -516,10 +557,10 @@ def create_edge_probe_world(config: Any, bounds: QRect, *, clock=None) -> Sprite
 
 # 公开接口清单（壳层接线检索用）。
 __all__ = [
-    "EDGE_ENGAGE_EXPOSURE", "EDGE_ENTER_MS", "EDGE_IDLE_SECONDS",
-    "EDGE_PEEK_EXPOSURE", "EDGE_PROBE_ANGLE", "EDGE_REENTRY_SECONDS",
-    "EDGE_REST_SECONDS", "EDGE_REST_SPEED_EPS", "EDGE_RETURN_MS",
-    "EDGE_STRAIGHTEN_MS", "EDGE_TOLERANCE_PX",
+    "EDGE_DROP_SNAP_PX", "EDGE_ENGAGE_EXPOSURE", "EDGE_ENTER_MS",
+    "EDGE_IDLE_SECONDS", "EDGE_PEEK_EXPOSURE", "EDGE_PROBE_ANGLE",
+    "EDGE_REENTRY_SECONDS", "EDGE_REST_SECONDS", "EDGE_REST_SPEED_EPS",
+    "EDGE_RETURN_MS", "EDGE_STRAIGHTEN_MS", "EDGE_TOLERANCE_PX",
     "ENTERING", "OFF", "PEEKING", "RETURNING", "STRAIGHTENED",
     "STRAIGHTENING", "SpriteEdgeProbeWorld", "create_edge_probe_world",
     "edge_side_at_rest", "probe_target_x",

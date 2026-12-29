@@ -116,7 +116,12 @@ from weakref import WeakKeyDictionary
 from PySide6.QtCore import QPointF, QRect
 
 from . import catalog, movement
-from .pet_sprite import INTERACTION_DRAG, INTERACTION_NORMAL, INTERACTION_THROWN
+from .pet_sprite import (
+    INTERACTION_DRAG,
+    INTERACTION_NORMAL,
+    INTERACTION_STACKED,
+    INTERACTION_THROWN,
+)
 from .predictive_prewarm import PredictivePrewarm
 
 logger = logging.getLogger(__name__)
@@ -462,7 +467,10 @@ class BehaviorController:
         归 sprite_physics，落地回 normal 后由 tick 自愈回待机
         （window.py:3260-3264 只处理原地放下分支，同语义）。
         """
-        if getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN:
+        if getattr(sprite, "interaction_state", INTERACTION_NORMAL) in (
+            INTERACTION_THROWN,
+            INTERACTION_STACKED,
+        ):
             return
         st = self._states.get(sprite)
         if st is None:
@@ -791,6 +799,8 @@ class BehaviorController:
         绑定，不接受掷骰驱动」。
         """
         istate = getattr(sprite, "interaction_state", INTERACTION_NORMAL)
+        if istate == INTERACTION_STACKED:
+            return
         if istate == INTERACTION_DRAG:
             if st.state != STATE_DRAG:
                 self._enter_drag(sprite, st)

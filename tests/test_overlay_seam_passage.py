@@ -350,6 +350,8 @@ def test_drag_relaxes_the_clamp_domain_then_release_restores_the_activity_set(
     shell = _shell(tmp_path, a)
     try:
         main = shell.sprite
+        # 本用例验证跨屏拖拽松手本身不引入位移，显式关闭静止放手下落重力
+        main.drop_gravity = False
         main.set_pos(QPointF(600.0, 500.0))
         expected = tuple(QRectF(rect) for _screen, rect in shell._main_host.activity)
         assert tuple(QRectF(r) for r in main._clamp_rects) == expected
@@ -399,6 +401,8 @@ def test_release_straddling_the_seam_neither_snaps_nor_closes_the_domain(
     shell = _shell(tmp_path, a)
     try:
         main = shell.sprite
+        # 本用例验证跨屏拖拽松手本身不引入位移，显式关闭静止放手下落重力
+        main.drop_gravity = False
         main.set_pos(QPointF(600.0, 500.0))
         overlay, origin, cursor = _drag_to_straddle(shell, main, extra=-20.0)
         host = shell.host_for_sprite(main)
@@ -437,6 +441,8 @@ def test_release_inside_one_screen_does_not_move(tmp_path, monkeypatch):
     shell = _shell(tmp_path, a)
     try:
         main = shell.sprite
+        # 本用例验证跨屏拖拽松手本身不引入位移，显式关闭静止放手下落重力
+        main.drop_gravity = False
         main.set_pos(QPointF(600.0, 500.0))
         overlay, origin, cursor = _grab(shell, main)
         overlay.mouseMoveEvent(_move(cursor - origin, cursor))
@@ -462,6 +468,8 @@ def test_slingshot_over_the_seam_keeps_the_open_domain(tmp_path, monkeypatch):
     shell = _shell(tmp_path, a, {"drag_physics": True})
     try:
         main = shell.sprite
+        # 本用例验证跨屏拖拽松手本身不引入位移，显式关闭静止放手下落重力
+        main.drop_gravity = False
         main.set_pos(QPointF(600.0, 500.0))
         assert shell.move_sprite_to_screen(main, b, global_pos=QPointF(2000.0, 500.0)) is True
         overlay_b = shell.host_for_sprite(main).overlay
@@ -503,6 +511,8 @@ def test_straddling_pet_is_not_hauled_back_by_the_host_controllers(tmp_path, mon
     shell = _shell(tmp_path, a)
     try:
         main = shell.sprite
+        # 本用例验证跨屏拖拽松手本身不引入位移，显式关闭静止放手下落重力
+        main.drop_gravity = False
         main.set_pos(QPointF(600.0, 500.0))
         overlay, origin, cursor = _drag_to_straddle(shell, main, extra=-20.0)
         overlay.mouseReleaseEvent(_release(cursor - origin, cursor))

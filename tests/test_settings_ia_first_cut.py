@@ -532,7 +532,7 @@ def test_v4_search_expands_pre_existing_advanced_groups(tmp_path, monkeypatch):
     """既有 3 个高级组（碰撞参数 / 生成参数 / 高级配色）同样接入自动展开。"""
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        for query, key in (("碰撞音量", "collision_sound_volume"),
+        for query, key in (("撞后弹力", "collision_restitution"),
                            ("超时", "timeout"),
                            ("背景色", "light_background")):
             row = _search_until(dialog, query, key)

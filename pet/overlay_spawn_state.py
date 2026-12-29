@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Compatibility seams for fixed profile identities and active-set v2."""
-from pathlib import Path
+"""Compatibility seams for fixed profile identities and active-set v3."""
 
 from . import pet_profiles as profiles
 from .config import normalize_pet_profile_snapshot
@@ -33,10 +32,11 @@ def slot_config_path(config_dir, slot_id):
 
 
 def scan_slot_configs(config_dir):
-    if not config_dir:
-        return set()
-    return {n for n in range(MAX_SCAN_SLOTS + 1)
-            if profiles.slot_profile_exists(Path(config_dir), n)}
+    return scan_slot_profiles(config_dir)
+
+
+def scan_slot_profiles(config_dir):
+    return profiles.scan_slot_profiles(config_dir)
 
 
 def allocate_slot(config_dir=None, *, active_slots=(), max_slots=MAX_SCAN_SLOTS):
@@ -45,8 +45,32 @@ def allocate_slot(config_dir=None, *, active_slots=(), max_slots=MAX_SCAN_SLOTS)
 
 def allocate_slot_for_character(config_dir=None, character_id="", *,
                                 active_slots=(), max_slots=MAX_SCAN_SLOTS):
-    return profiles.allocate_slot_for_character(
+    return allocate_main_slot_for_character(
+        config_dir, character_id, active_slots=active_slots, max_slots=max_slots)
+
+
+def allocate_main_slot_for_character(config_dir=None, character_id="", *,
+                                     active_slots=(), max_slots=MAX_SCAN_SLOTS):
+    return profiles.allocate_main_slot_for_character(
         config_dir, character_id, active_slots=active_slots, max_slot=max_slots)
+
+
+def allocate_child_slot(config_dir, parent_slot, *,
+                        active_slots=(), max_child=profiles.CHILD_MAX):
+    return profiles.allocate_child_slot(
+        config_dir, parent_slot, active_slots=active_slots, max_child=max_child)
+
+
+def delete_slot_profile(config_dir, slot_id):
+    return profiles.delete_slot_profile(config_dir, slot_id)
+
+
+def reconcile_main_slot_profiles(config_dir, active_slots=()):
+    return profiles.reconcile_main_slot_profiles(config_dir, active_slots)
+
+
+def child_slots_of(parent_slot, slots):
+    return profiles.child_slots_of(parent_slot, slots)
 
 
 def _load_slot_config(config_dir, slot_id):

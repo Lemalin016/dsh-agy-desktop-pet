@@ -148,7 +148,15 @@ def render_template(template: str, values: Mapping[str, Any] | None = None, auto
 # 内置台词预设（文案数据全部外置，代码内不保存任何台词文本）
 # ---------------------------------------------------------------------------
 _PRESET_DIR = Path(__file__).with_name("persona_presets")
-_BUILTIN_MODES = ("legacy", "whale_maid")
+_LEGACY_MODE = "legacy"
+# 内置模式文件名（不含 .json）：小写字母开头，仅字母/数字/下划线；下划线开头、
+# 大写、空格等视为非法名跳过，避免把元数据文件或临时文件当成表达风格。
+_BUILTIN_MODE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# 已知内置模式保留友好中文标签；其余读预设 JSON 顶层可选 `_label`，缺省回退模式名。
+_BUILTIN_MODE_LABELS = {
+    "legacy": "默认模式",
+    "whale_maid": "鲸鱼娘女仆模式",
+}
 _presets: dict[str, dict[str, list[str]]] = {}
 
 
@@ -161,6 +169,9 @@ def _clean_preset_events(raw: object) -> dict[str, list[str]]:
         key = str(key).strip()
         if not key:
             continue
+        if key.startswith("_"):
+            # 下划线开头为顶层元数据（如 _label/_说明），不进事件池。
+            continue
         if isinstance(value, str):
             value = [value]
         if not isinstance(value, list):
@@ -171,27 +182,82 @@ def _clean_preset_events(raw: object) -> dict[str, list[str]]:
     return cleaned
 
 
-def _read_preset_file(mode: str) -> dict[str, list[str]]:
-    path = _PRESET_DIR / f"{mode}.json"
+def _read_preset_json(path: Path, *, warn: bool = True) -> Any:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except OSError:
-        logging.getLogger(__name__).warning("内置台词预设缺失，按空预设处理：%s", path)
-        return {}
+        if warn:
+            logging.getLogger(__name__).warning("内置台词预设缺失，按空预设处理：%s", path)
+        return None
     except ValueError:
-        logging.getLogger(__name__).warning("内置台词预设 JSON 无效，按空预设处理：%s", path)
-        return {}
-    return _clean_preset_events(raw)
+        if warn:
+            logging.getLogger(__name__).warning("内置台词预设 JSON 无效，按空预设处理：%s", path)
+        return None
+
+
+def _discover_builtin_preset_files() -> tuple[tuple[str, Path], ...]:
+    """扫描预设目录：跳过非文件与非法名；legacy 置首，其余按文件名升序。"""
+    try:
+        candidates = list(_PRESET_DIR.iterdir())
+    except OSError:
+        logging.getLogger(__name__).warning("内置台词预设目录不可读：%s", _PRESET_DIR)
+        return ()
+    found: list[tuple[str, str, Path]] = []
+    for path in candidates:
+        if path.suffix != ".json":
+            continue
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+        mode = path.stem
+        if not _BUILTIN_MODE_NAME_RE.fullmatch(mode):
+            continue
+        found.append((mode, path.name, path))
+    found.sort(key=lambda item: (0 if item[0] == _LEGACY_MODE else 1, item[1]))
+    return tuple((mode, path) for mode, _, path in found)
+
+
+def available_builtin_modes() -> tuple[str, ...]:
+    """当前已发现的内置模式：legacy 置首，其余按预设文件名升序。"""
+    return tuple(mode for mode, _ in _discover_builtin_preset_files())
+
+
+def builtin_mode_label(mode: str) -> str:
+    """内置模式的展示名：legacy/whale_maid 固定中文标签，其余读可选顶层 _label。"""
+    name = str(mode or "").strip()
+    if not name:
+        return ""
+    lowered = name.lower()
+    if lowered in _BUILTIN_MODE_LABELS:
+        return _BUILTIN_MODE_LABELS[lowered]
+    if _BUILTIN_MODE_NAME_RE.fullmatch(lowered):
+        raw = _read_preset_json(_PRESET_DIR / f"{lowered}.json", warn=False)
+        if isinstance(raw, dict):
+            label = raw.get("_label")
+            if isinstance(label, str) and label.strip():
+                return label.strip()
+    return name
+
+
+def _read_preset_file(mode: str, path: Path | None = None) -> dict[str, list[str]]:
+    path = path if path is not None else _PRESET_DIR / f"{mode}.json"
+    return _clean_preset_events(_read_preset_json(path))
 
 
 def load_builtin_presets() -> dict[str, dict[str, list[str]]]:
-    """（启动/模块导入时）读盘加载全部内置预设。
+    """（启动/模块导入时）扫描并读盘加载全部内置预设。
 
-    返回读盘快照；渲染实时读全局注册表，:func:`reload_builtin_presets` 供
-    测试/未来设置入口重新读盘，已持有的 PhrasePicker 无需重建。
+    模式集合由 ``persona_presets/*.json`` 动态发现（legacy 置首，其余按文件名
+    升序）；返回读盘快照。:func:`reload_builtin_presets` 供测试/未来设置入口
+    重新读盘，已持有的 PhrasePicker 无需重建。
     """
     global _presets
-    _presets = {mode: _read_preset_file(mode) for mode in _BUILTIN_MODES}
+    _presets = {
+        mode: _read_preset_file(mode, path)
+        for mode, path in _discover_builtin_preset_files()
+    }
     return {mode: dict(phrases) for mode, phrases in _presets.items()}
 
 
@@ -320,10 +386,11 @@ PUBLIC_DIALOGUE_EVENTS: frozenset[str] = frozenset({
 
 
 def default_phrases() -> dict[str, str]:
-    """每个事件的默认模板文案（取内置预设首个非空变体；legacy 优先、whale_maid 兜底）。"""
+    """每个事件的默认模板文案（取内置预设首个非空变体；legacy 置首优先）。"""
     result: dict[str, str] = {}
+    modes = [mode for mode in available_builtin_modes() if mode in _presets]
     for key in phrase_keys():
-        for mode in ("legacy", "whale_maid"):
+        for mode in modes:
             variants = (_presets.get(mode) or {}).get(key) or []
             if variants:
                 result[key] = variants[0]

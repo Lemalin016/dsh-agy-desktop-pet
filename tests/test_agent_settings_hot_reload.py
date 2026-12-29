@@ -411,3 +411,61 @@ def test_legacy_external_change_applies_shared_manager_once(tmp_path, monkeypatc
     _wait_until(lambda: _dsh_monitor(shell)._running is False, what="legacy 关读方")
     assert len(win.applies) == 1, f"legacy 窗链应恰好应用一次，实为 {len(win.applies)}"
     assert_no_process_side_effects(out_of_box)
+
+
+def test_apply_pet_settings_command_hot_reloads_main_and_child_slots(tmp_path):
+    """``CMD_APPLY_PET_SETTINGS``：主槽 + 子槽按各自档案重下发，含 ``agent_source``。"""
+    from pet import overlay_settings_command as cmd_mod
+    from pet import pet_profiles
+    from tests.test_overlay_spawn import _make_persistent_shell
+
+    shell, _made = _make_persistent_shell(tmp_path)
+    try:
+        shell.spawn_pet()
+        assert len(shell._spawned) == 1
+        child = shell._spawned[0]
+        child_sid = shell._spawned_slots[child]
+
+        main_result = pet_profiles.write_profile_settings(
+            shell._config.dir, 0,
+            {"scale": 1.25, "playback_speed": 1.5, "drag_physics": True,
+             "drop_gravity": False, "throw_strength": "strong",
+             "collision_enabled": False, "collision_sound_enabled": False,
+             "collision_sound_volume": 0.2, "click_sound_enabled": False,
+             "click_sound_volume": 0.3, "roleplay_enabled": True,
+             "roleplay_scene": "测试场景", "agent_source": "dsh"},
+            user_customized=True)
+        child_result = pet_profiles.write_profile_settings(
+            shell._config.dir, child_sid,
+            {"scale": 0.8, "playback_speed": 0.75, "drag_physics": False,
+             "drop_gravity": True, "throw_strength": "gentle",
+             "collision_enabled": True, "collision_sound_enabled": True,
+             "collision_sound_volume": 0.9, "click_sound_enabled": True,
+             "click_sound_volume": 0.9, "roleplay_enabled": False,
+             "roleplay_scene": "子宠场景", "agent_source": "agy"},
+            user_customized=True)
+        assert main_result.ok and child_result.ok
+
+        assert cmd_mod.write_command(
+            shell._config.dir, cmd_mod.CMD_APPLY_PET_SETTINGS,
+            targets=[0, child_sid]) is True
+        shell._consume_settings_command()
+
+        main_cfg = shell._sprite_config(shell.sprite)
+        child_cfg = shell._sprite_config(child)
+        assert main_cfg.get("agent_source") == "dsh"
+        assert child_cfg.get("agent_source") == "agy"
+        assert main_cfg.get("scale") == 1.25
+        assert child_cfg.get("scale") == 0.8
+        assert shell.sprite.agent_source == "dsh"
+        assert child.agent_source == "agy"
+        assert shell.sprite.collision_enabled is False
+        assert child.collision_enabled is True
+        assert abs(float(shell.sprite.scale) - 1.25) < 1e-6
+        assert abs(float(child.scale) - 0.8) < 1e-6
+        assert shell.sprite.playback_speed == 1.5
+        assert child.playback_speed == 0.75
+        assert not cmd_mod.command_path(shell._config.dir).exists()
+    finally:
+        shell._teardown_settings_command_watch()
+        shell._delete_runtime_marker()

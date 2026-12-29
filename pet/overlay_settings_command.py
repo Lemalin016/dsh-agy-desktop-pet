@@ -74,6 +74,7 @@ import uuid
 from pathlib import Path
 
 from . import config_write_lock as cwl
+from .slot_id import SlotId, parse_slot_id, slot_token
 
 MAX_PENDING_COMMANDS = 32
 MAX_COMMAND_ATTEMPTS = 3
@@ -135,15 +136,22 @@ CMD_APPLY_SETTINGS_RESET = "apply_settings_reset"
 #: OverlayShell 已接子 slot；slot0 明确失败结束而非无限阻塞队列。
 #: AppShell 的档案 reset 消费仍属后续整合，不把新命令误当旧 reset。
 CMD_PROFILE_RESET = "profile_reset"
+#: 卸载角色包前请主进程退出正在使用该角色的全部桌宠（含主宠/子宠）。
+#: 与 slot 指令不同，这条按**角色 id** 定位（``character`` 必填，``target`` 可为空）。
+CMD_EXIT_CHARACTER = "exit_character"
+#: 设置对象选择器应用每宠设置后的运行期热重载（可携带 ``targets`` 槽位列表；
+#: 空/缺省 = 全部活跃主槽+子槽）。主进程重载主配置、失效槽缓存并逐槽重下发。
+CMD_APPLY_PET_SETTINGS = "apply_pet_settings"
 KNOWN_COMMANDS = frozenset(
     {CMD_EXIT_SPAWNED_PETS, CMD_EXIT_ALL_PETS, CMD_APPLY_SETTINGS_RESET,
-     CMD_PROFILE_RESET})
+     CMD_PROFILE_RESET, CMD_EXIT_CHARACTER, CMD_APPLY_PET_SETTINGS})
 
 
 # 指令保鲜窗口：超过即视为"写下时主进程不在跑"。
 DEFAULT_MAX_AGE_S = 120.0
 
-_SLOT_INSTANCE_RE = re.compile(r"^slot-(\d+)$")
+_INSTANCE_RE = re.compile(r"^slot-(\d+(?:-\d+)?)$")
+_SLOT_INSTANCE_RE = _INSTANCE_RE
 
 
 def _topology_env_verdict(name: str) -> bool | None:
@@ -301,12 +309,12 @@ def effective_stream_capture_mode(window_value) -> bool:
     return bool(window_value)
 
 
-def slot_from_instance_id(instance_id) -> int | None:
-    """``"slot-3"`` → 3；主身份/非法值 → None（纯逻辑，设置页分流用）。"""
-    match = _SLOT_INSTANCE_RE.match(str(instance_id or "").strip())
+def slot_from_instance_id(instance_id) -> SlotId | None:
+    """``"slot-3"`` → 3，``"slot-0-1"`` → ``"0-1"``；空身份/非法值 → None。"""
+    match = _INSTANCE_RE.fullmatch(str(instance_id or "").strip())
     if match is None:
         return None
-    return int(match.group(1))
+    return parse_slot_id(match.group(1))
 
 
 def command_path(config_dir: Path | str) -> Path:
@@ -322,22 +330,61 @@ def _finite(value):
     return number if math.isfinite(number) else None
 
 
-def _normalize_target(target) -> int | None:
-    """target 合法化：``None``（= 该指令的"全部"口径）或 **>= 0 的 int**；其它 → None。
-
-    下界是 0（不是 1）：身份空间含 ``slot0``（主宠的**档案**身份），而每宠 reset 的指令
-    必须能点名它——``write_command(target=0)`` 在旧口径下被当成非法值**直接拒写**，
-    用户点了重置却没有任何动静。负数 / bool / 字符串 / 浮点仍然是非法值（类型不放宽）。
-    """
+def _normalize_target(target) -> SlotId | None:
+    """target 合法化：``None``、主槽 int、子槽 ``"N-M"`` 或 ``slot-N``/``slot-N-M``。"""
     if target is None:
         return None
-    if isinstance(target, bool) or not isinstance(target, int):
+    if isinstance(target, bool):
         return None
-    return target if target >= 0 else None
+    if isinstance(target, int):
+        parsed = parse_slot_id(target)
+        return parsed if isinstance(parsed, int) else None
+    if not isinstance(target, str):
+        return None
+    text = target.strip()
+    parsed = parse_slot_id(text)
+    if parsed is None:
+        return None
+    if isinstance(parsed, str):
+        return parsed
+    return parsed if text.startswith("slot-") else None
+
+
+def _serialize_targets(targets) -> list[str] | None:
+    """``targets`` 规范化为去重后的 ``slot_token`` 列表；非法值返回 None。"""
+    if isinstance(targets, (str, bytes)) or not hasattr(targets, "__iter__"):
+        return None
+    tokens: list[str] = []
+    for item in targets:
+        parsed = parse_slot_id(item)
+        if parsed is None:
+            return None
+        token = slot_token(parsed)
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def _parse_targets(raw) -> list[SlotId] | None:
+    """反序列化 ``targets``：缺省/空 = ``[]``（全部活跃槽）；非法值返回 None。"""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return None
+    parsed_list: list[SlotId] = []
+    for item in raw:
+        parsed = parse_slot_id(item)
+        if parsed is None:
+            return None
+        if parsed not in parsed_list:
+            parsed_list.append(parsed)
+    return parsed_list
 
 
 def write_command(config_dir: Path | str, command: str, *, target=None,
-                  now: float | None = None, issuer_pid: int | None = None) -> bool:
+                  now: float | None = None, issuer_pid: int | None = None,
+                  character: str | None = None,
+                  targets: list[SlotId] | None = None) -> bool:
     """原子写一条指令（tmp + ``os.replace``）。返回是否落盘成功。
 
     写失败只返回 False + 留日志，不抛：调用方是设置页按钮回调，环境不可写
@@ -351,6 +398,20 @@ def write_command(config_dir: Path | str, command: str, *, target=None,
     if target is not None and clean_target is None:
         logger.warning("指令通道：拒绝写入非法 target %r", target)
         return False
+    if character is not None and not isinstance(character, str):
+        logger.warning("指令通道：拒绝写入非法 character %r", character)
+        return False
+    clean_character = (character.strip()
+                       if isinstance(character, str) else None) or None
+    clean_targets = None
+    if targets is not None:
+        clean_targets = _serialize_targets(targets)
+        if clean_targets is None:
+            logger.warning("指令通道：拒绝写入非法 targets %r", targets)
+            return False
+    if name == CMD_EXIT_CHARACTER and clean_character is None:
+        logger.warning("指令通道：exit_character 必须带非空 character")
+        return False
     path = command_path(config_dir)
     payload = {
         "version": COMMAND_VERSION,
@@ -359,6 +420,10 @@ def write_command(config_dir: Path | str, command: str, *, target=None,
         "issued_at": time.time() if now is None else float(now),
         "issuer_pid": os.getpid() if issuer_pid is None else int(issuer_pid),
     }
+    if clean_character is not None:
+        payload["character"] = clean_character
+    if clean_targets is not None:
+        payload["targets"] = clean_targets
     try:
         with cwl.config_write_lock(config_dir):
             entries = _load_entries(path, now=payload["issued_at"], max_age_s=DEFAULT_MAX_AGE_S)
@@ -424,13 +489,31 @@ def _parse(raw: str, *, now: float, max_age_s: float) -> dict | None:
     if target is not None and _normalize_target(target) is None:
         logger.warning("指令通道：指令 target 非法 (%r)，已跳过", target)
         return None
-    return {
+    raw_character = data.get("character")
+    if raw_character is not None and (
+            not isinstance(raw_character, str) or not raw_character.strip()):
+        logger.warning("指令通道：指令 character 非法 (%r)，已跳过", raw_character)
+        return None
+    character = (raw_character.strip()
+                 if isinstance(raw_character, str) else None) or None
+    if name == CMD_EXIT_CHARACTER and character is None:
+        logger.warning("指令通道：exit_character 缺少合法 character，已跳过")
+        return None
+    parsed_targets = _parse_targets(data.get("targets"))
+    if parsed_targets is None:
+        logger.warning("指令通道：指令 targets 非法 (%r)，已跳过", data.get("targets"))
+        return None
+    parsed = {
         "version": COMMAND_VERSION,
         "command": str(name),
         "target": _normalize_target(target),
         "issued_at": issued_at,
         "issuer_pid": data.get("issuer_pid"),
+        "targets": parsed_targets,
     }
+    if character is not None:
+        parsed["character"] = character
+    return parsed
 
 
 def _load_entries(path, *, now, max_age_s):
@@ -477,9 +560,20 @@ def _store_entries(path, entries):
     if not entries:
         path.unlink(missing_ok=True)
         return
-    document = dict(entries[0])
-    if len(entries) > 1 or "claim" in document:
-        document["pending"] = entries
+    stored = []
+    for entry in entries:
+        converted = dict(entry)
+        if "targets" in converted:
+            tokens = []
+            for item in converted.get("targets") or []:
+                parsed = parse_slot_id(item)
+                if parsed is not None:
+                    tokens.append(slot_token(parsed))
+            converted["targets"] = tokens
+        stored.append(converted)
+    document = dict(stored[0])
+    if len(stored) > 1 or "claim" in document:
+        document["pending"] = stored
     cwl.atomic_write_json(path, document)
 
 
@@ -498,6 +592,12 @@ def read_command(config_dir: Path | str, *, now: float | None = None,
     except (OSError, cwl.ConfigWriteError):
         logger.warning("指令通道：读指令失败，保留重试", exc_info=True)
         return None
+
+
+def read_pending_command(config_dir: Path | str, *, now: float | None = None,
+                         max_age_s: float = DEFAULT_MAX_AGE_S) -> dict | None:
+    """兼容别名：锁内只读查看待处理队头（不消费、不改 pending/claim）。"""
+    return read_command(config_dir, now=now, max_age_s=max_age_s)
 
 
 def consume_command(config_dir: Path | str, *, now: float | None = None,

@@ -124,14 +124,21 @@ def test_watcher_before_command_is_idempotent_and_switches_library(tmp_path):
         toggle._teardown(shell)
 
 
-@pytest.mark.parametrize("target", [None, 129])
-def test_unhandled_profile_target_finishes_failed_without_starving_exit(tmp_path, target, caplog):
+def test_unhandled_profile_target_finishes_failed_without_starving_exit(tmp_path, caplog):
+    """无效 profile_reset target（None / 越界）不卡住后续退出指令。
+
+    越界 129 在写入口就被拒绝（不落盘）；target=None 的合法指令进消费端后
+    永久无效、失败结束，不消耗重试也不阻塞队列里的退出指令。
+    """
     shell, cfg = toggle._make_slot_shell(tmp_path)
     try:
         shell.spawn_pet()
         child = _child(shell)
         child.scale = 1.7
-        assert commands.write_command(cfg.dir, commands.CMD_PROFILE_RESET, target=target)
+        assert commands.write_command(
+            cfg.dir, commands.CMD_PROFILE_RESET, target=129) is False
+        assert commands.write_command(
+            cfg.dir, commands.CMD_PROFILE_RESET, target=None)
         assert commands.write_command(cfg.dir, commands.CMD_EXIT_SPAWNED_PETS, target=1)
         shell._consume_settings_command()
         assert commands.read_command(cfg.dir)["command"] == commands.CMD_EXIT_SPAWNED_PETS

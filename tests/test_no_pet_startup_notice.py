@@ -149,6 +149,7 @@ class _TrayStub:
     _build_empty_pet_tray = app_mod.AppShell._build_empty_pet_tray
     _install_tray_menu = app_mod.AppShell._install_tray_menu
     _tray_placeholder_icon = app_mod.AppShell._tray_placeholder_icon
+    _open_settings_from_tray = app_mod.AppShell._open_settings_from_tray
 
     def __init__(self):
         self.tray = None

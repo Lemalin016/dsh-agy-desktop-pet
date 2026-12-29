@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """进程级服务的角色身份 = **每宠真值**（slot 档案），不是全局配置的默认残留。
 
-回归（2026-10-19）：换完角色后身体与头像已换，灵动岛名、托盘「切换角色」勾选、
+回归（2026-10-19）：换完角色后身体与头像已换，灵动岛名、托盘角色入口、
 主动识屏发给模型的 ``pet_name`` 却都停在默认角色。三处都在**进程级**服务上，
 读的是进程级 ``config``（全局面），而 ``character`` 是 ``PER_PET_KEYS`` 里的每宠键：
 真值在 ``config-slot-N.json``。全局面那个 ``character`` 只是出厂默认的残留——
@@ -100,13 +100,13 @@ def test_island_name_follows_the_slot_role(shell_with_slot_role):
     assert shell.island is not None
     assert shell.island._character_name() == "other"
 
-    # 换角色不需要重新注入：provider 每次取名现取（用户点「切换角色」的那一刻起生效）
+    # 换角色不需要重新注入：provider 每次取名现取（角色变更那一刻起生效）
     shell.instance.config.set("character", "third-role")
     assert shell.island._character_name() == "third-role"
 
 
-def test_tray_character_check_follows_the_slot_role(shell_with_slot_role, monkeypatch):
-    """托盘「切换角色」勾选态标当前身份；素材只有随包一只时可注入第二只 id。"""
+def test_tray_no_longer_exposes_character_switch_submenu(shell_with_slot_role, monkeypatch):
+    """「切换角色」菜单下线后，托盘不再暴露该子菜单入口。"""
     shell = shell_with_slot_role
     monkeypatch.setattr(
         catalog, "list_available_characters", lambda: ["dsh1", "other"])
@@ -114,11 +114,12 @@ def test_tray_character_check_follows_the_slot_role(shell_with_slot_role, monkey
     tray = shell._build_tray(_TrayWin())
     menu = tray.contextMenu()
     assert menu is not None
-    char_menu = next(action.menu() for action in menu.actions()
-                     if action.text() == "切换角色" and action.menu() is not None)
-    checked = [action.text() for action in char_menu.actions() if action.isChecked()]
-
-    assert checked == ["other"]
+    labels = [action.text() for action in menu.actions() if not action.isSeparator()]
+    assert "切换角色" not in labels
+    assert all(
+        action.menu() is None or action.text() != "切换角色"
+        for action in menu.actions()
+    )
 
 
 def test_proactive_pet_name_follows_the_slot_role(shell_with_slot_role):

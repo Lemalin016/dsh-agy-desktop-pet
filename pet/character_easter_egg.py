@@ -7,6 +7,8 @@
   角色包 ``manifest.json`` / ``character.json`` 的 ``"menu_easter_egg"`` 字段、
   以及本模块的 ``BUILTIN_CHARACTER_EASTER_EGGS`` 注册槽位），但内容先留空（``None``），
   留空时右键菜单自动隐藏 ``ojingjing`` 入口，不把大肥鱼彩蛋串到其他角色身上。
+- ``BUILTIN_CHARACTER_EASTER_EGGS`` 默认为空字典，不再在源码里枚举任何角色 ID；
+  外部/测试需要内置注册时向该字典显式写入即可。
 """
 from __future__ import annotations
 
@@ -17,16 +19,8 @@ from typing import Any, Mapping
 
 from . import catalog
 
-#: 内置角色彩蛋注册槽位；除 ``dsh1`` 走 ``DEFAULT_MENU_EASTER_EGG`` 外，其余角色先留空。
-BUILTIN_CHARACTER_EASTER_EGGS: dict[str, dict[str, Any] | None] = {
-    "gemini": None,
-    "claude": None,
-    "gpt": None,
-    "grok": None,
-    "kimi": None,
-    "qwen": None,
-    "glm": None,
-}
+#: 内置角色彩蛋注册槽位（默认空：零角色硬编码；由测试/插件按需显式注册）。
+BUILTIN_CHARACTER_EASTER_EGGS: dict[str, dict[str, Any] | None] = {}
 
 _MAX_TITLE_LEN = 40
 _MAX_HINT_LEN = 20

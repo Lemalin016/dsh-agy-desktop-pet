@@ -386,7 +386,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             1.0, min(3600.0, float(config.get('idle_low_fps_threshold',
                                               IDLE_LOW_FPS_DEFAULT_THRESHOLD)))
         )
-        self.on_switch_character = None  # 由 app 注入，用于运行时切换角色
         self.on_open_chat = None
         self.on_open_quick_chat = None
         self.on_open_chat_settings = None
@@ -4069,18 +4068,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
     def rename_character(self) -> None:
         """公开转发：自定义当前角色显示名（等价 _rename_character）。"""
         self._rename_character()
-
-    def _request_switch_character(self, character_id: str) -> None:
-        """请求切换角色；优先交给 app 做热切换，否则只保存配置。"""
-        if self.on_switch_character is not None:
-            self.on_switch_character(character_id)
-        else:
-            self.cfg.set('character', character_id)
-            self.cfg.save()
-
-    def request_switch_character(self, character_id: str) -> None:
-        """公开转发：请求切换角色（等价 _request_switch_character）。"""
-        self._request_switch_character(character_id)
 
     def set_playback_speed(self, speed: float) -> None:
         """设置动画播放速率并持久化。"""

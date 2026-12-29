@@ -40,13 +40,12 @@ app = QApplication.instance() or QApplication([])
 #: 桌宠域两个页内标签（第二刀）的键；「碰撞参数（高级）」属于第 2 个标签。
 _TAB_MOTION = "motion_collision"
 
-#: 「碰撞参数（高级）」组内的 5 行（第三刀的口径：音量随物理参数进这一组）。
+#: 「碰撞参数（高级）」组内的 4 行（Wave C：音量归入每宠多开碰撞，高级组仅留全体角色物理 4 参）。
 _COLLISION_ADVANCED_ROWS = (
     "settingRow_collision_restitution",
     "settingRow_collision_friction",
     "settingRow_collision_mass_scale",
     "settingRow_collision_impulse_cap",
-    "settingRow_collision_sound_volume",
 )
 
 

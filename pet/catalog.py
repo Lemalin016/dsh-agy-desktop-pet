@@ -12,7 +12,9 @@ assets/thumb/*.webm（640×360 透明 webm，VP9 alpha）。
 
 import functools
 import logging
+import math
 import os
+import re
 import sys
 
 import json
@@ -57,13 +59,28 @@ CORNER_MARGIN = 24  # 距屏幕右缘的默认间距
 # 未声明 head_box 时，头部框按身体框高度的这个比例从顶部截取（边缘探头锚点用）
 HEAD_FALLBACK_RATIO = 0.45
 
+# ---------------------------------------------------------------- 角色包扩展契约
+# manifest.json 的 default_agent_source 合法取值（SPEC §2）
+AGENT_SOURCE_VALUES = frozenset({'dsh', 'agy', 'claude', 'any', 'none'})
+# manifest.json 的 stack_mass 缺省值与合法钳制区间（SPEC §2）
+STACK_MASS_DEFAULT = 1.0
+STACK_MASS_MIN = 0.2
+STACK_MASS_MAX = 5.0
+# 角色专属交互台词：缺省文件名与防脏数据上限（单池条数 / 单条长度）
+INTERACTION_PHRASES_DEFAULT_FILE = 'interaction_phrases.json'
+INTERACTION_PHRASES_MAX_POOL = 64
+INTERACTION_PHRASES_MAX_PAIRS = 64
+INTERACTION_PHRASES_MAX_TEXT_LEN = 200
+
 # 可选的显示缩放档位（相对 640 宽：320px / 462px / 544px / 640px）
 SCALE_STEPS = (0.5, 0.72, 0.85, 1.0)
 
 # ---------------------------------------------------------------- 多形象
 # 当前内置形象与未来扩展形象 ID（目录名建议使用稳定 ASCII）
 DEFAULT_CHARACTER = 'dsh1'
-CHARACTERS = ('dsh1',)
+# 安装初始默认随包携带、且开箱默认打开的角色集合（顺序即置顶顺序）
+DEFAULT_STARTER_CHARACTERS = ('dsh1', 'gemini')
+CHARACTERS = DEFAULT_STARTER_CHARACTERS
 MANIFEST_FILENAME = 'manifest.json'
 # videos 下的分类子目录
 DIR_IDLE = 'idle'
@@ -73,6 +90,18 @@ DIR_MOVE = 'move'
 DIR_CLICK = 'click'
 DIR_DRAG = 'drag'
 DIR_RANDOM = 'random'
+DIR_STACK = 'stack'
+
+# 堆堆乐专属动作逻辑名（SPEC §4.1）：独立于 51/42 常规动作池
+STACK_ANIM_NAMES = (
+    'stack_lie_down',
+    'stack_lie',
+    'stack_squish',
+    'stack_wobble',
+    'stack_top',
+    'stack_collapse',
+    'stack_scatter',
+)
 
 # ---------------------------------------------------------------- 动画映射
 # 中文名 → webm 文件名（主路径，文件名与中文名一致）
@@ -327,6 +356,10 @@ def character_pack_active(character_id: str) -> Path | None:
     安装即激活 —— 装个 720p 或冬装就会顶掉当前在用的那套（评审与作者协议都指出
     这是错的）。现在只有指针明确指向、且该目录仍通过 core 闭包复核的版本才算活动；
     指针坏了/目标没了就返回 None，由调用方回退，绝不"按版本号猜一个"。
+
+    复核统一走 ``character_pack.core_gaps``：标记 ``source="aboutme"`` 的在线
+    精灵包允许缺专属 click/turn/move（运行时回退 idle），但 idle/drag 与
+    meta/帧完整性仍严格校验；标准离线包继续要求全部 5 类动作。
     """
     for root in external_character_dirs():
         base = root / character_id
@@ -422,9 +455,10 @@ def list_available_characters() -> list[str]:
                 if cid not in seen:
                     seen.add(cid)
                     ids.append(cid)
-    if DEFAULT_CHARACTER in ids:
-        ids.remove(DEFAULT_CHARACTER)
-        ids.insert(0, DEFAULT_CHARACTER)
+    pinned = [cid for cid in DEFAULT_STARTER_CHARACTERS if cid in ids]
+    if pinned:
+        rest = [cid for cid in ids if cid not in pinned]
+        ids = pinned + rest
     return ids
 
 
@@ -456,13 +490,129 @@ def load_character_manifest(character_id: str, asset_dir: Path | str | None = No
     return None
 
 
+def _read_small_json_object(path: Path) -> dict | None:
+    """轻量读取一个小 JSON 对象；缺失/损坏/非对象一律返回 None（不抛异常）。"""
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:          # noqa: BLE001 - 显示名是展示兜底，读取失败静默
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _display_name_from_json(path: Path) -> str:
+    data = _read_small_json_object(path)
+    if not isinstance(data, dict):
+        return ''
+    return str(data.get('name', '') or '').strip()
+
+
+def _display_character_roots() -> list[Path]:
+    """显示名查找的角色根目录：外置（含用户目录）在前，内置在后。
+
+    与 catalog 现有角色解析口径一致，按 external_character_dirs()（已覆盖
+    user_characters_dir()）+ 内置 webm/gif 根的顺序；不遍历素材、不校验 core。
+    """
+    roots: list[Path] = []
+    candidates: list[Path] = []
+    try:
+        candidates.extend(external_character_dirs())
+    except Exception:          # noqa: BLE001
+        pass
+    try:
+        candidates.append(user_characters_dir())
+    except Exception:          # noqa: BLE001
+        pass
+    try:
+        candidates.append(characters_dir())
+        candidates.append(characters_gif_dir())
+    except Exception:          # noqa: BLE001
+        pass
+    for raw in candidates:
+        try:
+            path = Path(raw)
+        except Exception:      # noqa: BLE001
+            continue
+        if path not in roots:
+            roots.append(path)
+    return roots
+
+
+def _display_pack_dir(char_dir: Path) -> Path | None:
+    """定位角色的活动版本目录（active.json 指针或单一版本目录）。
+
+    只读 active.json 并做最少的存在性检查；**不调用 core_gaps / load_index**，
+    避免为了一个显示名去遍历全部帧素材。找不到返回 None。
+    """
+    try:
+        doc = _read_small_json_object(char_dir / ACTIVE_NAME)
+        if isinstance(doc, dict):
+            use = doc.get('use')
+            if (isinstance(use, str) and use and use not in ('.', '..')
+                    and '/' not in use and '\\' not in use):
+                target = char_dir / use
+                if (target / 'character.json').is_file():
+                    return target
+        try:
+            versions = [
+                child for child in char_dir.iterdir()
+                if child.is_dir() and (child / 'character.json').is_file()
+            ]
+        except OSError:
+            versions = []
+        if len(versions) == 1:
+            return versions[0]
+        if not versions and (char_dir / 'character.json').is_file():
+            return char_dir
+    except Exception:          # noqa: BLE001
+        return None
+    return None
+
+
+def _display_manifest_paths(character_id: str, roots: list[Path]) -> list[Path]:
+    """manifest.json 候选路径：活动/单一版本包在前，videos/角色根兜底在后。"""
+    paths: list[Path] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+
+    for root in roots:
+        char_dir = root / character_id
+        pack = _display_pack_dir(char_dir)
+        if pack is not None:
+            add(pack / MANIFEST_FILENAME)
+            add(char_dir / MANIFEST_FILENAME)
+    for root in roots:
+        char_dir = root / character_id
+        add(char_dir / 'videos' / MANIFEST_FILENAME)
+        add(char_dir / MANIFEST_FILENAME)
+    return paths
+
+
 def character_display_name(character_id: str) -> str:
-    """角色显示名：manifest.json 的 name 字段优先，缺省回退目录 id。"""
-    manifest = load_character_manifest(character_id)
-    if isinstance(manifest, dict):
-        name = str(manifest.get('name', '') or '').strip()
-        if name:
-            return name
+    """角色显示名：manifest.json 的 name 优先，其次活动版本 character.json。
+
+    回退只读少量 JSON（manifest / active.json / character.json），不做
+    core_gaps 全目录校验；都无非空 name 或读取失败时返回 character_id。
+    """
+    try:
+        roots = _display_character_roots()
+        for path in _display_manifest_paths(character_id, roots):
+            name = _display_name_from_json(path)
+            if name:
+                return name
+        for root in roots:
+            pack = _display_pack_dir(root / character_id)
+            if pack is None:
+                continue
+            return _display_name_from_json(pack / 'character.json') or character_id
+    except Exception:          # noqa: BLE001 - 显示名绝不抛异常
+        pass
     return character_id
 
 
@@ -488,6 +638,40 @@ def _pack_canvas(root: Path) -> tuple[int, int]:
     return canvas
 
 
+def _manifest_box_scaled(manifest, canvas: tuple[int, int], field: str):
+    """从 manifest 读一个 ``[x1, y1, x2, y2]`` 包像素框并换算成逻辑 640×360 坐标。
+
+    校验按**包画布**做（按 640 校验会把合法高清框判非法），非法/缺省返回 None。
+    body_box 与 stack_box 共用同一套四整数校验与高清换算逻辑。
+    """
+    if not isinstance(manifest, dict):
+        return None
+    box = manifest.get(field)
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    if any(isinstance(v, bool) for v in box):
+        return None
+    cw, ch = canvas
+    try:
+        if (cw, ch) == (CANVAS_W, CANVAS_H):
+            # 传统 640：与基线逐位一致——取整在 try 内（NaN/Inf 在 round 抛错也要
+            # 被捕获回退 None，基线行为），先取整再校验
+            x1, y1, x2, y2 = (int(round(float(v))) for v in box)
+            if 0 <= x1 < x2 <= CANVAS_W and 0 <= y1 < y2 <= CANVAS_H:
+                return (x1, y1, x2, y2)
+            return None
+        x1, y1, x2, y2 = (float(v) for v in box)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (0 <= x1 < x2 <= cw and 0 <= y1 < y2 <= ch):
+        return None
+    sx, sy = CANVAS_W / cw, CANVAS_H / ch
+    out = (int(round(x1 * sx)), int(round(y1 * sy)),
+           int(round(x2 * sx)), int(round(y2 * sy)))
+    # 换算后也必须是非零面积框（高清框缩到逻辑坐标退化 = 数据有问题，回退）
+    return out if out[2] > out[0] and out[3] > out[1] else None
+
+
 @functools.lru_cache(maxsize=None)
 def _body_box_scaled(root_str: str, canvas: tuple[int, int]):
     """读 ``<root>/manifest.json`` 的 body_box（**包像素**），换算成逻辑 640×360 坐标。
@@ -497,31 +681,16 @@ def _body_box_scaled(root_str: str, canvas: tuple[int, int]):
     （宠物显示尺寸不随素材分辨率变，见 PR-REPORT §4）。
     缓存键 = (素材根, 包画布)：发行目录不可变（DESIGN-v2），路径即内容身份。
     """
-    manifest = load_character_manifest("", root_str)
-    if not isinstance(manifest, dict):
-        return None
-    box = manifest.get('body_box')
-    if not isinstance(box, (list, tuple)) or len(box) != 4:
-        return None
-    cw, ch = canvas
-    try:
-        if (cw, ch) == (CANVAS_W, CANVAS_H):
-            # 传统 640：与基线逐位一致——取整在 try 内（NaN 在 round 抛错也要
-            # 被捕获回退 None，基线行为），先取整再校验
-            x1, y1, x2, y2 = (int(round(float(v))) for v in box)
-            if 0 <= x1 < x2 <= CANVAS_W and 0 <= y1 < y2 <= CANVAS_H:
-                return (x1, y1, x2, y2)
-            return None
-        x1, y1, x2, y2 = (float(v) for v in box)
-    except (TypeError, ValueError):
-        return None
-    if not (0 <= x1 < x2 <= cw and 0 <= y1 < y2 <= ch):
-        return None
-    sx, sy = CANVAS_W / cw, CANVAS_H / ch
-    out = (int(round(x1 * sx)), int(round(y1 * sy)),
-           int(round(x2 * sx)), int(round(y2 * sy)))
-    # 换算后也必须是非零面积框（高清框缩到逻辑坐标退化 = 数据有问题，回退）
-    return out if out[2] > out[0] and out[3] > out[1] else None
+    return _manifest_box_scaled(
+        load_character_manifest("", root_str), canvas, 'body_box'
+    )
+
+
+def _stack_box_scaled(root_str: str, canvas: tuple[int, int]):
+    """读 ``<root>/manifest.json`` 的 stack_box（**包像素**）→ 逻辑 640×360 坐标。"""
+    return _manifest_box_scaled(
+        load_character_manifest("", root_str), canvas, 'stack_box'
+    )
 
 
 @functools.lru_cache(maxsize=None)
@@ -601,6 +770,247 @@ def character_head_box(character_id: str, asset_dir: Path | str | None = None) -
     return _head_box_scaled(str(root), _pack_canvas(root))
 
 
+def character_default_agent_source(
+    character_id: str, asset_dir: Path | str | None = None
+) -> str | None:
+    """角色包声明的默认 Agent 联动源（manifest 的 ``default_agent_source``）。
+
+    仅接受 ``dsh / agy / claude / any / none``（去空白、小写归一）；
+    缺失、非字符串或非法值统一返回 ``None``，由调用方走旧包兼容映射。
+    """
+    manifest = load_character_manifest(character_id, asset_dir=asset_dir)
+    if not isinstance(manifest, dict):
+        return None
+    raw = manifest.get('default_agent_source')
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    return value if value in AGENT_SOURCE_VALUES else None
+
+
+def character_stack_box(
+    character_id: str, asset_dir: Path | str | None = None
+) -> tuple[int, int, int, int] | None:
+    """角色趴姿承重框 (x1, y1, x2, y2)：逻辑 640×360 坐标。
+
+    读 manifest.json 的 ``stack_box``，与 :func:`character_body_box` 共用同一套
+    四整数校验 / 包画布换算规则；未声明或非法返回 None。
+    """
+    root = Path(asset_dir) if asset_dir is not None else resolve_character_video_dir(character_id)
+    return _stack_box_scaled(str(root), _pack_canvas(root))
+
+
+def character_stack_mass(
+    character_id: str, asset_dir: Path | str | None = None
+) -> float:
+    """角色基础质量系数：读 manifest 的 ``stack_mass``，钳制到 [0.2, 5.0]。
+
+    缺失、非数值、布尔值、NaN/Inf 等非法值返回缺省 ``1.0``。
+    """
+    manifest = load_character_manifest(character_id, asset_dir=asset_dir)
+    if not isinstance(manifest, dict):
+        return STACK_MASS_DEFAULT
+    raw = manifest.get('stack_mass')
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return STACK_MASS_DEFAULT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return STACK_MASS_DEFAULT
+    if not math.isfinite(value):
+        return STACK_MASS_DEFAULT
+    return min(STACK_MASS_MAX, max(STACK_MASS_MIN, value))
+
+
+def _clean_interaction_phrase_pool(value) -> list[str]:
+    """清洗单个台词池：仅留非空字符串，单条截断、单池限量。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()
+        if len(text) > INTERACTION_PHRASES_MAX_TEXT_LEN:
+            text = text[:INTERACTION_PHRASES_MAX_TEXT_LEN].strip()
+        if not text:
+            continue
+        cleaned.append(text)
+        if len(cleaned) >= INTERACTION_PHRASES_MAX_POOL:
+            break
+    return cleaned
+
+
+def _clean_interaction_phrase_pairs(value) -> list[list[str]]:
+    """清洗成对台词池：只保留 ``[本角色台词, 对方台词]`` 两条非空字符串。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    cleaned: list[list[str]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        first, second = item[0], item[1]
+        if not isinstance(first, str) or not isinstance(second, str):
+            continue
+        first = first.strip()
+        second = second.strip()
+        if len(first) > INTERACTION_PHRASES_MAX_TEXT_LEN:
+            first = first[:INTERACTION_PHRASES_MAX_TEXT_LEN].strip()
+        if len(second) > INTERACTION_PHRASES_MAX_TEXT_LEN:
+            second = second[:INTERACTION_PHRASES_MAX_TEXT_LEN].strip()
+        if not first or not second:
+            continue
+        cleaned.append([first, second])
+        if len(cleaned) >= INTERACTION_PHRASES_MAX_POOL:
+            break
+    return cleaned
+
+
+def _clean_interaction_phrases(value) -> dict | None:
+    """轻量清洗 interaction_phrases 文档；非 dict 返回 None。"""
+    if not isinstance(value, dict):
+        return None
+    cleaned: dict = {}
+    schema = value.get('schema')
+    if isinstance(schema, int) and not isinstance(schema, bool):
+        cleaned['schema'] = schema
+    collision = value.get('collision')
+    if isinstance(collision, dict):
+        out_collision: dict = {}
+        for key, entry in collision.items():
+            if not isinstance(key, str) or not key.strip():
+                continue
+            name = key.strip()
+            if name == 'pairs':
+                if not isinstance(entry, dict):
+                    continue
+                out_pairs: dict = {}
+                for other_id, moods in entry.items():
+                    if (not isinstance(other_id, str) or not other_id.strip()
+                            or not isinstance(moods, dict)):
+                        continue
+                    out_moods: dict = {}
+                    for mood, raw_pairs in moods.items():
+                        if not isinstance(mood, str) or not mood.strip():
+                            continue
+                        pairs = _clean_interaction_phrase_pairs(raw_pairs)
+                        if pairs:
+                            out_moods[mood.strip()] = pairs
+                    if out_moods:
+                        out_pairs[other_id.strip()] = out_moods
+                    if len(out_pairs) >= INTERACTION_PHRASES_MAX_PAIRS:
+                        break
+                if out_pairs:
+                    out_collision['pairs'] = out_pairs
+            else:
+                pool = _clean_interaction_phrase_pool(entry)
+                if pool:
+                    out_collision[name] = pool
+        if out_collision:
+            cleaned['collision'] = out_collision
+    stack = value.get('stack')
+    if isinstance(stack, dict):
+        out_stack: dict = {}
+        for key, entry in stack.items():
+            if not isinstance(key, str) or not key.strip():
+                continue
+            pool = _clean_interaction_phrase_pool(entry)
+            if pool:
+                out_stack[key.strip()] = pool
+        if out_stack:
+            cleaned['stack'] = out_stack
+    return cleaned
+
+
+def _manifest_file(character_id: str, asset_dir: Path | str | None = None) -> Path | None:
+    """定位 ``load_character_manifest`` 读取的 manifest 文件路径（同候选顺序）。"""
+    if asset_dir is not None:
+        video_dir = Path(asset_dir)
+    else:
+        try:
+            video_dir = resolve_character_video_dir(character_id)
+        except Exception:      # noqa: BLE001 - 读不到 manifest 时调用方回退
+            return None
+    for path in (video_dir / MANIFEST_FILENAME, video_dir.parent / MANIFEST_FILENAME):
+        if path.is_file():
+            return path
+    return None
+
+
+def _builtin_interaction_phrases_dir() -> Path:
+    """内置角色交互台词预置目录（源码与 PyInstaller 打包路径同源）。"""
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        candidate = Path(meipass) / 'pet' / 'interaction_phrases'
+        if candidate.is_dir():
+            return candidate
+    return Path(__file__).resolve().parent / 'interaction_phrases'
+
+
+def _load_builtin_interaction_phrases(character_id: str) -> dict | None:
+    """按纯文件名查内置预置 JSON（零角色 ID 硬编码 + 防路径穿越）。"""
+    cid = str(character_id or '').strip()
+    if not cid or len(cid) > 64 or not re.fullmatch(r'[A-Za-z0-9_-]+', cid):
+        return None
+    root = _builtin_interaction_phrases_dir()
+    if not root.is_dir():
+        return None
+    try:
+        resolved_root = root.resolve()
+        target = (resolved_root / f'{cid}.json').resolve()
+        target.relative_to(resolved_root)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    data = _read_small_json_object(target)
+    if not isinstance(data, dict):
+        return None
+    return _clean_interaction_phrases(data)
+
+
+def character_interaction_phrases(
+    character_id: str,
+    asset_dir: Path | str | None = None,
+    *,
+    include_builtin: bool = True,
+) -> dict | None:
+    """角色专属交互台词（碰撞 / 堆堆乐）。
+
+    读取优先级（全部数据驱动，零源码硬编码角色 ID）：
+    1. 角色包 manifest 内嵌的 ``interaction_phrases`` 字典；
+    2. 角色包根目录 ``interaction_phrases_file``（缺省 ``interaction_phrases.json``）；
+    3. 内置预置目录 ``pet/interaction_phrases/<character_id>.json``。
+    文件名视为相对路径并做真实路径越界校验，任何试图逃出根目录的路径、
+    缺失/损坏/非对象文件统一回退或返回 None。内嵌与文件内容都会经轻量清洗
+    （单池条数上限、单条长度上限，丢弃空串/非字符串脏项）。
+    """
+    manifest = load_character_manifest(character_id, asset_dir=asset_dir)
+    if isinstance(manifest, dict):
+        embedded = manifest.get('interaction_phrases')
+        if isinstance(embedded, dict):
+            return _clean_interaction_phrases(embedded)
+        raw_name = manifest.get(
+            'interaction_phrases_file', INTERACTION_PHRASES_DEFAULT_FILE
+        )
+        if isinstance(raw_name, str):
+            name = raw_name.strip()
+            if name and len(name) <= 500 and '\x00' not in name:
+                manifest_path = _manifest_file(character_id, asset_dir)
+                if manifest_path is not None:
+                    try:
+                        root = manifest_path.parent.resolve()
+                        target = (root / name).resolve()
+                        target.relative_to(root)
+                    except (OSError, RuntimeError, ValueError):
+                        target = None
+                    if target is not None:
+                        data = _read_small_json_object(target)
+                        if isinstance(data, dict):
+                            return _clean_interaction_phrases(data)
+    if asset_dir is not None or not include_builtin:
+        return None
+    return _load_builtin_interaction_phrases(character_id)
+
+
 def _manifest_name(value, names: set[str]) -> str | None:
     """把 manifest 中的文件名/动画名解析为实际存在的动画名。"""
     if not isinstance(value, str):
@@ -629,6 +1039,77 @@ def _keyword_match(name: str, keywords) -> bool:
     return any(k.lower() in low for k in keywords)
 
 
+def resolve_stack_anim(
+    available_names,
+    target_name: str,
+    categories: dict | None = None,
+) -> tuple[str | None, str]:
+    """按 SPEC §4.1 降级矩阵解析堆堆乐动作 clip。
+
+    返回 ``(resolved_clip_name, fallback_mode)``；目标动画可用时优先原生播放
+    （``"native"``），否则按动作语义逐级回退到 ``stack_lie`` / ``drag`` /
+    ``idle``，全部不可用返回 ``(None, "none")``。
+    """
+    avail = set(available_names or ())
+
+    if target_name in avail:
+        return target_name, 'native'
+
+    def _idle_clip() -> str | None:
+        if isinstance(categories, dict):
+            idle = categories.get('idle')
+            if isinstance(idle, str) and idle in avail:
+                return idle
+            for candidate in categories.get('idles') or ():
+                if isinstance(candidate, str) and candidate in avail:
+                    return candidate
+        if IDLE in avail:
+            return IDLE
+        if 'idle' in avail:
+            return 'idle'
+        return None
+
+    def _drag_clip() -> str | None:
+        if isinstance(categories, dict):
+            drag = categories.get('drag')
+            if isinstance(drag, str) and drag in avail:
+                return drag
+        if DRAG in avail:
+            return DRAG
+        if 'drag' in avail:
+            return 'drag'
+        return None
+
+    def _fallback(primary_names: tuple[str, ...], primary_mode: str,
+                  idle_mode: str) -> tuple[str | None, str]:
+        for name in primary_names:
+            if name in avail:
+                return name, primary_mode
+        idle = _idle_clip()
+        if idle is not None:
+            return idle, idle_mode
+        return None, 'none'
+
+    if target_name == 'stack_top':
+        return _fallback(('stack_lie',), 'lie', 'idle')
+    if target_name in ('stack_lie_down', 'stack_squish'):
+        return _fallback(('stack_lie',), 'squash', 'idle_squash')
+    if target_name == 'stack_wobble':
+        return _fallback(('stack_lie',), 'wobble', 'idle_wobble')
+    if target_name in ('stack_collapse', 'stack_scatter'):
+        drag = _drag_clip()
+        if drag is not None:
+            return drag, 'drag_spin'
+        idle = _idle_clip()
+        if idle is not None:
+            return idle, 'idle_spin'
+        return None, 'none'
+    if target_name == 'stack_lie':
+        idle = _idle_clip()
+        return (idle, 'idle') if idle is not None else (None, 'none')
+    return None, 'none'
+
+
 def build_categories(names, manifest: dict | None = None, folder_map: dict | None = None, folder_files: dict | None = None) -> dict:
     """根据某个形象实际拥有的动画名，动态计算分类。
 
@@ -647,12 +1128,14 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
         ├── drag/     # 拖拽（可选）
         └── random/   # 随机动作
     """
-    names = set(names)
+    raw_names = list(dict.fromkeys(names))
+    names = set(raw_names)
     if not names:
         return {
             'idle': None, 'turn': None,
             'idles': [], 'turns': [],
             'moves': [], 'clicks': [], 'drag': None, 'acts': [],
+            'stack': [],
         }
 
     idles: list[str] = []
@@ -665,15 +1148,33 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
         by_folder: dict[str, list[str]] = {k: list(v) for k, v in folder_files.items()}
     elif folder_map:
         by_folder: dict[str, list[str]] = {}
-        for name in names:
+        for name in raw_names:
             by_folder.setdefault(folder_map.get(name, ''), []).append(name)
     else:
         by_folder = {}
 
+    # 堆堆乐专属动画：videos/stack/ 目录内容 + 已知逻辑名，按首次出现顺序去重。
+    # 独立收入 'stack' 并在所有常规分类/随机动作池中彻底排除。
+    stack: list[str] = []
+    seen_stack: set[str] = set()
+    stack_name_set = set(STACK_ANIM_NAMES)
+    for name in by_folder.get(DIR_STACK, []):
+        if name not in seen_stack:
+            seen_stack.add(name)
+            stack.append(name)
+    for name in raw_names:
+        if name in stack_name_set and name not in seen_stack:
+            seen_stack.add(name)
+            stack.append(name)
+    stack_set = set(stack)
+    regular_names = names - stack_set
+
     if folder_files is not None or folder_map:
-        idles = list(by_folder.get(DIR_IDLE, []))
-        turns = list(by_folder.get(DIR_TURN, []))
-        legacy_idle_turn = by_folder.get(DIR_IDLE_TURN, [])
+        idles = [n for n in by_folder.get(DIR_IDLE, []) if n not in stack_set]
+        turns = [n for n in by_folder.get(DIR_TURN, []) if n not in stack_set]
+        legacy_idle_turn = [
+            n for n in by_folder.get(DIR_IDLE_TURN, []) if n not in stack_set
+        ]
 
         if not idles and legacy_idle_turn:
             idle_candidates = [
@@ -691,58 +1192,58 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
             if not turns and idles and len(legacy_idle_turn) > 1:
                 turns = [n for n in legacy_idle_turn if n != idles[0]][:1]
 
-        moves = list(by_folder.get(DIR_MOVE, []))
-        clicks = list(by_folder.get(DIR_CLICK, []))
-        drag_names = by_folder.get(DIR_DRAG, [])
+        moves = [n for n in by_folder.get(DIR_MOVE, []) if n not in stack_set]
+        clicks = [n for n in by_folder.get(DIR_CLICK, []) if n not in stack_set]
+        drag_names = [n for n in by_folder.get(DIR_DRAG, []) if n not in stack_set]
         if drag_names:
             drag = drag_names[0]
 
     # manifest 补充/覆盖
     if manifest:
         if not idles:
-            m = _manifest_name(manifest.get('idle'), names)
+            m = _manifest_name(manifest.get('idle'), regular_names)
             if m:
                 idles = [m]
         if not turns:
-            m = _manifest_name(manifest.get('turn'), names)
+            m = _manifest_name(manifest.get('turn'), regular_names)
             if m:
                 turns = [m]
         if not moves:
-            moves = _manifest_names(manifest.get('moves', []), names)
+            moves = _manifest_names(manifest.get('moves', []), regular_names)
         if not clicks:
-            clicks = _manifest_names(manifest.get('clicks', []), names)
+            clicks = _manifest_names(manifest.get('clicks', []), regular_names)
         if drag is None:
-            drag = _manifest_name(manifest.get('drag'), names)
+            drag = _manifest_name(manifest.get('drag'), regular_names)
 
     # 关键词兜底
     if not idles:
-        m = IDLE if IDLE in names else next(
-            (n for n in names if _keyword_match(n, ['待机', 'idle', '呼吸'])), None
+        m = IDLE if IDLE in regular_names else next(
+            (n for n in regular_names if _keyword_match(n, ['待机', 'idle', '呼吸'])), None
         )
         if m:
             idles = [m]
     if not turns:
-        m = TURN if TURN in names else next(
-            (n for n in names if _keyword_match(n, ['转向', '转身', '东张西望', 'turn', '回头', '转'])), None
+        m = TURN if TURN in regular_names else next(
+            (n for n in regular_names if _keyword_match(n, ['转向', '转身', '东张西望', 'turn', '回头', '转'])), None
         )
         if m:
             turns = [m]
     if drag is None:
-        drag = DRAG if DRAG in names else next(
-            (n for n in names if _keyword_match(n, ['拖拽', '拖', '悬空', 'drag', '抓'])), None
+        drag = DRAG if DRAG in regular_names else next(
+            (n for n in regular_names if _keyword_match(n, ['拖拽', '拖', '悬空', 'drag', '抓'])), None
         )
     if not moves:
-        moves = [n for n in MOVES if n in names]
+        moves = [n for n in MOVES if n in regular_names]
         if not moves:
-            moves = [n for n in names if _keyword_match(n, ['走', '跑', '移动', 'move', 'walk', 'run', '踏步', '奔跑'])]
+            moves = [n for n in regular_names if _keyword_match(n, ['走', '跑', '移动', 'move', 'walk', 'run', '踏步', '奔跑'])]
     if not clicks:
-        clicks = [n for n in CLICKS if n in names]
+        clicks = [n for n in CLICKS if n in regular_names]
         if not clicks:
-            clicks = [n for n in names if _keyword_match(n, ['点击', '回应', 'click', 'response'])]
+            clicks = [n for n in regular_names if _keyword_match(n, ['点击', '回应', 'click', 'response'])]
 
     # 如果没有明确 idle，安全回退到第一个动画，避免启动崩溃
     if not idles:
-        first = next(iter(names), None)
+        first = next((n for n in raw_names if n in regular_names), None)
         if first:
             idles = [first]
 
@@ -759,12 +1260,12 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
         # 子目录模式下，random/ 和未知目录的内容都进入随机动作池；
         # 允许同一文件同时出现在多个分类中（例如测试时复制同一视频到多个文件夹）
         acts = []
-        known = {DIR_IDLE, DIR_TURN, DIR_MOVE, DIR_CLICK, DIR_DRAG}
+        known = {DIR_IDLE, DIR_TURN, DIR_MOVE, DIR_CLICK, DIR_DRAG, DIR_STACK}
         for folder, ns in by_folder.items():
             # random/ 和未知目录（含 events/balance）都进入随机动作池：
             # 余额动画既要能按档位触发，也要允许在随机动画/手动菜单里播放。
             if folder == DIR_RANDOM or folder not in known:
-                acts.extend(ns)
+                acts.extend(n for n in ns if n not in stack_set)
         seen_acts = set()
         unique_acts = []
         for n in acts:
@@ -773,8 +1274,8 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
                 unique_acts.append(n)
         acts = unique_acts
     else:
-        acts = [n for n in names if n not in core]
-    acts.extend(n for n in inplace_moves if n not in acts)  # 原地素材降级为随机动作
+        acts = [n for n in names if n not in core and n not in stack_set]
+    acts.extend(n for n in inplace_moves if n not in acts and n not in stack_set)  # 原地素材降级为随机动作
     return {
         'idle': idles[0] if idles else None,
         'turn': turns[0] if turns else None,
@@ -784,4 +1285,5 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
         'clicks': clicks,
         'drag': drag,
         'acts': acts,
+        'stack': stack,
     }

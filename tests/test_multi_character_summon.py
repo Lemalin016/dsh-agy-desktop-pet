@@ -101,7 +101,7 @@ def _prepare_shell_libraries(shell) -> None:
 
 
 # ================================================================ 1. 槽位分配
-def test_allocate_prefers_smallest_inactive_same_character_profile(tmp_path):
+def test_allocate_reuses_smallest_same_character_profile_even_if_active(tmp_path):
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
     assert pet_profiles.write_profile_settings(
@@ -111,10 +111,11 @@ def test_allocate_prefers_smallest_inactive_same_character_profile(tmp_path):
     assert pet_profiles.write_profile_settings(
         config_dir, 4, {"character": "cat"}).ok
 
-    # slot 1 的 cat 仍活跃；空白槽 2 更小，但非活跃同角色旧档 slot 4 优先复活。
+    # cat 的唯一永久主槽是编号最小的 slot 1（即便已活跃也不另开第二主槽）；
+    # 历史重复旧档 slot 4 只在启动 reconcile 时清理，这里永不优先选它。
     slot = pet_profiles.allocate_slot_for_character(
         config_dir, "cat", active_slots=(0, 1))
-    assert slot == 4
+    assert slot == 1
 
 
 def test_allocate_falls_back_to_smallest_blank_without_same_character_profile(tmp_path):
@@ -303,10 +304,11 @@ def test_tray_exit_all_clears_every_pet_preserves_profiles_and_does_not_quit(
     monkeypatch.setattr(shell.app, "quit", lambda *a, **k: quits.append(1))
     try:
         shell.spawn_pet(character_id="cat")
-        shell.spawn_pet(character_id="dsh1")
+        assert shell.spawn_pet(character_id="dsh1") is shell.sprite, (
+            "同角色主槽已活跃：不再分配第二个 dsh1 主槽，返回已有主宠")
         directory = shell._spawn_config_dir()
-        expected = {0: "dsh1", 1: "cat", 2: "dsh1"}
-        assert len(shell._all_sprites()) == 3
+        expected = {0: "dsh1", 1: "cat"}
+        assert len(shell._all_sprites()) == 2
         for slot, character in expected.items():
             assert pet_profiles.read_slot_profile(
                 directory, slot).data.get("character") == character
@@ -314,7 +316,7 @@ def test_tray_exit_all_clears_every_pet_preserves_profiles_and_does_not_quit(
         exit_all = _menu_find(_tray_menu(shell), "退出全部桌宠")
         assert exit_all.isEnabled() is True
         exit_all.trigger()
-        assert len(shell._all_sprites()) == 3, "托盘动作必须延后到菜单关闭后"
+        assert len(shell._all_sprites()) == 2, "托盘动作必须延后到菜单关闭后"
         assert _wait_until(lambda: shell._all_sprites() == [])
         assert shell.sprite is None and shell._spawned == []
         assert shell._active_slots() == []
@@ -380,7 +382,7 @@ def _make_cat_shell(tmp_path, *, inherit_size: bool, spawn_scale: float = 0.33,
     return shell, cat
 
 
-def test_same_character_summon_clones_cat_and_inherits_source_scale(tmp_path):
+def test_same_character_summon_allocates_child_slot_and_inherits_parent_scale(tmp_path):
     shell, cat = _make_cat_shell(tmp_path, inherit_size=True, cat_scale=0.42)
     try:
         menu = build_sprite_full_menu(shell, cat)
@@ -389,11 +391,13 @@ def test_same_character_summon_clones_cat_and_inherits_source_scale(tmp_path):
         assert len(shell._spawned) == 2
         new = next(sprite for sprite in shell._spawned if sprite is not cat)
         assert shell._sprite_character_id(new) == "cat", "克隆的是发起方角色，不是主宠"
-        assert shell._spawned_slots[new] == 2
+        assert shell._spawned_slots[new] == "1-0", "在所属主槽 1 下分配最小空子槽"
         assert new is not shell.sprite
-        assert new.scale == pytest.approx(0.42), "继承发起方 cat 的 scale"
+        assert new.scale == pytest.approx(0.42), "继承所属主槽 cat 当前的 scale"
         assert new.scale != pytest.approx(shell.sprite.scale)
         assert shell._sprite_character_id(shell.sprite) == "dsh1"
+        assert pet_profiles.slot_profile_exists(
+            shell._spawn_config_dir(), "1-0")
     finally:
         _teardown(shell)
 
@@ -407,7 +411,7 @@ def test_same_character_summon_uses_spawn_scale_when_inherit_disabled(tmp_path):
         assert len(shell._spawned) == 2
         new = next(sprite for sprite in shell._spawned if sprite is not cat)
         assert shell._sprite_character_id(new) == "cat"
-        assert shell._spawned_slots[new] == 2
+        assert shell._spawned_slots[new] == "1-0"
         assert new.scale == pytest.approx(0.33), "关闭继承后使用 spawn_scale"
         assert new.scale != pytest.approx(cat.scale)
     finally:
@@ -419,23 +423,23 @@ def test_overlay_exit_other_same_character_only_removes_matching_siblings(tmp_pa
     _prepare_shell_libraries(shell)
     try:
         shell._config.set_character_alias("cat", "极其猫")
-        for character_id in ("cat", "dsh1", "cat"):
-            before = len(shell._spawned)
-            shell.spawn_pet(character_id=character_id)
-            assert len(shell._spawned) == before + 1
+        shell.spawn_pet(character_id="cat")
         directory = shell._spawn_config_dir()
         main_shen = shell.sprite
         cat_one = shell._sprite_for_slot(1)
-        shen_child = shell._sprite_for_slot(2)
-        cat_two = shell._sprite_for_slot(3)
+        cat_two = shell.spawn_pet(source_sprite=cat_one)
+        shen_child = shell.spawn_pet(source_sprite=main_shen)
         assert cat_one is not None and cat_two is not None
+        assert shen_child is not None
         assert shell._sprite_character_id(cat_one) == "cat"
         assert shell._sprite_character_id(cat_two) == "cat"
         assert shell._sprite_character_id(shen_child) == "dsh1"
         assert shell._sprite_character_id(main_shen) == "dsh1"
+        assert shell._spawned_slots[cat_two] == "1-0"
+        assert shell._spawned_slots[shen_child] == "0-0"
         profiles_before = {
             slot: pet_profiles.read_slot_profile(directory, slot).data.get("character")
-            for slot in (0, 1, 2, 3)
+            for slot in (0, 1)
         }
 
         menu = build_sprite_full_menu(shell, cat_one)
@@ -448,19 +452,20 @@ def test_overlay_exit_other_same_character_only_removes_matching_siblings(tmp_pa
 
         assert shell.sprite is main_shen
         assert shell._sprite_for_slot(1) is cat_one
-        assert shell._sprite_for_slot(2) is shen_child
-        assert shell._sprite_for_slot(3) is None, "只退出另一只极其猫"
+        assert shell._sprite_for_slot("0-0") is shen_child
+        assert shell._sprite_for_slot("1-0") is None, "只退出另一只极其猫"
         assert cat_two not in shell._spawned
-        assert shell._active_slots() == [0, 1, 2]
+        assert shell._active_slots() == [0, "0-0", 1]
         assert shell._sprite_character_id(main_shen) == "dsh1"
         assert shell._sprite_character_id(shen_child) == "dsh1"
         assert shell._sprite_character_id(cat_one) == "cat"
-        for slot in (0, 1, 2):
+        for slot in (0, 1):
             data = pet_profiles.read_slot_profile(directory, slot).data
             assert data.get("character") == profiles_before[slot]
-        removed_profile = pet_profiles.read_slot_profile(directory, 3)
-        assert removed_profile.exists and removed_profile.status == "ok"
-        assert removed_profile.data.get("character") == "cat", "退出也保留档案"
+        removed_profile = pet_profiles.read_slot_profile(directory, "1-0")
+        assert not removed_profile.exists, "显式退出子槽立即删除其临时档案"
+        assert pet_profiles.read_slot_profile(directory, "0-0").exists, (
+            "别的角色的子槽档案不受牵连")
 
         menu_after = build_sprite_full_menu(shell, cat_one)
         disabled = _menu_find(menu_after, "退出其他极其猫")
@@ -482,8 +487,8 @@ def test_consume_exit_all_pets_clears_every_pet_and_preserves_profiles(
         shell.spawn_pet(character_id="cat")
         shell.spawn_pet(character_id="dsh1")
         directory = shell._spawn_config_dir()
-        expected = {0: "dsh1", 1: "cat", 2: "dsh1"}
-        assert len(shell._all_sprites()) == 3
+        expected = {0: "dsh1", 1: "cat"}
+        assert len(shell._all_sprites()) == 2
         assert cmd.write_command(
             directory, cmd.CMD_EXIT_ALL_PETS, target=None) is True
         shell._consume_settings_command()

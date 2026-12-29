@@ -49,9 +49,9 @@ def _submenus(menu) -> dict:
 
 
 def _pet_submenus(menu) -> dict:
-    """只取逐只子菜单（排除顶层「召唤桌宠」功能菜单）。"""
+    """只取逐只子菜单（排除顶层功能子菜单「召唤桌宠」「Agent 联动」）。"""
     return {label: sub for label, sub in _submenus(menu).items()
-            if label != "召唤桌宠"}
+            if label not in ("召唤桌宠", "Agent 联动")}
 
 
 def _action(container, label: str):
@@ -154,8 +154,8 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
         assert shell.overlay.sprites == []
         assert shell.tray is not None, "托盘必须保留（无宠时它是唯一恢复入口）"
         menu = _tray_menu(shell)
-        assert set(_submenus(menu)) == {"召唤桌宠"}, \
-            f"0 只时只保留「召唤桌宠」入口，不许挂逐只菜单：{_labels(menu)}"
+        assert set(_submenus(menu)) == {"召唤桌宠", "Agent 联动"}, \
+            f"0 只时只保留顶层功能子菜单，不许挂逐只菜单：{_labels(menu)}"
         assert _pet_submenus(menu) == {}, "0 只时不许再挂逐只菜单"
         assert not [text for text in _labels(menu) if "None" in text], _labels(menu)
         assert _action(menu, "退出全部桌宠").isEnabled() is False, \

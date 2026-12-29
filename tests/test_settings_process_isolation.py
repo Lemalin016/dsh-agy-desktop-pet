@@ -74,7 +74,8 @@ class _AutoCloseDialog(QDialog):
 
     captured: dict = {}
 
-    def __init__(self, config, parent=None, *, include_ai=True, standalone=False, chat_build_capable=None):
+    def __init__(self, config, parent=None, *, include_ai=True, standalone=False,
+                 chat_build_capable=None, settings_scope="pet"):
         super().__init__(parent)
         type(self).captured = {
             "config": config,
@@ -82,6 +83,7 @@ class _AutoCloseDialog(QDialog):
             "parent": parent,
             "include_ai": include_ai,
             "standalone": standalone,
+            "settings_scope": settings_scope,
         }
 
     def show(self) -> None:  # noqa: N802 - Qt API
@@ -424,7 +426,7 @@ def test_launch_settings_process_uses_source_command(tmp_path, monkeypatch):
     assert shell._launch_settings_process() is True
     program, arguments, workdir = calls[0]
     assert program == sys.executable
-    assert arguments == ["-m", "pet", "--settings"]
+    assert arguments == ["-m", "pet", "--settings", "--settings-scope", "tray"]
     assert Path(workdir) == Path(app_mod.__file__).resolve().parent.parent
 
 
@@ -890,3 +892,103 @@ def test_clear_spawned_pets_chain_consumed_by_overlay_shell(tmp_path, monkeypatc
         dialog.deleteLater()
         shell._teardown_settings_command_watch()
         shell._delete_runtime_marker()
+
+
+# ------------------------------------------------- 7. handoff / scope 兼容
+def test_settings_cli_parses_initial_page_and_child_slot(tmp_path, monkeypatch):
+    """``--settings-scope`` / ``--initial-page`` / 子槽 ``--instance`` 解析透传。"""
+    import pet.__main__ as entry
+    import pet.modern_settings_dialog as settings_mod
+
+    assert entry._settings_page(
+        ["pet", "--settings", "--initial-page", "外观"]) == "外观"
+    assert entry._settings_page(
+        ["pet", "--settings", "--settings-page", "互动",
+         "--initial-page", "外观"]) == "互动"
+    assert entry._settings_instance_id(
+        ["pet", "--settings", "--instance", "slot-0-0"]) == "slot-0-0"
+    assert entry._settings_scope(
+        ["pet", "--settings", "--instance", "slot-0-0"]) == "pet"
+    assert entry._settings_scope(
+        ["pet", "--settings", "--settings-scope", "tray",
+         "--instance", "slot-0-0"]) == "tray"
+
+    captured: dict = {}
+
+    class _CaptureDialog(QDialog):
+        def __init__(self, config, parent=None, *, include_ai=True,
+                     standalone=False, chat_build_capable=None,
+                     settings_scope="pet", initial_page=None):
+            super().__init__(parent)
+            captured.update(settings_scope=settings_scope,
+                            initial_page=initial_page)
+
+        def show(self) -> None:
+            super().show()
+            QTimer.singleShot(0, _qapp().quit)
+
+    monkeypatch.setattr(settings_mod, "ModernSettingsDialog", _CaptureDialog)
+    app = _qapp()
+    config = Config(base=tmp_path)
+    config.dir.mkdir(parents=True, exist_ok=True)
+    previous = app.quitOnLastWindowClosed()
+    try:
+        assert entry._exec_settings(
+            app, config, include_ai=False, initial_page="外观",
+            settings_scope="pet") == 0
+    finally:
+        app.setQuitOnLastWindowClosed(previous)
+    assert captured == {"settings_scope": "pet", "initial_page": "外观"}
+
+
+def test_handoff_waits_for_settings_lock_then_opens_tray_settings(tmp_path):
+    """交接请求在 settings.lock 释放前不拉起；释放后消费一次并拉起总体设置。"""
+    from pet import settings_targets
+
+    config = Config(base=tmp_path)
+    config.dir.mkdir(parents=True, exist_ok=True)
+    shell = _bare_shell(config)
+    opened: list = []
+    shell.open_settings_process = (
+        lambda instance=None, page=None, scope=None:
+            opened.append((instance, page, scope)) or True)
+    settings_targets.write_settings_handoff(
+        config.dir, scope="tray", initial_page="外观")
+    held = QLockFile(str(config.dir / "settings.lock"))
+    assert held.tryLock(0)
+    try:
+        shell._poll_settings_process()
+        assert opened == [], "settings.lock 仍被持有时不得拉起第二个设置窗"
+        assert settings_targets.settings_handoff_path(config.dir).is_file()
+    finally:
+        held.unlock()
+    shell._poll_settings_process()
+    assert opened == [(None, "外观", "tray")]
+    assert not settings_targets.settings_handoff_path(config.dir).exists(), \
+        "消费即删，防重复拉起"
+    shell._poll_settings_process()
+    assert opened == [(None, "外观", "tray")]
+
+
+def test_handoff_discards_when_lock_stays_held_beyond_timeout(tmp_path):
+    """锁长期不释放：超过合理超时后丢弃请求，不无限滞留/死循环。"""
+    from pet import settings_targets
+
+    config = Config(base=tmp_path)
+    config.dir.mkdir(parents=True, exist_ok=True)
+    shell = _bare_shell(config)
+    opened: list = []
+    shell.open_settings_process = lambda *a, **k: opened.append((a, k)) or True
+    settings_targets.write_settings_handoff(config.dir, scope="tray")
+    held = QLockFile(str(config.dir / "settings.lock"))
+    assert held.tryLock(0)
+    try:
+        shell._poll_settings_process()
+        assert settings_targets.settings_handoff_path(config.dir).is_file()
+        shell._handoff_pending_since = (
+            time.monotonic() - settings_targets.HANDOFF_LOCK_TIMEOUT_S - 1.0)
+        shell._poll_settings_process()
+        assert not settings_targets.settings_handoff_path(config.dir).exists()
+        assert opened == []
+    finally:
+        held.unlock()

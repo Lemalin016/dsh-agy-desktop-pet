@@ -903,3 +903,203 @@ def test_settings_save_routes_roleplay_keys_to_each_slot(tmp_path, monkeypatch, 
     assert "roleplay_scene" not in main
     assert "roleplay_cast" not in main
     assert "roleplay_enabled" not in main
+
+
+# ---------------------------------------------------------------- 解耦读写接口
+def _ai_page(tmp_path):
+    from pet.chat.ai_settings_page import _AiSettingsPage
+    from pet.config import Config
+
+    return _AiSettingsPage(Config(base=tmp_path))
+
+
+def test_roleplay_load_collect_roundtrip_and_summary(tmp_path, qapp):
+    page = _ai_page(tmp_path)
+    try:
+        data = {
+            "roleplay_enabled": True,
+            "roleplay_scene": "雨夜的便利店，灯管忽明忽暗。\n货架只剩一盒草莓牛奶。",
+            "roleplay_cast": "店员阿澈：总在擦同一个杯子。\n小满：一紧张就咬笔帽。",
+        }
+        page.load_roleplay_values(data)
+        assert page.roleplay_enabled.isChecked() is True
+        assert page.collect_roleplay_values() == data
+        summary = page.roleplay_scene_summary.text()
+        assert "雨夜的便利店" in summary
+        assert "在场 2 人" in summary
+
+        # 只关开关：场景卡内容保留，未传键不受影响
+        page.load_roleplay_values({"roleplay_enabled": False})
+        assert page.collect_roleplay_values() == {**data, "roleplay_enabled": False}
+
+        # 清空场景卡回默认摘要
+        page.load_roleplay_values({"roleplay_scene": "", "roleplay_cast": ""})
+        assert page.roleplay_scene_summary.text() == "场景卡：未设置（仅开启扮演格式）"
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": False,
+            "roleplay_scene": "",
+            "roleplay_cast": "",
+        }
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_roleplay_load_partial_keeps_unpassed_keys_and_defaults_bad_values(
+    tmp_path, qapp
+):
+    from pet.config import ROLEPLAY_CAST_MAX_CHARS, ROLEPLAY_SCENE_MAX_CHARS
+
+    page = _ai_page(tmp_path)
+    try:
+        page.load_roleplay_values(
+            {
+                "roleplay_enabled": True,
+                "roleplay_scene": "天台，风很大。",
+                "roleplay_cast": "阿澈：扶着栏杆。",
+            }
+        )
+        page.load_roleplay_values({"roleplay_enabled": False})
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": False,
+            "roleplay_scene": "天台，风很大。",
+            "roleplay_cast": "阿澈：扶着栏杆。",
+        }
+        page.load_roleplay_values({"roleplay_scene": "雨夜便利店"})
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": False,
+            "roleplay_scene": "雨夜便利店",
+            "roleplay_cast": "阿澈：扶着栏杆。",
+        }
+        page.load_roleplay_values({"roleplay_cast": "小满：转笔。"})
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": False,
+            "roleplay_scene": "雨夜便利店",
+            "roleplay_cast": "小满：转笔。",
+        }
+
+        # 显式传入 None / 类型不对的值回退默认，不抛异常
+        page.load_roleplay_values(
+            {
+                "roleplay_enabled": None,
+                "roleplay_scene": ["not", "text"],
+                "roleplay_cast": 42,
+            }
+        )
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": False,
+            "roleplay_scene": "",
+            "roleplay_cast": "",
+        }
+
+        # 字符串布尔与超限文本按 Config 同口径清洗
+        page.load_roleplay_values(
+            {
+                "roleplay_enabled": "true",
+                "roleplay_scene": "  " + "场" * 600 + "  ",
+                "roleplay_cast": "人" * 700,
+            }
+        )
+        normalized = page.collect_roleplay_values()
+        assert normalized["roleplay_enabled"] is True
+        assert normalized["roleplay_scene"] == "场" * ROLEPLAY_SCENE_MAX_CHARS
+        assert normalized["roleplay_cast"] == "人" * ROLEPLAY_CAST_MAX_CHARS
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_roleplay_load_does_not_write_config_or_emit_toggle_signals(
+    tmp_path, monkeypatch, qapp
+):
+    page = _ai_page(tmp_path)
+    try:
+        writes: list[tuple[str, object]] = []
+        monkeypatch.setattr(
+            page.config, "set", lambda key, value: writes.append((key, value))
+        )
+        toggles: list[bool] = []
+        page.roleplay_enabled.toggled.connect(toggles.append)
+        page.load_roleplay_values(
+            {
+                "roleplay_enabled": True,
+                "roleplay_scene": "雨夜便利店",
+                "roleplay_cast": "阿澈：擦杯子",
+            }
+        )
+        assert page.roleplay_enabled.isChecked() is True
+        assert toggles == []
+        assert writes == []
+
+        page.load_roleplay_values({"roleplay_enabled": False})
+        assert page.roleplay_enabled.isChecked() is False
+        assert toggles == []
+        assert writes == []
+        # 未传键与配置真值都未被 load 改动
+        assert page.config.get("roleplay_enabled") is False
+        assert page.config.get("roleplay_scene") == ""
+        assert page.config.get("roleplay_cast") == ""
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_roleplay_rows_are_existing_rows_mounted_once(tmp_path, qapp):
+    from pet.settings_widgets import SettingRow
+
+    page = _ai_page(tmp_path)
+    try:
+        rows = page.roleplay_rows()
+        assert isinstance(rows, tuple) and len(rows) == 2
+        assert [row.objectName() for row in rows] == [
+            "settingRow_roleplay_enabled",
+            "settingRow_roleplay_scene",
+        ]
+        assert rows[0].control is page.roleplay_enabled
+        assert rows[0].label.text() == "场景扮演"
+        assert rows[1].label.text() == "场景卡"
+        assert rows[1].hint_label.text() == "留空则只开启扮演格式，不约束设定。"
+        assert rows[1].control.isAncestorOf(page.roleplay_scene_btn)
+        assert rows[1].control.isAncestorOf(page.roleplay_scene_summary)
+        assert page.findChild(SettingRow, "settingRow_roleplay_enabled") is rows[0]
+        assert (
+            len(page.findChildren(SettingRow, "settingRow_roleplay_enabled")) == 1
+        )
+        assert page.findChild(SettingRow, "settingRow_roleplay_scene") is rows[1]
+    finally:
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def test_scene_dialog_edit_refreshes_roleplay_summary(tmp_path, monkeypatch, qapp):
+    import pet.chat.ai_settings_page as ai_mod
+    from PySide6.QtWidgets import QDialog
+
+    class _FakeDialog:
+        def __init__(self, scene, cast, parent=None):
+            self._values = ("雨夜便利店", "阿澈：擦杯子\n小满：转笔")
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+        def values(self):
+            return self._values
+
+        def deleteLater(self):
+            pass
+
+    page = _ai_page(tmp_path)
+    try:
+        monkeypatch.setattr(ai_mod, "RoleplaySceneDialog", _FakeDialog)
+        page.load_roleplay_values({"roleplay_enabled": True})
+        page._edit_roleplay_scene()
+        assert page.collect_roleplay_values() == {
+            "roleplay_enabled": True,
+            "roleplay_scene": "雨夜便利店",
+            "roleplay_cast": "阿澈：擦杯子\n小满：转笔",
+        }
+        assert "雨夜便利店" in page.roleplay_scene_summary.text()
+        assert "在场 2 人" in page.roleplay_scene_summary.text()
+    finally:
+        page.deleteLater()
+        qapp.processEvents()

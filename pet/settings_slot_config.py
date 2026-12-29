@@ -68,6 +68,7 @@ from dataclasses import dataclass, replace
 
 from . import overlay_settings_command, pet_profiles
 from .config import Config, chat_secret_carryover, normalize_pet_profile_snapshot
+from .slot_id import SlotId, is_child_slot, normalize_slot_id, slot_instance_id
 
 logger = logging.getLogger(__name__)
 
@@ -176,10 +177,10 @@ class SlotRoutedConfig:
     以它为准（两份文件同目录，路径同源）。
     """
 
-    def __init__(self, instance_config, main_config, slot_id: int) -> None:
+    def __init__(self, instance_config, main_config, slot_id: SlotId) -> None:
         self._instance = instance_config
         self._main = main_config
-        self._slot_id = int(slot_id)
+        self._slot_id = normalize_slot_id(slot_id)
         # 档案快照（数据 + 代次，同一把锁内读出）按需读一次；pending 是"用户这次改了什么"，
         # 与磁盘快照是两件事——``reload()`` 只作废快照，不丢 pending。
         self._slot_snapshot: pet_profiles.SlotSnapshot | None = None
@@ -241,6 +242,11 @@ class SlotRoutedConfig:
 
         主配置先写内存并记 pending；落盘由 Config.save 按编辑基线递归合并。
         """
+        if key == "global_self_talk_by_character":
+            self._pending_main[key] = value
+            self._main.set(key, value)
+            self._slot_reader = None
+            return
         if key in SLOT_ROUTED_KEYS or key in SLOT_LOCAL_KEYS:
             self._slot_values()
             if key in {"self_talk_texts", "self_talk_image_dir", "self_talk_by_character", "character"}:
@@ -248,18 +254,23 @@ class SlotRoutedConfig:
 
                 cur_char = self.get("character", catalog.DEFAULT_CHARACTER)
                 cur_by_char = self.get("self_talk_by_character", {})
+                global_map = self._main.get("global_self_talk_by_character", {})
                 if key == "self_talk_texts":
-                    by_char, eff_texts, eff_img_dir = self_talk_mod.update_character_override(
+                    by_char, _, _ = self_talk_mod.update_character_override(
                         cur_by_char, cur_char, texts=value
                     )
+                    eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                        cur_char, by_char, global_by_character=global_map)
                     self._pending_slot["self_talk_by_character"] = by_char
                     self._pending_slot["self_talk_texts"] = eff_texts
                     self._pending_slot["self_talk_image_dir"] = eff_img_dir
                     return
                 if key == "self_talk_image_dir":
-                    by_char, eff_texts, eff_img_dir = self_talk_mod.update_character_override(
+                    by_char, _, _ = self_talk_mod.update_character_override(
                         cur_by_char, cur_char, image_dir=value
                     )
+                    eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
+                        cur_char, by_char, global_by_character=global_map)
                     self._pending_slot["self_talk_by_character"] = by_char
                     self._pending_slot["self_talk_texts"] = eff_texts
                     self._pending_slot["self_talk_image_dir"] = eff_img_dir
@@ -267,7 +278,7 @@ class SlotRoutedConfig:
                 if key == "self_talk_by_character":
                     by_char = self_talk_mod.clean_self_talk_by_character(value)
                     eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                        cur_char, by_char
+                        cur_char, by_char, global_by_character=global_map
                     )
                     self._pending_slot["self_talk_by_character"] = by_char
                     self._pending_slot["self_talk_texts"] = eff_texts
@@ -277,7 +288,7 @@ class SlotRoutedConfig:
                     self._pending_slot["character"] = value
                     cleaned_by_char = self_talk_mod.clean_self_talk_by_character(cur_by_char)
                     eff_texts, eff_img_dir, _, _ = self_talk_mod.resolve_effective_self_talk(
-                        value, cleaned_by_char
+                        value, cleaned_by_char, global_by_character=global_map
                     )
                     self._pending_slot["self_talk_by_character"] = cleaned_by_char
                     self._pending_slot["self_talk_texts"] = eff_texts
@@ -535,7 +546,10 @@ class SlotRoutedConfig:
         """只清洗已捕获的原值；缓存随档案快照与 generation 一起作废。"""
         raw = self._slot_values()
         if self._slot_reader is None:
-            self._slot_reader = normalize_pet_profile_snapshot(raw)
+            self._slot_reader = normalize_pet_profile_snapshot(
+                raw,
+                global_by_character=self._main.get("global_self_talk_by_character", {}),
+            )
         return self._slot_reader
 
     # ------------------------------------------------------------ 落盘内部
@@ -690,7 +704,7 @@ def save_failure_of(config) -> SaveFailure | None:
 
 
 def is_main_identity(instance_id) -> bool:
-    """这个实例身份是不是**主宠身份**（``""`` 或 ``slot-0``）。
+    """这个实例身份是不是**主槽身份**（``""`` 或 ``slot-N``；子槽为 False）。
 
     G1 起 slot0 有显式身份 ``slot-0``，"主身份"不再等于"空身份"：按字符串真值猜
     会让主宠自己的设置页把自己当成子宠（「一键退出子肥鱼」据此写出 ``target=0``，
@@ -700,7 +714,8 @@ def is_main_identity(instance_id) -> bool:
     """
     if instance_id is None or instance_id == "":
         return True
-    return overlay_settings_command.slot_from_instance_id(instance_id) == 0
+    slot_id = overlay_settings_command.slot_from_instance_id(instance_id)
+    return slot_id is not None and not is_child_slot(slot_id)
 
 
 def global_config_of(config):
@@ -790,6 +805,6 @@ def route_settings_config(config):
             logging.warning("slot0 迁移不可信，空身份设置会话不分流：%s", migration)
             return config
         slot_id = 0
-        config = Config(base=base.parent, instance_id="slot-0")
+        config = Config(base=base.parent, instance_id=slot_instance_id(slot_id))
     main_config = Config(base=base.parent, instance_id="")
     return SlotRoutedConfig(config, main_config, slot_id)

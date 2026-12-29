@@ -9,7 +9,7 @@
     {"type": "action", "id": "screen_capture", "visible": true, "section": "interaction"},
     {"type": "separator", "id": "default.separator-interaction", "visible": true},
     {"type": "action", "id": "animations_hub", "visible": true, "section": "playback"},
-    {"type": "action", "id": "character", "visible": true, "section": "playback"},
+    {"type": "action", "id": "rename_character", "visible": true, "section": "playback"},
     {"type": "action", "id": "playback_speed", "visible": true, "section": "playback"},
     {"type": "action", "id": "size", "visible": true, "section": "playback"},
     {"type": "submenu", "id": "music", "label": "音乐", "visible": true, "section": "playback", "children": [

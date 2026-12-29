@@ -2666,57 +2666,206 @@ class TestCustomAgentManager:
 
 
 class TestCustomAgentMenu:
-    def test_menu_lists_custom_agent_and_toggle_routes(self, tmp_path):
-        """右键菜单动态渲染自定义 Agent（收进「自定义联动 Agent」三级子菜单），勾选走通用 _toggle_agent_link。"""
+    def test_tray_menu_renders_global_switches_and_custom_agent_routes(self, tmp_path):
+        """托盘「Agent 联动」：4 个全局监听器 + 自定义 Agent 三级子菜单 + 全局开关。"""
         from PySide6.QtWidgets import QMenu
-        from pet.context_menus.shared import add_agent_link_menu
+        from pet.context_menus.shared import add_tray_agent_link_menu
 
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        ag = dict(cfg.get("agent_link", {}))
-        ag["custom_agents"] = [
-            {"key": "gemini", "name": "Gemini CLI", "path": "~/gemini.jsonl"},
-        ]
+        ag = dict(cfg.get("agent_link", {}) or {})
+        ag.update({
+            "dsh": False, "claude": False, "cursor": False, "opencode": False,
+            "custom_agents": [
+                {"key": "gemini", "name": "Gemini CLI", "path": "~/gemini.jsonl"},
+            ],
+        })
         cfg.set("agent_link", ag)
         cfg.save()
 
-        toggles, options = [], []
+        toggles, applied = [], []
 
-        class DummyPet:
+        def add_toggle(target, label, checked, apply):
+            act = target.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(bool(checked))
+
+            def _on_triggered(_checked=False, a=act, fn=apply):
+                state = bool(a.isChecked())
+                applied.append((a.text(), state))
+                fn(state)
+
+            act.triggered.connect(_on_triggered)
+            return act
+
+        def toggle_agent_link(key, on, action=None):
+            toggles.append((key, on, action))
+
+        class _Engine:
             def __init__(self):
-                self.cfg = cfg
+                self.calls = []
 
-            def toggle_agent_link(self, key, on, action=None):
-                toggles.append((key, on))
+            def set_enabled(self, on):
+                self.calls.append(bool(on))
 
-            def set_agent_link_option(self, key, on):
-                options.append((key, on))
+        class _Shell:
+            def __init__(self):
+                self._dual_pet_engine = _Engine()
+                self.chase_calls = []
+                self._chase = True
 
-            _toggle_agent_link = toggle_agent_link
-            _set_agent_link_option = set_agent_link_option
+            def get_cursor_chase_enabled(self):
+                return self._chase
 
+            def set_cursor_chase_enabled(self, on):
+                self._chase = bool(on)
+                self.chase_calls.append(bool(on))
+
+        shell = _Shell()
         menu = QMenu()
         try:
-            add_agent_link_menu(menu, DummyPet())
-            sub = menu.actions()[0].menu()
-            texts = [a.text() for a in sub.actions()]
-            # 内置 4 项仍在顶层，自定义项收进三级子菜单「自定义联动 Agent」
-            for label in ("DeepSeek Harness (DSH)", "Claude Code", "Cursor", "OpenCode"):
-                assert label in texts
-            assert "Gemini CLI" not in texts
-            custom_sub = next(a.menu() for a in sub.actions() if a.text() == "自定义联动 Agent")
-            custom_texts = [a.text() for a in custom_sub.actions()]
-            assert "Gemini CLI" in custom_texts
-            # Agent 联动子菜单不再带「台词风格」「循环检测/卡住检测」入口——
-            # 检测类配置已收敛到设置页（自动化与联动），仅保留联动相关设置
-            assert "台词风格" not in texts
+            sync = add_tray_agent_link_menu(
+                menu, cfg, toggle_agent_link,
+                add_toggle=add_toggle, shell=shell)
+            sub = next(a.menu() for a in menu.actions() if a.text() == "Agent 联动")
+            by_label = {a.text(): a for a in sub.actions() if not a.isSeparator()}
+            for label in (
+                "DeepSeek Harness (DSH)", "Claude Code", "Cursor", "OpenCode",
+                "双宠桌面互动台词", "偶尔追逐鼠标",
+            ):
+                assert label in by_label
+            custom_sub = by_label["自定义联动 Agent"].menu()
+            assert custom_sub is not None
+            assert [a.text() for a in custom_sub.actions()] == ["Gemini CLI"]
 
-            gemini_act = next(a for a in custom_sub.actions() if a.text() == "Gemini CLI")
-            gemini_act.setChecked(True)
-            assert toggles == [("gemini", True)]
+            for label, key in (
+                ("DeepSeek Harness (DSH)", "dsh"),
+                ("Claude Code", "claude"),
+                ("Cursor", "cursor"),
+                ("OpenCode", "opencode"),
+            ):
+                act = by_label[label]
+                assert act.isCheckable() and act.isChecked() is False
+                act.trigger()
+                assert toggles[-1][:2] == (key, True)
+                assert toggles[-1][2] is act
+
+            gemini_act = custom_sub.actions()[0]
+            gemini_act.trigger()
+            assert toggles[-1][:2] == ("gemini", True)
+            assert toggles[-1][2] is gemini_act
+
+            dual_act = by_label["双宠桌面互动台词"]
+            chase_act = by_label["偶尔追逐鼠标"]
+            assert dual_act.isChecked() is True and chase_act.isChecked() is True
+            dual_act.trigger()
+            chase_act.trigger()
+            assert cfg.get("dual_pet_interaction_enabled") is False
+            assert cfg.get("cursor_chase_enabled") is False
+            assert shell._dual_pet_engine.calls == [False]
+            assert shell.chase_calls == [False]
+
+            before = len(toggles)
+            ag = dict(cfg.get("agent_link", {}) or {})
+            ag["dsh"] = True
+            ag["claude"] = False
+            ag["gemini"] = True
+            cfg.set("agent_link", ag)
+            sync()
+            assert by_label["DeepSeek Harness (DSH)"].isChecked() is True
+            assert by_label["Claude Code"].isChecked() is False
+            assert gemini_act.isChecked() is True
+            assert len(toggles) == before, "sync 只同步勾选态，不得触发副作用"
+            assert applied, "触发路径必须真的走过 add_toggle 回调"
         finally:
             import shiboken6
             shiboken6.delete(menu)
+
+    def test_pet_menu_only_lists_pet_agent_source_choices(self, tmp_path):
+        """桌宠右键「Agent 联动」只放本宠监听绑定单选组，不再挂全局开关。"""
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QMenu
+        from pet import catalog
+        from pet.context_menus.shared import add_agent_link_menu
+        from pet.settings_pet_focus import AGENT_SOURCE_CHOICES, auto_agent_source_label
+
+        app = QApplication.instance() or QApplication([])
+
+        class DummyCfg:
+            def __init__(self, **values):
+                self.values = dict(values)
+                self.saved = 0
+
+            def get(self, key, default=None):
+                return self.values.get(key, default)
+
+            def set(self, key, value):
+                self.values[key] = value
+
+            def save(self):
+                self.saved += 1
+
+        class DummyPet:
+            def __init__(self, cfg, sprite=None):
+                self.cfg = cfg
+                if sprite is not None:
+                    self.sprite = sprite
+
+            def toggle_agent_link(self, *args, **kwargs):
+                raise AssertionError("桌宠右键不得再挂全局监听器开关")
+
+        cfg = DummyCfg(
+            character="gemini", agent_source="auto",
+            agent_link={"custom_agents": [{"key": "gemini", "name": "Gemini CLI"}]},
+        )
+        pet = DummyPet(cfg, SimpleNamespace(character_id="dsh1"))
+        menu = QMenu()
+        try:
+            add_agent_link_menu(menu, pet)
+            sub = next(a.menu() for a in menu.actions() if a.text() == "Agent 联动")
+            texts = [a.text() for a in sub.actions()]
+            expected = [auto_agent_source_label("dsh1")] + [
+                label for label, _value in AGENT_SOURCE_CHOICES[1:]]
+            assert texts == expected
+            for forbidden in (
+                "DeepSeek Harness (DSH)", "Cursor", "OpenCode",
+                "自定义联动 Agent", "双宠桌面互动台词", "偶尔追逐鼠标", "本宠状态源",
+            ):
+                assert forbidden not in texts
+
+            actions = {a.text(): a for a in sub.actions()}
+            auto_act = actions[auto_agent_source_label("dsh1")]
+            assert auto_act.isChecked() is True
+            actions["仅监听 Claude Code"].setChecked(True)
+            assert auto_act.isChecked() is False
+            assert cfg.get("agent_source") == "claude"
+            assert cfg.saved == 1
+            actions["仅监听 DSH（DeepSeek Harness）"].setChecked(True)
+            assert cfg.get("agent_source") == "dsh"
+            assert cfg.saved == 2
+        finally:
+            import shiboken6
+            shiboken6.delete(menu)
+
+        # 无 sprite.character_id → 回退 cfg 的 character，再回退默认角色。
+        cfg2 = DummyCfg(character="gemini", agent_source="auto")
+        menu2 = QMenu()
+        try:
+            add_agent_link_menu(menu2, DummyPet(cfg2))
+            sub2 = next(a.menu() for a in menu2.actions() if a.text() == "Agent 联动")
+            assert sub2.actions()[0].text() == auto_agent_source_label("gemini")
+        finally:
+            import shiboken6
+            shiboken6.delete(menu2)
+        menu3 = QMenu()
+        try:
+            add_agent_link_menu(menu3, DummyPet(DummyCfg(agent_source="auto")))
+            sub3 = next(a.menu() for a in menu3.actions() if a.text() == "Agent 联动")
+            assert sub3.actions()[0].text() == auto_agent_source_label(
+                catalog.DEFAULT_CHARACTER)
+        finally:
+            import shiboken6
+            shiboken6.delete(menu3)
 
 
 # ============================================================================

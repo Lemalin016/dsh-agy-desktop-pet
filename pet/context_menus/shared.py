@@ -695,34 +695,14 @@ def _pet_character_display_name(pet) -> str:
         return catalog.character_display_name(catalog.DEFAULT_CHARACTER)
 
 
-def build_character_menu(menu: QMenu, pet, *, icons: bool = True):
-    if not getattr(pet, "can_switch_character", True):
-        rename = getattr(pet, "rename_character", None)
-        if callable(rename):
-            return add_action(
-                menu, "重命名当前角色…", "character" if icons else None,
-                rename, close_on_trigger=True)
-        return None
-    submenu = add_submenu(menu, "切换角色", "character" if icons else None)
-    group = QActionGroup(submenu)
-    group.setExclusive(True)
-    current = str(pet.cfg.get("character", catalog.DEFAULT_CHARACTER))
-    for character_id in catalog.list_available_characters():
-        alias_fn = getattr(pet.cfg, 'character_alias', None)
-        alias = alias_fn(character_id) if callable(alias_fn) else ''
-        label = alias or catalog.character_display_name(character_id)
-        action = submenu.addAction(label)
-        action.setCheckable(True)
-        action.setChecked(character_id == current)
-        group.addAction(action)
-        action.setProperty("closeOnTrigger", True)
-        connect_action(action, lambda character_id=character_id: pet.request_switch_character(character_id))
-    # 角色显示名别名（空名恢复默认）
+def add_rename_character(menu: QMenu, pet, *, icons: bool = True):
+    """「重命名当前角色…」单条动作（「切换角色」子菜单已下线）。"""
     rename = getattr(pet, "rename_character", None)
-    if callable(rename):
-        submenu.addSeparator()
-        add_action(submenu, "重命名当前角色…", None, rename, close_on_trigger=True)
-    return submenu
+    if not callable(rename):
+        return None
+    return add_action(
+        menu, "重命名当前角色…", "character" if icons else None,
+        rename, close_on_trigger=True)
 
 
 def add_proactive_menu(menu: QMenu, pet) -> None:
@@ -838,36 +818,14 @@ def end_quiet_mode(pet) -> list[str]:
 
 
 def add_agent_link_menu(menu: QMenu, pet) -> None:
-    """Agent 联动二级菜单（4 个 Agent 独立开关 + 自定义 Agent 三级子菜单 + 气泡提醒选项，失败/拒绝自动回滚勾选）。"""
+    """Agent 联动二级菜单：只放本宠「监听的编程助手」单选绑定。"""
+    from ..settings_pet_focus import AGENT_SOURCE_CHOICES, auto_agent_source_label
+
     sub = add_submenu(menu, "Agent 联动", None)
-    agent_cfg = dict(pet.cfg.get('agent_link', {}))
-    for agent_key, agent_label in (
-        ('dsh', 'DeepSeek Harness (DSH)'),
-        ('claude', 'Claude Code'),
-        ('cursor', 'Cursor'),
-        ('opencode', 'OpenCode'),
-    ):
-        act = sub.addAction(agent_label)
-        act.setCheckable(True)
-        act.setChecked(bool(agent_cfg.get(agent_key, False)))
-        act.toggled.connect(lambda on, k=agent_key, a=act: pet.toggle_agent_link(k, on, a))
-    # 自定义联动 Agent（config.json 的 agent_link.custom_agents，只读监听）：
-    # 收进三级子菜单，避免用户配了多个自定义通道后把联动菜单撑长。
-    custom_items = [
-        item for item in (agent_cfg.get('custom_agents') or [])
-        if str(item.get('key') or '')
-    ]
-    if custom_items:
-        custom_sub = add_submenu(sub, "自定义联动 Agent", None)
-        for item in custom_items:
-            key = str(item.get('key'))
-            act = custom_sub.addAction(str(item.get('name') or key))
-            act.setCheckable(True)
-            act.setChecked(bool(agent_cfg.get(key, False)))
-            act.toggled.connect(lambda on, k=key, a=act: pet.toggle_agent_link(k, on, a))
-    # 本宠状态源：按槽位绑定这只宠接收哪个 Agent 状态源（自动按角色推断）
     shell = getattr(pet, "_shell", None)
     sprite = getattr(pet, "_sprite", None)
+    if sprite is None:
+        sprite = getattr(pet, "sprite", None)
     slot = 0
     if shell is not None and sprite is not None:
         slot_getter = getattr(shell, "_slot_for_sprite", None)
@@ -880,8 +838,10 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
         current_source = str(source_getter(slot) or "auto").strip().lower()
     else:
         current_source = str(pet.cfg.get("agent_source", "auto") or "auto").strip().lower()
-    source_sub = add_submenu(sub, "本宠状态源", None)
-    source_group = QActionGroup(source_sub)
+    valid_sources = {value for _label, value in AGENT_SOURCE_CHOICES}
+    if current_source not in valid_sources:
+        current_source = "auto"
+    source_group = QActionGroup(sub)
     source_group.setExclusive(True)
 
     def _set_slot_source(value, slot_idx=slot):
@@ -896,64 +856,155 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
             if callable(save):
                 save()
 
-    for source_value, source_label in (
-        ("auto", "自动（大肥鱼→DSH / 极其猫→AGY）"),
-        ("dsh", "DeepSeek Harness (DSH)"),
-        ("agy", "Antigravity (AGY)"),
-        ("none", "不绑定"),
-    ):
-        src_act = source_sub.addAction(source_label)
+    cid = str(getattr(sprite, "character_id", "") or "").strip() if sprite is not None else ""
+    if not cid:
+        cid = str(
+            pet.cfg.get("character", catalog.DEFAULT_CHARACTER)
+            or catalog.DEFAULT_CHARACTER
+        ).strip()
+    choices = [(auto_agent_source_label(cid), "auto"), *AGENT_SOURCE_CHOICES[1:]]
+    for source_label, source_value in choices:
+        src_act = sub.addAction(source_label)
         src_act.setCheckable(True)
         src_act.setChecked(current_source == source_value)
         source_group.addAction(src_act)
         src_act.toggled.connect(
             lambda on, v=source_value: _set_slot_source(v) if on else None)
-    # 双宠桌面互动台词（零 Token 本地引擎总开关）
-    dual_act = sub.addAction("双宠桌面互动台词")
-    dual_act.setCheckable(True)
-    dual_act.setChecked(bool(pet.cfg.get("dual_pet_interaction_enabled", True)))
 
-    def _toggle_dual_interaction(on: bool) -> None:
-        pet.cfg.set("dual_pet_interaction_enabled", bool(on))
-        save = getattr(pet.cfg, "save", None)
+
+def add_tray_agent_link_menu(
+    menu: QMenu,
+    cfg,
+    toggle_agent_link,
+    *,
+    add_toggle=None,
+    track_menu=None,
+    shell=None,
+    target=None,
+):
+    """托盘「Agent 联动」子菜单：全局监听器、自定义 Agent、双宠台词与追鼠标。
+
+    返回 ``sync()`` 供托盘 ``menu.aboutToShow`` 调用，只同步勾选态、不触发副作用。
+    """
+    _add_toggle = add_toggle
+    if _add_toggle is None:
+        def _add_toggle(target_menu, label, checked, apply):
+            action = add_tray_action(
+                target_menu, label,
+                lambda: apply(bool(action.isChecked())))
+            action.setCheckable(True)
+            action.setChecked(bool(checked))
+            return action
+
+    def _track(child: QMenu) -> QMenu:
+        if callable(track_menu):
+            tracked = track_menu(child)
+            if tracked is not None:
+                return tracked
+        return child
+
+    sub = _track(add_submenu(menu, "Agent 联动", None))
+    agent_cfg = dict(cfg.get("agent_link", {}) or {})
+    sync_pairs: list[tuple] = []
+
+    def _add_agent_toggle(target_menu, label, key, checked):
+        holder: dict = {}
+
+        def _apply(on, k=key):
+            toggle_agent_link(k, bool(on), holder.get("act"))
+
+        act = _add_toggle(target_menu, label, checked, _apply)
+        holder["act"] = act
+        if act is not None:
+            sync_pairs.append((act, key))
+        return act
+
+    for agent_key, agent_label in (
+        ("dsh", "DeepSeek Harness (DSH)"),
+        ("claude", "Claude Code"),
+        ("cursor", "Cursor"),
+        ("opencode", "OpenCode"),
+    ):
+        _add_agent_toggle(
+            sub, agent_label, agent_key, bool(agent_cfg.get(agent_key, False)))
+
+    custom_items = [
+        item for item in (agent_cfg.get("custom_agents") or [])
+        if isinstance(item, dict) and str(item.get("key") or "")
+    ]
+    if custom_items:
+        custom_sub = _track(add_submenu(sub, "自定义联动 Agent", None))
+        for item in custom_items:
+            key = str(item.get("key"))
+            _add_agent_toggle(
+                custom_sub, str(item.get("name") or key), key,
+                bool(agent_cfg.get(key, False)))
+
+    def _save_cfg() -> None:
+        save = getattr(cfg, "save", None)
         if callable(save):
             save()
+
+    def _toggle_dual_interaction(on: bool) -> None:
+        cfg.set("dual_pet_interaction_enabled", bool(on))
+        _save_cfg()
         engine = getattr(shell, "_dual_pet_engine", None) if shell is not None else None
-        if engine is None:
-            engine = getattr(pet, "_dual_pet_engine", None)
+        if engine is None and target is not None:
+            engine = getattr(target, "_dual_pet_engine", None)
         setter = getattr(engine, "set_enabled", None)
         if callable(setter):
             setter(bool(on))
 
-    dual_act.toggled.connect(_toggle_dual_interaction)
-
-    # 偶尔追逐鼠标（本地小游戏，全局开关；读取运行期状态并热切）
-    chase_act = sub.addAction("偶尔追逐鼠标")
-    chase_act.setCheckable(True)
-    current_chase = bool(pet.cfg.get("cursor_chase_enabled", True))
-    if shell is not None:
-        chase_getter = getattr(shell, "get_cursor_chase_enabled", None)
-        if callable(chase_getter):
-            try:
-                current_chase = bool(chase_getter())
-            except Exception:
-                pass
-    chase_act.setChecked(current_chase)
+    def _cursor_chase_enabled() -> bool:
+        for host in (shell, target):
+            getter = getattr(host, "get_cursor_chase_enabled", None) if host is not None else None
+            if callable(getter):
+                try:
+                    return bool(getter())
+                except Exception:
+                    pass
+        return bool(cfg.get("cursor_chase_enabled", True))
 
     def _toggle_cursor_chase(on: bool) -> None:
-        pet.cfg.set("cursor_chase_enabled", bool(on))
-        save = getattr(pet.cfg, "save", None)
-        if callable(save):
-            save()
-        target_shell = shell if shell is not None else getattr(pet, "_shell", None)
+        cfg.set("cursor_chase_enabled", bool(on))
+        _save_cfg()
+        target_shell = shell if shell is not None else getattr(target, "_shell", None)
         setter = (getattr(target_shell, "set_cursor_chase_enabled", None)
                   if target_shell is not None else None)
-        if not callable(setter):
-            setter = getattr(pet, "set_cursor_chase_enabled", None)
+        if not callable(setter) and target is not None:
+            setter = getattr(target, "set_cursor_chase_enabled", None)
         if callable(setter):
             setter(bool(on))
 
-    chase_act.toggled.connect(_toggle_cursor_chase)
+    sub.addSeparator()
+    dual_act = _add_toggle(
+        sub, "双宠桌面互动台词",
+        bool(cfg.get("dual_pet_interaction_enabled", True)),
+        _toggle_dual_interaction)
+    chase_act = _add_toggle(
+        sub, "偶尔追逐鼠标", _cursor_chase_enabled(), _toggle_cursor_chase)
+
+    def sync() -> None:
+        current_cfg = dict(cfg.get("agent_link", {}) or {})
+        for act, key in sync_pairs:
+            if act is None:
+                continue
+            try:
+                act.setChecked(bool(current_cfg.get(key, False)))
+            except RuntimeError:
+                continue
+        for act, value in (
+            (dual_act, bool(cfg.get("dual_pet_interaction_enabled", True))),
+            (chase_act, _cursor_chase_enabled()),
+        ):
+            if act is None:
+                continue
+            try:
+                act.setChecked(bool(value))
+            except RuntimeError:
+                continue
+
+    return sync
 
 
 def build_size_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:

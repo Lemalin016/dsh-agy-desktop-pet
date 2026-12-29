@@ -84,6 +84,8 @@ __all__ = [
     "discard_unsaved_drafts",
     "discard_unverified_copy",
     "failure_of",
+    "go_to_general_settings",
+    "handoff_before_close",
     "layout_failure",
     "notify_discard_unverified",
     "save_before_close",
@@ -377,3 +379,42 @@ def save_before_close(host) -> str:
                                            kind=SAVE_FAILURE_AUTOSTART))
     host._close_decided = True
     return CLOSE_SAVED
+
+
+def handoff_before_close(host, *, scope: str = "tray",
+                         initial_page: str = "") -> str:
+    """「前往总体设置…」出口：先保存 → 写交接请求 → 调用方正常关闭释放锁。
+
+    保存闸门沿用 :func:`save_before_close`（失败时默认「继续编辑」、用户明确
+    「放弃未保存的改动并关闭」才放行）。只有真正落盘或用户明确放弃后才写
+    ``overlay-settings-request.json``，让主进程在 ``settings.lock`` 释放后拉起
+    总体设置窗；会话结束（注销/关机）不写交接，不做任何新窗口动作。
+
+    返回值与 :func:`save_before_close` 同词表：``CLOSE_SAVED`` / ``CLOSE_DISCARD``
+    时调用方照常关窗（release ``settings.lock``）；``CLOSE_KEEP_EDITING`` 时不关窗、
+    不写交接。
+    """
+    if getattr(host, "_close_decided", False) or getattr(host, "_saved_via_button", False):
+        decision = CLOSE_SAVED
+    elif session_ending():
+        return _session_end_close(host)
+    else:
+        decision = save_before_close(host)
+        if decision == CLOSE_KEEP_EDITING:
+            return CLOSE_KEEP_EDITING
+    config = getattr(host, "config", None)
+    config_dir = getattr(config, "dir", None)
+    if config_dir is not None:
+        from . import settings_targets
+
+        try:
+            settings_targets.write_settings_handoff(
+                config_dir, scope=scope, initial_page=initial_page)
+        except Exception:
+            logging.exception("前往总体设置：写交接请求失败（窗口仍按既定决定关闭）")
+    host._close_decided = True
+    return decision
+
+
+#: 「前往总体设置…」按钮处理器的兼容别名。
+go_to_general_settings = handoff_before_close

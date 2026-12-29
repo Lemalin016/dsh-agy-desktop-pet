@@ -215,14 +215,16 @@ def test_spawn_allocates_monotonic_identity_and_persists_list(tmp_path):
 
 
 def test_spawn_skips_legacy_slot_config_identities(tmp_path):
-    """旧版多进程时代遗留的 slot 配置身份不被复用（身份记忆不覆盖）。"""
+    """不同角色的历史永久主槽身份不被覆盖，再次召唤该角色时复活并保留位置记忆。"""
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "config-slot-1.json").write_text(
-        json.dumps({"version": 4, "rx": 0.11, "ry": 0.22}), encoding="utf-8")
+        json.dumps({"version": 4, "character": "cat", "rx": 0.11, "ry": 0.22}),
+        encoding="utf-8",
+    )
     shell, _ = _make_persistent_shell(tmp_path)
     try:
-        shell.spawn_pet()
+        shell.spawn_pet(character_id="cat")
         assert shell._spawned_slots[shell._spawned[0]] == 1
         legacy = json.loads(
             (config_dir / "config-slot-1.json").read_text(encoding="utf-8"))

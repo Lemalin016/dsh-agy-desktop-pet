@@ -83,6 +83,54 @@ recovery
 
 ## 变更记录
 
+### 2026-12-28 — 新增全局互动开关 `pet_stacking_enabled`（桌宠堆堆乐）
+
+| 项 | 口径 |
+|---|---|
+| `setting_id` / 归属 | `pet_stacking_enabled`（全局键，归属托盘总体设置「桌宠 → 拖拽与弹射」，紧邻 `slingshot_enabled`） |
+| 默认值 / 归一化 | `True`；读盘走 `_bool_or_default(..., True)` 防字符串布尔误开 |
+| 保存与生效语义 | 随设置页保存落盘，主进程热读（`SpriteStackController.enabled_getter`），关闭后拒绝新叠塔并在下一 tick 自动解散现有叠塔，无需重启 |
+| 音效联动 | 堆堆乐音效（`assets/sounds/stack/*.wav`）复用既有 `collision_sound_enabled` 与 `collision_sound_volume`，不额外膨胀设置项 |
+| 行数预算 | `ModernSettingsDialog` 仅 +2 行（2710 / 2722 预算内） |
+
+### 2026-12-24 — 设置菜单双入口重构（方案 1：托盘总体设置 vs 右键本宠 3 聚焦页）
+
+本次对设置菜单实施双入口分层，彻底消除「托盘总体设置偷偷绑 `slot-0`」与「关闭单宠碰撞隐藏全局物理 4 参」两处错位：
+
+| 项 | 本刀口径 |
+|---|---|
+| 入口拆分 | 托盘进入（`settings_scope="tray"`）标题「桌宠总体设置」，完整保留 11 域并全量标注作用域徽章（`程序全局` / `全体角色` / `按所选对象`）；桌宠右键进入（`settings_scope="pet"`）标题「正在设置：`<角色显示名>（<slot-N 或 slot-N-M>）`」，仅展示 3 个聚焦页（**外观与物理** / **点击与自言自语** / **扮演与联动**），隐藏全部程序级/全局服务域。 |
+| 统一对象选择器 | 托盘总体设置的双作用域板块（显示、动作与拖拽、多开碰撞开关/音效、点击与音效、自言自语、AI 场景扮演）统一挂载 `TargetSelectorBar`（`pet/settings_scope_bar.py` + 零 Qt `pet/settings_targets.py` + `pet/settings_tray_targets.py`），支持「全体角色默认 / 默认+一键同步全部活跃桌宠 / 具体活宠 `slot-N` 或 `slot-N-M` / 按角色预设」，绝不偷偷写回 `slot-0`；保存后经 `CMD_APPLY_PET_SETTINGS` 精准热重载受影响活跃宠。 |
+| 碰撞页拆分 | `collision_sound_volume` 归入每宠「多开碰撞」（按所选对象），「碰撞参数（高级）」仅保留全体角色共享的物理 4 参（弹力/摩擦/体重/力度）；关闭 `collision_enabled` 仅隐藏碰撞音效与音量，绝不再隐藏全局物理 4 参。 |
+| 本宠新增与跳转 | 「扮演与联动」页暴露单宠 `agent_source`（`auto` / `dsh` / `agy` / `none`，仍存槽档案）；侧栏保留「保存并退出」「重置本宠设置…」并新增「前往总体设置…」（先保存 → 写 `overlay-settings-request.json` → 关窗释放 `settings.lock` → 主进程拉起总体设置）。 |
+| 向后兼容 | 未显式传 `settings_scope` 的旧调用方仍保持 11 域与原保存语义；`ModernSettingsDialog` 行数保持在 2722 预算内（新逻辑外移至 `settings_targets.py` / `settings_scope_bar.py` / `settings_tray_targets.py` / `settings_pet_focus.py`）。 |
+
+### 2026-12-24 — `drop_gravity`（静止放手下落）默认值由 False 调整为 True
+
+本次不新增键、不改归属与界面结构，只把每宠键 `drop_gravity` 的出厂默认从关改为开，并统一各读点缺省回退（旧默认 `False` 为 #219 于 2026-10-07 引入）：
+
+| 项 | 本刀口径 |
+|---|---|
+| 契约 | `drop_gravity` 每宠布尔键（`PER_PET_SETTING_KEYS` → `config-slot-N.json`），设置页「桌宠 · 拖拽与弹射」组，随设置窗保存写回。默认 **True**：`pet/config.py` 出厂默认表与 `_bool_or_default(data.get("drop_gravity"), True)` 归一化同步改为 True；`pet/overlay_shell.py` 逐 sprite 下发与 `pet/settings_pet_controls.py` 读初值的缺省回退均为 True。`pet/pet_profiles.py` 的 `per_pet_defaults()` / `same_source_default()` 由 `Config._initial_data()` 同源派生，无第二份默认值。行为：低速松手（未甩出）零初速受重力落地、贴地松手不弹跳；仅 overlay/sprite 拓扑生效，legacy/捕获模式下设置行仍置灰。`pet/pet_sprite.py` 裸 `PetSprite.drop_gravity` 仍为 False（底层物理单测 `tests/test_sprite_physics.py::test_drop_gravity_off_slow_release_stays_in_the_air` 直接依赖），由集成层按配置显式写入。 |
+| 向后兼容 | 已显式写过 `false`（含手改字符串 `"false"`，经 `_bool_or_default` 归一）的旧配置保留用户值，不迁移、不覆盖；未写该键的旧配置、全新配置与重置后的档案按新默认 True 生效。显式 `true` 保持 True；子宠 slot 缺键回退同源默认 True，已写值仍逐只生效。无 schema 版本升级。 |
+| 恢复路径 | 设置页「拖拽与弹射 → 静止放手下落」取消勾选并保存，即向该宠 slot 档案写入 `"drop_gravity": false`（或手改对应 `config-slot-N.json` 后重启/重载）；单宠「重置本宠设置」或全局恢复默认后回到出厂默认 True。 |
+| 测试与验证 | `tests/test_drop_gravity_toggle.py` 的默认断言由 False 改为 True，新增缺键旧配置取 True / 显式 False 保留用例，保留显式 `drop_gravity=False` 的保存往返、逐宠隔离与设置页写回覆盖；`tests/test_sprite_physics.py` 裸 sprite 默认关用例不改。本刀按分工只改文件、未在沙箱内运行 pytest/ruff，由主控宿主统一验证。 |
+| 不适用 | 无新增能力域/标签/控件，无布局与三端平台分支变更，无新截图需求。 |
+
+### 2026-12-24 — 角色包合并管理栏、本地导入独立管理栏、卸载清理与托盘/单宠自言自语分流
+
+本次不新增持久设置键，只重组「桌宠 · 角色与素材」页的角色包管理界面，并把卸载清理与自言自语配置保留串起来：
+
+| 项 | 本刀口径 |
+|---|---|
+| 整体两栏 | 取消重复的「已安装的角色包」+「可下载」上下两栏，改为 `角色包（在线与已安装）` 与 `本地导入的角色包` 两个直属分区；每个官方角色只渲染一张卡片。 |
+| 卡片与状态 | 统一 `_PackCard` 与标题 `_pack_display_title`（角色名 + 素材 ID 同时可见）；按未安装 / 部分安装 / 完整安装给出徽标、信息行与操作（一键下载全部、补齐剩余分件、使用这套、卸载清理），已完整安装时不再显示无意义的下载全部按钮。 |
+| 预览图 | 本地已装用本机首帧；未安装或少图时由挂在长寿内容上的后台 `_RemotePreviewLoader` 拉远程预览图，回主线程缩放后安全填充；清单拉不到时降级为本地已安装官方卡片并给出轻量提示。 |
+| 本地导入 | 独立管理栏含「从本地文件安装…」；先按官方在线清单校验防冒充（拒绝则不落盘并显示原因），官方一致包装完归第一栏，自定义包标 `origin=local` 归第二栏并即时刷新。 |
+| 卸载清理 | 两栏统一按钮（无障碍名「卸载清理 <角色 ID> 角色包」）；确认框按是否已召唤给出退出提示、释放体积与配置保留说明；确认后后台调用安全卸载，成功刷新两栏、失败恢复按钮并给出人话提示。 |
+| 关联分流 | 托盘与单宠自言自语分流：自言自语配置保留在配置文件里，卸载角色包不清理配置，重新下载或导入后自动恢复；不新增、不迁移持久设置键。 |
+| 组描述与验证 | `SECTION_GUIDE` 同步替换为新两栏标题的人话描述；本会话按分工只改代码、未在沙箱内运行 pytest，由主控统一验证 `tests/test_character_packs_page.py`、`tests/test_settings_page_guide.py`、`tests/test_settings_copy_lint.py`。 |
+
 ### 2026-12-24 — 互动 · 自言自语按角色预设（方案 A）与菜单彩蛋按角色门控
 
 本次变更让不同角色拥有各自的自言自语内置预设与默认配图策略，同时保留每只桌宠的独立自定义能力，并把右键菜单彩蛋限定在大肥鱼（`dsh1`）角色上（其他角色预留扩展接口、内容留空）：

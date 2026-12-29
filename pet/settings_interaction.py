@@ -112,6 +112,44 @@ def build_click_rows(dialog) -> list[SettingRow]:
     return rows
 
 
+def build_pet_click_rows(dialog) -> list[SettingRow]:
+    """右键本宠聚焦页专用「点击反馈」行（仅保留本宠与按角色点击台词，不含全局黄金回旋/预缓存）。"""
+    from . import feature_activation as _fa
+
+    rows = [
+        SettingRow("click_sound", "点击音效", "点击桌宠时播放轻量反馈音效。", dialog.click_sound_check),
+        SettingRow("click_sound_pack", "音效音源", "选择预设音效包、自定义音频文件或文件夹随机播放。", dialog.click_sound_picker, stacked=True),
+        SettingRow("click_sound_volume", "音效音量", "调整点击音效播放音量。", dialog.click_sound_volume_spin),
+        SettingRow("click_sound_preview", "试听音效", "测试当前选择的点击音效。", dialog.click_sound_preview_btn),
+    ]
+    if (getattr(dialog, "click_balance_check", None) is not None
+            and _fa.is_active("dynamic_island")):
+        rows.append(
+            SettingRow(
+                "click_balance",
+                "点击显示余额",
+                "点击桌宠时查询并用气泡展示模型服务余额。",
+                dialog.click_balance_check,
+            )
+        )
+    rows.append(
+        SettingRow("click_self_talk", "点击触发自言自语", "点击时随机显示一条自言自语内容；打开后可在下方开启朗读。", dialog.click_self_talk_check),
+    )
+    if _fa.is_active("voice"):
+        rows.append(
+            SettingRow(
+                "click_self_talk_speak",
+                "点击台词朗读",
+                "点击触发自言自语时，用语音报时的音色把这句话读出来（与报时共用音频通道，不会叠音）。",
+                dialog.click_self_talk_speak_check,
+            )
+        )
+    rows.append(
+        SettingRow("click_talk_bindings", "点击动画台词绑定", "为每个点击动画设置专属自言自语台词。", dialog.click_talk_bindings_btn),
+    )
+    return rows
+
+
 def build_self_talk_rows(dialog) -> list[SettingRow]:
     """「自言自语」组的行（节奏 / 显示时间 / 台词 / 配图）。
 
