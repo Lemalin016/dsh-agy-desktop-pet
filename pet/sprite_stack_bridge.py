@@ -188,6 +188,25 @@ class SpriteStackController:
             interaction_state=istate,
         )
 
+    def _collect_candidates(self, exclude_sprite=None) -> list[StackCandidate]:
+        exclude_id = self._sprite_id(exclude_sprite) if exclude_sprite is not None else None
+        candidates: list[StackCandidate] = []
+        for other_id, other in list(self._sprites_by_id.items()):
+            if other is exclude_sprite or (exclude_id is not None and other_id == exclude_id):
+                continue
+            if not getattr(other, "visible", True):
+                continue
+            istate = str(getattr(other, "interaction_state", INTERACTION_NORMAL))
+            if istate == INTERACTION_THROWN:
+                vel = getattr(other, "velocity", None)
+                vx = float(vel.x()) if vel is not None else 0.0
+                vy = float(vel.y()) if vel is not None else 0.0
+                # 仅放行因拖拽擦碰产生低速滑动的底座候选，排除高速抛飞中的宠
+                if (vx * vx + vy * vy) >= 180.0 * 180.0:
+                    continue
+            candidates.append(self._make_candidate(other))
+        return candidates
+
     # ---------------------------------------------------------------- 交互入口
     def _on_sprite_pre_release(self, sprite, rvx: float, rvy: float) -> bool:
         """``PetSprite.on_release`` 前置拦截：悬停低速松手即建塔/叠塔。"""
@@ -197,13 +216,7 @@ class SpriteStackController:
             return False
         self.attach_sprite(sprite)
         drag_cand = self._make_candidate(sprite)
-        candidates: list[StackCandidate] = []
-        for other_id, other in list(self._sprites_by_id.items()):
-            if other is sprite or other_id == drag_cand.sprite_id:
-                continue
-            if not getattr(other, "visible", True):
-                continue
-            candidates.append(self._make_candidate(other))
+        candidates = self._collect_candidates(exclude_sprite=sprite)
         events = self.world.try_stack_drop(
             drag_cand,
             float(rvx),
@@ -325,9 +338,32 @@ class SpriteStackController:
             if self.world.towers():
                 self.disband_all(reason="disabled")
             return
+        now = float(self._clock())
+        # 自由落体落背接管：从高处松手掉到另一只宠或塔顶背上时平滑成塔，避免落底碰撞抖动
+        if len(self._sprites_by_id) >= 2:
+            for sp in sprites:
+                if not getattr(sp, "visible", True):
+                    continue
+                if getattr(sp, "interaction_state", INTERACTION_NORMAL) != INTERACTION_THROWN:
+                    continue
+                vel = getattr(sp, "velocity", None)
+                vx = float(vel.x()) if vel is not None else 0.0
+                vy = float(vel.y()) if vel is not None else 0.0
+                if vy <= 0.0:
+                    continue
+                falling_cand = self._make_candidate(sp)
+                candidates = self._collect_candidates(exclude_sprite=sp)
+                catch_events = self.world.try_catch_falling(
+                    falling_cand, vx, vy, candidates, now=now
+                )
+                if catch_events:
+                    sp.set_velocity(QPointF(0.0, 0.0))
+                    sp.interaction_state = INTERACTION_STACKED
+                    self._apply_events(catch_events)
+                    self._sync_all_towers()
         if not self.world.towers():
             return
-        events = self.world.tick(float(dt), now=float(self._clock()))
+        events = self.world.tick(float(dt), now=now)
         if events:
             self._apply_events(events)
         self._sync_all_towers()
@@ -407,7 +443,13 @@ class SpriteStackController:
             )
             pos_x = center_x - (local_box.x() + local_box.width() * 0.5)
             pos_y = bottom_y - (local_box.y() + local_box.height())
-            sp.set_pos(QPointF(pos_x, pos_y))
+            cur_pos = getattr(sp, "pos", None)
+            if (
+                cur_pos is None
+                or abs(pos_x - float(cur_pos.x())) >= 0.5
+                or abs(pos_y - float(cur_pos.y())) >= 0.5
+            ):
+                sp.set_pos(QPointF(pos_x, pos_y))
             set_rot = getattr(sp, "set_stack_rotation", None)
             if callable(set_rot):
                 set_rot(angle_deg)

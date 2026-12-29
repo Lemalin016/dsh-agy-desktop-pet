@@ -31,10 +31,20 @@ INTERACTION_STACKED = "stacked"
 INTERACTION_THROWN = "thrown"
 
 # ---- 悬停 / 松手阈值 ----
-HOVER_DX_RATIO = 0.65
-HOVER_GAP_MIN = -24.0
-HOVER_GAP_MAX = 96.0
-HOVER_MAX_RELEASE_SPEED = 260.0
+HOVER_DX_RATIO = 0.80
+HOVER_GAP_MIN = -80.0
+HOVER_GAP_MAX = 180.0
+HOVER_MAX_RELEASE_SPEED = 420.0
+
+# 自由落体落背自动接管窗口与塌方散开防粘回冷却
+FALLING_CATCH_GAP_MIN = -48.0
+FALLING_CATCH_GAP_MAX = 32.0
+FALLING_CATCH_MAX_VX = 260.0
+SCATTER_CATCH_COOLDOWN = 0.8
+
+# 角动力学静止吸附死区（避免欠阻尼极小值无限震荡触发 60Hz 重绘）
+ANGULAR_REST_THETA = 0.002
+ANGULAR_REST_OMEGA = 0.01
 
 # 兼容性的语义别名（方便集成层按含义引用）。
 HOVER_MAX_CENTER_DX_RATIO = HOVER_DX_RATIO
@@ -340,12 +350,15 @@ def _hover_geometry_ok(
     target_cx: float,
     target_top: float,
     target_w: float,
+    *,
+    gap_min: float = HOVER_GAP_MIN,
+    gap_max: float = HOVER_GAP_MAX,
 ) -> bool:
     dx = abs(drag_rect.center_x - target_cx)
     if dx > HOVER_DX_RATIO * max(0.0, target_w):
         return False
     gap = target_top - drag_rect.bottom
-    return HOVER_GAP_MIN <= gap <= HOVER_GAP_MAX
+    return gap_min <= gap <= gap_max
 
 
 def _tower_top_info(tower: PetTower) -> tuple[float, float, float, float, float]:
@@ -378,6 +391,7 @@ class StackWorld:
         self._pending_drops: set[str] = set()
         self._collapse_reasons: dict[str, str] = {}
         self._ceiling_velocities: dict[str, dict[str, tuple[float, float]]] = {}
+        self._scatter_cooldown_until: dict[str, float] = {}
 
     # ---- 查询与边界 ----
     def set_bounds_top(self, top: float) -> None:
@@ -479,6 +493,9 @@ class StackWorld:
         self,
         drag: StackCandidate,
         candidates: Sequence[StackCandidate],
+        *,
+        gap_min: float = HOVER_GAP_MIN,
+        gap_max: float = HOVER_GAP_MAX,
     ) -> tuple[str, str] | None:
         if drag.interaction_state != INTERACTION_DRAG:
             return None
@@ -492,7 +509,7 @@ class StackWorld:
         for candidate in candidates:
             if candidate.sprite_id == drag.sprite_id:
                 continue
-            if candidate.interaction_state != INTERACTION_NORMAL:
+            if candidate.interaction_state not in (INTERACTION_NORMAL, INTERACTION_THROWN):
                 continue
             if self.is_stacked(candidate.sprite_id):
                 continue
@@ -503,6 +520,8 @@ class StackWorld:
                 target_cx,
                 target_top,
                 candidate.rect.w,
+                gap_min=gap_min,
+                gap_max=gap_max,
             ):
                 continue
             dx = abs(drag_cx - target_cx)
@@ -525,6 +544,8 @@ class StackWorld:
                 target_cx,
                 target_top,
                 target_w,
+                gap_min=gap_min,
+                gap_max=gap_max,
             ):
                 continue
             dx = abs(drag_cx - target_cx)
@@ -534,6 +555,43 @@ class StackWorld:
                 best_key = key
                 best = ("tower", tower.tower_id)
         return best
+
+    def try_catch_falling(
+        self,
+        falling: StackCandidate,
+        vx: float,
+        vy: float,
+        candidates: Sequence[StackCandidate],
+        *,
+        now: float,
+    ) -> list[StackEvent]:
+        """自由落体落到另一只宠或塔顶背上时平滑接管建塔/叠顶。"""
+        if falling.interaction_state != INTERACTION_THROWN:
+            return []
+        if self.is_stacked(falling.sprite_id):
+            return []
+        if not (math.isfinite(vx) and math.isfinite(vy)):
+            return []
+        if vy <= 0.0 or abs(vx) >= FALLING_CATCH_MAX_VX:
+            return []
+        if float(now) < self._scatter_cooldown_until.get(falling.sprite_id, 0.0):
+            return []
+        probe = StackCandidate(
+            sprite_id=falling.sprite_id,
+            character_id=falling.character_id,
+            scale=falling.scale,
+            stack_mass=falling.stack_mass,
+            rect=falling.rect,
+            interaction_state=INTERACTION_DRAG,
+        )
+        if self.find_hover_target(
+            probe,
+            candidates,
+            gap_min=FALLING_CATCH_GAP_MIN,
+            gap_max=FALLING_CATCH_GAP_MAX,
+        ) is None:
+            return []
+        return self.try_stack_drop(probe, 0.0, 0.0, candidates, now=float(now))
 
     def try_stack_drop(
         self,
@@ -1104,6 +1162,8 @@ class StackWorld:
                 THETA_MAX,
                 C_THETA * eta * (1.0 + 0.12 * max(0, n - 2)),
             )
+            if abs(theta_eq) < ANGULAR_REST_THETA:
+                theta_eq = 0.0
             stiffness = STIFFNESS_BASE / (
                 (1.0 + STIFFNESS_MASS_PENALTY * r0)
                 * (1.0 + STIFFNESS_HEIGHT_PENALTY * max(0, n - 2))
@@ -1114,6 +1174,12 @@ class StackWorld:
                 - damping * tower.omega
             ) * step_dt
             tower.theta += tower.omega * step_dt
+            if (
+                abs(tower.theta - theta_eq) < ANGULAR_REST_THETA
+                and abs(tower.omega) < ANGULAR_REST_OMEGA
+            ):
+                tower.theta = theta_eq
+                tower.omega = 0.0
             if allow_instability:
                 events.extend(self._evaluate_instability(tower))
                 if (
@@ -1395,4 +1461,10 @@ class StackWorld:
 
             self._tick_deform_timers(tower, dt)
             self._sync_member_states(tower)
+        if events:
+            until = float(now) + SCATTER_CATCH_COOLDOWN
+            for ev in events:
+                if ev.kind == "scatter":
+                    for mid in ev.member_ids:
+                        self._scatter_cooldown_until[mid] = until
         return events

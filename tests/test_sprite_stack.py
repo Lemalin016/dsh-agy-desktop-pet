@@ -230,10 +230,10 @@ def test_module_imports_are_stdlib_only_and_no_qt():
 
 def test_constants_and_default_phrase_pool():
     assert ss.INTERACTION_STACKED == "stacked"
-    assert ss.HOVER_DX_RATIO == 0.65
-    assert ss.HOVER_GAP_MIN == -24.0
-    assert ss.HOVER_GAP_MAX == 96.0
-    assert ss.HOVER_MAX_RELEASE_SPEED == 260.0
+    assert ss.HOVER_DX_RATIO == 0.80
+    assert ss.HOVER_GAP_MIN == -80.0
+    assert ss.HOVER_GAP_MAX == 180.0
+    assert ss.HOVER_MAX_RELEASE_SPEED == 420.0
     assert ss.GRAVITY == 1400.0
     assert ss.COLLAPSE_DURATION == 0.3
     assert ss.FATIGUE_GRACE_SEC == 180.0
@@ -342,12 +342,12 @@ def test_member_layout_handles_arc_offset_and_fall_offset():
 @pytest.mark.parametrize(
     ("dx", "gap", "expected"),
     [
-        (65.0, 0.0, ("sprite", "base")),
-        (65.01, 0.0, None),
-        (0.0, -24.0, ("sprite", "base")),
-        (0.0, 96.0, ("sprite", "base")),
-        (0.0, -24.01, None),
-        (0.0, 96.01, None),
+        (80.0, 0.0, ("sprite", "base")),
+        (80.01, 0.0, None),
+        (0.0, -80.0, ("sprite", "base")),
+        (0.0, 180.0, ("sprite", "base")),
+        (0.0, -80.01, None),
+        (0.0, 180.01, None),
     ],
 )
 def test_hover_horizontal_and_vertical_threshold_boundaries(dx, gap, expected):
@@ -384,7 +384,7 @@ def test_hover_requires_drag_state_and_skips_stacked_or_invalid_candidates():
     probe = make_candidate(
         "probe",
         cx=200.0,
-        top=270.0,
+        top=360.0,
         w=60.0,
         state=ss.INTERACTION_DRAG,
     )
@@ -429,13 +429,13 @@ def test_release_speed_at_or_above_limit_is_never_intercepted():
     _, base, drag = stack_first(world, gap=0.0)
     # 清空，仅验证高速判定。
     world.disband_tower(world.towers()[0].tower_id)
-    assert world.try_stack_drop(drag, 260.0, 0.0, [base, drag], now=0.0) == []
-    assert world.try_stack_drop(drag, 156.0, 208.0, [base, drag], now=0.0) == []
-    assert world.try_stack_drop(drag, 400.0, 0.0, [base, drag], now=0.0) == []
+    assert world.try_stack_drop(drag, 420.0, 0.0, [base, drag], now=0.0) == []
+    assert world.try_stack_drop(drag, 252.0, 336.0, [base, drag], now=0.0) == []
+    assert world.try_stack_drop(drag, 600.0, 0.0, [base, drag], now=0.0) == []
     assert world.towers() == []
     assert not world.is_stacked("p0")
 
-    events = world.try_stack_drop(drag, 155.0, 208.0, [base, drag], now=0.0)
+    events = world.try_stack_drop(drag, 251.0, 336.0, [base, drag], now=0.0)
     assert events
     assert world.towers()
 
@@ -1431,3 +1431,52 @@ def test_forget_during_collapsing_removes_only_that_member_safely():
     assert set(scatter.velocities) == {"p0"}
     assert world.towers() == []
     assert not world.is_stacked("p0")
+
+
+def test_falling_pet_is_caught_on_back_and_respects_scatter_cooldown():
+    world = StackWorld()
+    base = make_candidate("base", cx=200.0, top=300.0, w=100.0, h=40.0)
+    falling = make_candidate(
+        "faller",
+        cx=210.0,
+        top=250.0,
+        w=60.0,
+        h=40.0,
+        state=ss.INTERACTION_THROWN,
+    )
+    # 向上飞时不接管，横向高速甩出不接管
+    assert world.try_catch_falling(falling, 0.0, -100.0, [base, falling], now=1.0) == []
+    assert world.try_catch_falling(falling, 300.0, 120.0, [base, falling], now=1.0) == []
+
+    # 向下落入背上区间时直接建塔接管
+    events = world.try_catch_falling(falling, 20.0, 180.0, [base, falling], now=1.0)
+    assert any(ev.kind == "stacked" for ev in events)
+    assert world.is_stacked("base") and world.is_stacked("faller")
+
+    # 强行触发塌方散开后，冷却期内不立刻粘回
+    tower = world.towers()[0]
+    world._trigger_collapse(tower, reason="instability")
+    scatter_events = world.tick(ss.COLLAPSE_DURATION, now=2.0)
+    assert any(ev.kind == "scatter" for ev in scatter_events)
+    assert world.try_catch_falling(falling, 0.0, 120.0, [base, falling], now=2.3) == []
+    assert world.try_catch_falling(falling, 0.0, 120.0, [base, falling], now=2.9)
+
+
+def test_low_speed_thrown_base_can_still_accept_stack_drop():
+    world = StackWorld()
+    base = make_candidate("base", cx=200.0, top=300.0, w=100.0, h=40.0, state=ss.INTERACTION_THROWN)
+    drag = make_candidate("drag", cx=200.0, top=260.0, w=60.0, h=40.0, state=ss.INTERACTION_DRAG)
+    events = world.try_stack_drop(drag, 0.0, 0.0, [base, drag], now=0.0)
+    assert any(ev.kind == "stacked" for ev in events)
+    assert world.is_stacked("base") and world.is_stacked("drag")
+
+
+def test_angular_dynamics_snaps_to_rest_without_endless_micro_jitter():
+    world = StackWorld()
+    stack_first(world, "base", "top", gap=0.0)
+    tower = world.towers()[0]
+    world.poke("top", impulse=0.15)
+    for step in range(300):
+        world.tick(1.0 / 60.0, now=step / 60.0)
+    assert tower.omega == 0.0
+    assert tower.theta == 0.0

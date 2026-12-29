@@ -832,9 +832,13 @@ class PetSprite(QObject):
         return float(self._stack_angle)
 
     def set_stack_rotation(self, angle_deg: float) -> None:
-        """写入堆堆乐倾角（度，绕帧绘制矩形中心），角度变化时上报新旧脏矩形。"""
+        """写入堆堆乐倾角（度，绕帧绘制矩形中心），角度变化达到可视阈值才上报脏矩形。"""
         angle = float(angle_deg)
+        if abs(angle) < 0.05:
+            angle = 0.0
         if angle == self._stack_angle:
+            return
+        if angle != 0.0 and abs(angle - self._stack_angle) < 0.05:
             return
         old = self.paint_bounds()
         self._stack_angle = angle
